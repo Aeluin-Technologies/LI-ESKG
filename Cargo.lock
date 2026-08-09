@@ -733,7 +733,7 @@ version = "0.2.0"
 dependencies = [
  "arc-swap",
  "bytes",
- "indexmap",
+ "hashbrown 0.17.1",
  "li-core",
  "li-factors",
  "thiserror",

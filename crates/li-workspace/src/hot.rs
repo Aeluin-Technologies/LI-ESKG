@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use arc_swap::ArcSwap;
 use bytes::Bytes;
-use indexmap::IndexMap;
+use hashbrown::HashMap;
 use li_core::{
     BoundedHistory, CommitVersion, ContentHash, IdentityId, IdentityReference,
     ObservationEnvelope, ObservationId, ProviderId, SchemaId, Timestamp,
@@ -120,30 +120,97 @@ pub enum WorkspaceError {
 /// Active V2 belief cache with bounded history and allocation reuse.
 #[derive(Debug)]
 pub struct HotWorkspace {
-    identities: IndexMap<IdentityId, HotIdentity>,
+    identities: Vec<Option<HotIdentity>>,
+    identity_indexes: HashMap<IdentityId, usize>,
+    free_indexes: Vec<usize>,
+}
+
+struct HotValues<'a> {
+    slots: std::slice::Iter<'a, Option<HotIdentity>>,
+    remaining: usize,
+}
+
+impl<'a> Iterator for HotValues<'a> {
+    type Item = &'a HotIdentity;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let state = self.slots.find_map(Option::as_ref)?;
+        self.remaining = self.remaining.saturating_sub(1);
+        Some(state)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.remaining, Some(self.remaining))
+    }
+}
+
+impl ExactSizeIterator for HotValues<'_> {
+    fn len(&self) -> usize {
+        self.remaining
+    }
 }
 
 impl HotWorkspace {
-    /// Creates an empty workspace with reserved identity capacity.
+    /// Creates an empty workspace with capacity for the expected active set
+    /// and a small insertion burst.
     pub fn with_capacity(capacity: usize) -> Self {
+        // The hot set commonly receives a batch immediately after reaching
+        // its nominal size. A 1/64 margin prevents a latency spike while
+        // keeping predictable memory overhead below two percent.
+        let burst_capacity = capacity
+            .checked_div(64)
+            .and_then(|margin| capacity.checked_add(margin))
+            .and_then(|reserved| reserved.checked_add(16))
+            .unwrap_or(capacity);
         Self {
-            identities: IndexMap::with_capacity(capacity),
+            identities: Vec::with_capacity(burst_capacity),
+            identity_indexes: HashMap::with_capacity(burst_capacity),
+            free_indexes: Vec::with_capacity(capacity),
         }
     }
 
     /// Inserts or replaces one reconstructed active cache entry.
     pub fn insert(&mut self, identity: HotIdentity) -> Option<HotIdentity> {
-        self.identities.insert(identity.identity, identity)
+        if let Some(index) =
+            self.identity_indexes.get(&identity.identity).copied()
+        {
+            return self
+                .identities
+                .get_mut(index)
+                .and_then(Option::as_mut)
+                .map(|current| std::mem::replace(current, identity));
+        }
+
+        let identity_id = identity.identity;
+        let index = self
+            .free_indexes
+            .pop()
+            .filter(|index| {
+                self.identities.get(*index).is_some_and(Option::is_none)
+            })
+            .unwrap_or_else(|| {
+                self.identities.push(None);
+                self.identities.len().saturating_sub(1)
+            });
+        if let Some(slot) = self.identities.get_mut(index) {
+            *slot = Some(identity);
+            self.identity_indexes.insert(identity_id, index);
+        }
+        None
     }
 
     /// Borrows an active cache entry.
     pub fn get(&self, identity: IdentityId) -> Option<&HotIdentity> {
-        self.identities.get(&identity)
+        let index = *self.identity_indexes.get(&identity)?;
+        self.identities.get(index)?.as_ref()
     }
 
     /// Iterates over active cache entries without allocating or cloning.
     pub fn values(&self) -> impl ExactSizeIterator<Item = &HotIdentity> {
-        self.identities.values()
+        HotValues {
+            slots: self.identities.iter(),
+            remaining: self.identity_indexes.len(),
+        }
     }
 
     /// Applies a committed association; proposals cannot mutate workspace
@@ -158,8 +225,10 @@ impl HotWorkspace {
         association: CommittedAssociation,
     ) -> Result<Option<ObservationId>, WorkspaceError> {
         let state = self
-            .identities
-            .get_mut(&association.identity)
+            .identity_indexes
+            .get(&association.identity)
+            .and_then(|index| self.identities.get_mut(*index))
+            .and_then(Option::as_mut)
             .ok_or(WorkspaceError::MissingIdentity(association.identity))?;
         if association.version <= state.applied_version {
             return Err(WorkspaceError::StaleCommit);
@@ -180,21 +249,43 @@ impl HotWorkspace {
         output: &mut Vec<HotIdentity>,
     ) {
         output.clear();
-        output.extend(
-            self.identities
-                .extract_if(.., |_, state| state.last_activation < cutoff)
-                .map(|(_, state)| state),
-        );
+        let active_before = self.identity_indexes.len();
+        for (index, slot) in self.identities.iter_mut().enumerate() {
+            if let Some(state) =
+                slot.take_if(|state| state.last_activation < cutoff)
+            {
+                self.free_indexes.push(index);
+                output.push(state);
+            }
+        }
+        if output.len() == active_before {
+            self.identity_indexes.clear();
+            self.identities.clear();
+            self.free_indexes.clear();
+        } else if output.len() >= active_before.saturating_div(4) {
+            // Rebuilding retained slots is cheaper than leaving thousands of
+            // deletion tombstones after a dense eviction pass.
+            self.identity_indexes.clear();
+            for (index, state) in self.identities.iter().enumerate() {
+                if let Some(state) = state {
+                    self.identity_indexes.insert(state.identity, index);
+                }
+            }
+        } else {
+            for state in output.iter() {
+                self.identity_indexes.remove(&state.identity);
+            }
+        }
     }
 
     /// Returns the number of active cache entries.
     pub fn len(&self) -> usize {
-        self.identities.len()
+        self.identity_indexes.len()
     }
 
     /// Returns whether the active cache is empty.
     pub fn is_empty(&self) -> bool {
-        self.identities.is_empty()
+        self.identity_indexes.is_empty()
     }
 }
 
@@ -338,6 +429,36 @@ mod tests {
         assert_eq!(evicted.len(), 2);
         assert_eq!(evicted.capacity(), capacity);
         assert!(workspace.is_empty());
+    }
+
+    #[test]
+    fn partial_eviction_reuses_slots_without_stale_index_entries() {
+        let mut workspace = HotWorkspace::with_capacity(4);
+        for (identity, activation) in [(1, 5), (2, 20), (3, 5), (4, 20)] {
+            workspace.insert(HotIdentity::new(
+                IdentityId(identity),
+                0,
+                1,
+                Timestamp::from_micros(activation),
+                CommitVersion::ZERO,
+            ));
+        }
+        let mut evicted = Vec::with_capacity(2);
+        workspace.evict_before(Timestamp::from_micros(10), &mut evicted);
+        assert_eq!(workspace.len(), 2);
+        assert!(workspace.get(IdentityId(1)).is_none());
+        assert!(workspace.get(IdentityId(3)).is_none());
+
+        workspace.insert(hot(5, 1, 0));
+        workspace.insert(hot(6, 1, 0));
+        assert_eq!(workspace.len(), 4);
+        assert_eq!(workspace.values().len(), 4);
+        assert!(workspace.get(IdentityId(5)).is_some());
+        assert!(workspace.get(IdentityId(6)).is_some());
+
+        let replaced = workspace.insert(hot(5, 2, 1));
+        assert!(replaced.is_some());
+        assert_eq!(workspace.len(), 4);
     }
 
     #[test]
