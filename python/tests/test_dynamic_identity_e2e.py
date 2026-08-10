@@ -9,7 +9,6 @@ from typing import Protocol
 
 import licorne
 
-
 DOCUMENT = 1
 FACE = 2
 SPATIAL = 3

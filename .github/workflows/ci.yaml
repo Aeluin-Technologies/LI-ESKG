@@ -121,9 +121,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies & build Rust extension
-        run: |
-          uv sync --frozen --directory python
-          uv run --directory python maturin develop
+        run: uv sync --frozen --directory python
 
       - name: Run pytest
         run: uv run --directory python pytest

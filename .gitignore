@@ -1,3 +1,4 @@
 /target
 .DS_Store
 identity_graph.html
+python/tests/__pycache__/

@@ -23,6 +23,7 @@ include = ["licorne.pyi", "py.typed", "README.md"]
 
 [dependency-groups]
 dev = [
+    "pytest>=9.1.1",
     "ruff>=0.15.2",
 ]
 
