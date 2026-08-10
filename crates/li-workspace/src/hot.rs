@@ -115,6 +115,9 @@ pub enum WorkspaceError {
     /// Cache update attempted to apply an older or duplicate commit.
     #[error("workspace commit version must advance monotonically")]
     StaleCommit,
+    /// One atomic cache application mixed associations from different commits.
+    #[error("a workspace association batch must use one commit version")]
+    MixedCommitVersions,
 }
 
 /// Active V2 belief cache with bounded history and allocation reuse.
@@ -237,6 +240,52 @@ impl HotWorkspace {
         state.last_activation =
             state.last_activation.max(association.event_time);
         Ok(state.history.push(association.observation))
+    }
+
+    /// Applies all associations from one durable transaction atomically.
+    ///
+    /// Multiple observations in the same transaction may target one identity,
+    /// so the commit version is validated against the pre-batch workspace
+    /// state before any mutation occurs.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorkspaceError`] when an identity is missing, versions are
+    /// mixed, or the transaction does not advance every affected entry.
+    pub fn apply_committed_batch(
+        &mut self,
+        associations: &[CommittedAssociation],
+    ) -> Result<(), WorkspaceError> {
+        let Some(version) = associations.first().map(|item| item.version)
+        else {
+            return Ok(());
+        };
+        for association in associations {
+            if association.version != version {
+                return Err(WorkspaceError::MixedCommitVersions);
+            }
+            let state = self.get(association.identity).ok_or(
+                WorkspaceError::MissingIdentity(association.identity),
+            )?;
+            if association.version <= state.applied_version {
+                return Err(WorkspaceError::StaleCommit);
+            }
+        }
+        for association in associations {
+            let state = self
+                .identity_indexes
+                .get(&association.identity)
+                .and_then(|index| self.identities.get_mut(*index))
+                .and_then(Option::as_mut)
+                .ok_or(WorkspaceError::MissingIdentity(
+                    association.identity,
+                ))?;
+            state.applied_version = association.version;
+            state.last_activation =
+                state.last_activation.max(association.event_time);
+            let _ = state.history.push(association.observation);
+        }
+        Ok(())
     }
 
     /// Evicts identities whose last activation is strictly before `cutoff`.
@@ -416,6 +465,65 @@ mod tests {
                 .map(HotIdentity::last_activation),
             Some(Timestamp::from_micros(20))
         );
+    }
+
+    #[test]
+    fn one_commit_can_link_multiple_observations_to_one_identity() {
+        let mut workspace = HotWorkspace::with_capacity(1);
+        workspace.insert(hot(1, 3, 1));
+        let associations = [
+            CommittedAssociation {
+                observation: ObservationId(2),
+                identity: IdentityId(1),
+                version: CommitVersion::new(2),
+                event_time: Timestamp::from_micros(20),
+            },
+            CommittedAssociation {
+                observation: ObservationId(3),
+                identity: IdentityId(1),
+                version: CommitVersion::new(2),
+                event_time: Timestamp::from_micros(30),
+            },
+        ];
+        assert!(workspace.apply_committed_batch(&associations).is_ok());
+        let retained = workspace
+            .get(IdentityId(1))
+            .map(|state| state.history().iter().copied().collect::<Vec<_>>());
+        assert_eq!(retained, Some(vec![ObservationId(2), ObservationId(3)]));
+        assert!(matches!(
+            workspace.apply_committed_batch(&associations),
+            Err(WorkspaceError::StaleCommit)
+        ));
+    }
+
+    #[test]
+    fn mixed_commit_batch_is_rejected_before_workspace_mutation() {
+        let mut workspace = HotWorkspace::with_capacity(1);
+        workspace.insert(hot(1, 2, 1));
+        let associations = [
+            CommittedAssociation {
+                observation: ObservationId(2),
+                identity: IdentityId(1),
+                version: CommitVersion::new(2),
+                event_time: Timestamp::from_micros(20),
+            },
+            CommittedAssociation {
+                observation: ObservationId(3),
+                identity: IdentityId(1),
+                version: CommitVersion::new(3),
+                event_time: Timestamp::from_micros(30),
+            },
+        ];
+        assert_eq!(
+            workspace.apply_committed_batch(&associations),
+            Err(WorkspaceError::MixedCommitVersions)
+        );
+        let state = workspace.get(IdentityId(1));
+        assert_eq!(
+            state.map(HotIdentity::applied_version),
+            Some(CommitVersion::new(1))
+        );
+        assert!(state.is_some_and(|state| state.history().is_empty()));
     }
 
     #[test]

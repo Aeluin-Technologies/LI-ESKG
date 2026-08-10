@@ -10,6 +10,6 @@ pub mod pipeline;
 pub use pipeline::{
     BatchPhase, BoundedIngress, Committed, Decided, HostMaterializer,
     Inferred, MaterializationFailure, MaterializationPlanner, Persisted,
-    PipelineError, ProcessResult, Received, ResolutionRuntime, RetryError,
-    RuntimeSnapshot,
+    PipelineError, ProcessResult, Received, ResolutionOutcome,
+    ResolutionRuntime, RetryError, RuntimeSnapshot,
 };

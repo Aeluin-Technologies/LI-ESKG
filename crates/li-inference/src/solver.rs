@@ -549,11 +549,15 @@ fn damp_and_residual(
         let new_probability = next_value.exp();
         let mixed = damping
             .mul_add(old_probability, (1.0 - damping) * new_probability);
-        if !mixed.is_finite() || mixed <= 0.0 {
+        if !mixed.is_finite() || mixed < 0.0 {
             return Err(SolverError::NoFiniteSupport);
         }
         residual = residual.max((new_probability - old_probability).abs());
-        *current_value = mixed.ln();
+        *current_value = if mixed == 0.0 {
+            f64::NEG_INFINITY
+        } else {
+            mixed.ln()
+        };
     }
     normalize_log(current)?;
     Ok(residual)
@@ -603,6 +607,15 @@ mod tests {
             SumProductSolver::new(invalid),
             Err(SolverError::InvalidConfiguration)
         ));
+    }
+
+    #[test]
+    fn finite_log_support_survives_probability_underflow() {
+        let next = [-1.0e12, 0.0];
+        let mut current = [-std::f64::consts::LN_2; 2];
+        let result = damp_and_residual(&next, &mut current, 0.0);
+        assert!(result.is_ok());
+        assert_eq!(current, [f64::NEG_INFINITY, 0.0]);
     }
 
     #[test]

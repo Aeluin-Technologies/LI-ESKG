@@ -1,0 +1,5 @@
+{
+  "include": ["python"],
+  "extraPaths": ["python"],
+  "typeCheckingMode": "standard"
+}

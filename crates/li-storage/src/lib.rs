@@ -18,8 +18,8 @@ pub use backend::MemoryKvBackend;
 pub use backend::RocksDbBackend;
 pub use errors::StorageError;
 pub use ledger::{
-    CommitResult, DurableLedger, LedgerError, MaterializationOutbox,
-    MaterializationReceipt, MemoryLedger, MergeRecord, ResolutionLedger,
-    TransactionRecord,
+    CommitResult, DurableLedger, LedgerError, LedgerHighWatermarks,
+    MaterializationOutbox, MaterializationReceipt, MemoryLedger, MergeRecord,
+    ResolutionLedger, TransactionRecord,
 };
 pub use traits::KvBackend;

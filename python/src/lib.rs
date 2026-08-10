@@ -1,14 +1,63 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! PyO3 integration boundary for the complete LI-ESKG V2 capability stack.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+mod async_runtime;
+mod core;
+mod errors;
+mod h3_provider;
+mod inference;
+mod model;
+mod provider;
+mod storage;
+mod workspace;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
+use core::{
+    PyCovariance2D, PyGeoPoint, PyObservation, PyResolution,
+    PySpatialComponent, PySpatialGaussian2D,
+};
+
+use async_runtime::{PyAsyncResolver, PyBatchResult};
+use errors::{QueueFullError, ResolutionError, ResolverClosedError};
+use h3_provider::PyH3CandidateIndex;
+use inference::{
+    PyDistribution, PyFactorTable, PyScoreContribution, PySolverResult,
+    PySumProductSolver,
+};
+use model::{PyHostGraph, PyInteroperabilityProjector};
+use provider::{PyCandidate, PyProviderContext};
+use pyo3::prelude::*;
+use storage::PyMemoryKvBackend;
+use workspace::PyHotWorkspace;
+
+/// Registers the native `licorne` module and its validated adapters.
+#[pymodule(gil_used = false)]
+fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyGeoPoint>()?;
+    module.add_class::<PySpatialComponent>()?;
+    module.add_class::<PyCovariance2D>()?;
+    module.add_class::<PySpatialGaussian2D>()?;
+    module.add_class::<PyObservation>()?;
+    module.add_class::<PyResolution>()?;
+    module.add_class::<PyFactorTable>()?;
+    module.add_class::<PyScoreContribution>()?;
+    module.add_class::<PyCandidate>()?;
+    module.add_class::<PyProviderContext>()?;
+    module.add_class::<PyDistribution>()?;
+    module.add_class::<PySolverResult>()?;
+    module.add_class::<PySumProductSolver>()?;
+    module.add_class::<PyH3CandidateIndex>()?;
+    module.add_class::<PyHotWorkspace>()?;
+    module.add_class::<PyMemoryKvBackend>()?;
+    module.add_class::<PyHostGraph>()?;
+    module.add_class::<PyInteroperabilityProjector>()?;
+    module.add_class::<PyBatchResult>()?;
+    module.add_class::<PyAsyncResolver>()?;
+    module.add("QueueFullError", module.py().get_type::<QueueFullError>())?;
+    module.add(
+        "ResolverClosedError",
+        module.py().get_type::<ResolverClosedError>(),
+    )?;
+    module
+        .add("ResolutionError", module.py().get_type::<ResolutionError>())?;
+    module.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    Ok(())
 }

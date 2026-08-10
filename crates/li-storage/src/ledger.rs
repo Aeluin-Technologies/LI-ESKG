@@ -123,6 +123,24 @@ pub struct CommitResult {
     pub replayed: bool,
 }
 
+/// Largest stable identifiers already present in a durable ledger snapshot.
+///
+/// Implementations backed by checkpoints should persist these values so a
+/// runtime can resume allocation without scanning cold history.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LedgerHighWatermarks {
+    /// Largest committed transaction identifier.
+    pub transaction: u64,
+    /// Largest committed inference identifier.
+    pub inference: u64,
+    /// Largest committed decision identifier.
+    pub decision: u64,
+    /// Largest committed latent identity identifier.
+    pub identity: u64,
+    /// Largest committed materialization identifier.
+    pub materialization: u64,
+}
+
 /// Pending idempotent host write stored in the transactional outbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MaterializationOutbox {
@@ -302,6 +320,9 @@ pub trait ResolutionLedger {
     /// Returns the latest atomic commit version.
     fn current_version(&self) -> CommitVersion;
 
+    /// Returns allocation high-water marks from the coherent ledger snapshot.
+    fn high_watermarks(&self) -> LedgerHighWatermarks;
+
     /// Atomically commits a validated command envelope.
     fn commit_envelope(
         &mut self,
@@ -318,6 +339,10 @@ pub trait ResolutionLedger {
 impl ResolutionLedger for MemoryLedger {
     fn current_version(&self) -> CommitVersion {
         self.version()
+    }
+
+    fn high_watermarks(&self) -> LedgerHighWatermarks {
+        self.high_watermarks()
     }
 
     fn commit_envelope(
@@ -338,6 +363,10 @@ impl ResolutionLedger for MemoryLedger {
 impl<B: KvBackend> ResolutionLedger for DurableLedger<B> {
     fn current_version(&self) -> CommitVersion {
         self.memory.current_version()
+    }
+
+    fn high_watermarks(&self) -> LedgerHighWatermarks {
+        self.memory.high_watermarks()
     }
 
     fn commit_envelope(
@@ -1237,6 +1266,38 @@ impl MemoryLedger {
     /// Returns the latest atomic commit version.
     pub const fn version(&self) -> CommitVersion {
         self.version
+    }
+
+    /// Computes allocation high-water marks for runtime restart safety.
+    pub fn high_watermarks(&self) -> LedgerHighWatermarks {
+        LedgerHighWatermarks {
+            transaction: self
+                .transactions
+                .iter()
+                .map(|record| record.envelope.transaction().0)
+                .max()
+                .unwrap_or(0),
+            inference: self
+                .inferences
+                .keys()
+                .map(|id| id.0)
+                .max()
+                .unwrap_or(0),
+            decision: self
+                .decisions
+                .keys()
+                .map(|id| id.0)
+                .chain(self.merges.keys().map(|id| id.0))
+                .max()
+                .unwrap_or(0),
+            identity: self.identities.keys().map(|id| id.0).max().unwrap_or(0),
+            materialization: self
+                .outbox
+                .keys()
+                .map(|id| id.0)
+                .max()
+                .unwrap_or(0),
+        }
     }
 
     /// Borrows immutable evidence by stable identifier.

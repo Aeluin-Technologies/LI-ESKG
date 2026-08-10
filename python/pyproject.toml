@@ -1,0 +1,39 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "licorne"
+version = "0.2.0"
+description = "Python bindings for the LI-ESKG V2 identity-resolution runtime"
+requires-python = ">=3.11"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Typing :: Typed",
+]
+
+[tool.maturin]
+manifest-path = "Cargo.toml"
+module-name = "licorne"
+# Keep extension linking wheel-specific: native Rust test executables must link
+# libpython on Unix, while Python extension modules resolve symbols at import.
+features = ["pyo3/extension-module", "rocksdb"]
+include = ["licorne.pyi", "py.typed", "README.md"]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.15.2",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 80
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"] # Line too long.
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"

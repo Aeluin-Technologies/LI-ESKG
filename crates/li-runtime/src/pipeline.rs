@@ -20,7 +20,9 @@ use li_factors::{FactorProvider, ProviderContext, ProviderError};
 use li_inference::{
     SolverError, SolverScratch, SumProductConfig, SumProductSolver,
 };
-use li_storage::{CommitResult, LedgerError, ResolutionLedger};
+use li_storage::{
+    CommitResult, LedgerError, LedgerHighWatermarks, ResolutionLedger,
+};
 use li_workspace::{
     CommittedAssociation, HotIdentity, HotWorkspace, WorkerScratch,
     WorkspaceError,
@@ -124,8 +126,23 @@ pub struct ProcessResult {
     pub final_version: CommitVersion,
     /// Durable decisions in input observation order.
     pub decisions: Box<[Arc<DecisionRecord>]>,
+    /// Resolution details in input order, including allocated identity IDs.
+    pub outcomes: Box<[ResolutionOutcome]>,
     /// Host writes that failed and remain retryable in the outbox.
     pub pending_materializations: Box<[MaterializationId]>,
+}
+
+/// One committed observation resolution with any newly allocated identity.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolutionOutcome {
+    /// Observation resolved by the decision.
+    pub observation: li_core::ObservationId,
+    /// Durable policy decision.
+    pub decision: Arc<DecisionRecord>,
+    /// Durable posterior and provenance supporting the decision.
+    pub inference: Arc<InferenceRecord>,
+    /// Identity allocated when the action was `CreateIdentity`.
+    pub created_identity: Option<IdentityId>,
 }
 
 /// Marker for a received but unpersisted batch.
@@ -241,8 +258,8 @@ impl<T> BoundedIngress<T> {
 struct Sequence(AtomicU64);
 
 impl Sequence {
-    fn new() -> Self {
-        Self(AtomicU64::new(1))
+    fn after(high_watermark: u64) -> Self {
+        Self(AtomicU64::new(high_watermark.saturating_add(1)))
     }
 
     fn next(&self) -> Result<u64, PipelineError> {
@@ -264,13 +281,13 @@ struct IdPool {
 }
 
 impl IdPool {
-    fn new() -> Self {
+    fn after(high_watermarks: LedgerHighWatermarks) -> Self {
         Self {
-            transactions: Sequence::new(),
-            inferences: Sequence::new(),
-            decisions: Sequence::new(),
-            identities: Sequence::new(),
-            materializations: Sequence::new(),
+            transactions: Sequence::after(high_watermarks.transaction),
+            inferences: Sequence::after(high_watermarks.inference),
+            decisions: Sequence::after(high_watermarks.decision),
+            identities: Sequence::after(high_watermarks.identity),
+            materializations: Sequence::after(high_watermarks.materialization),
         }
     }
 
@@ -342,6 +359,7 @@ where
         scratch: WorkerScratch,
         history_capacity: usize,
     ) -> Result<Self, PipelineError> {
+        let high_watermarks = ledger.high_watermarks();
         Ok(Self {
             ledger,
             planner,
@@ -353,7 +371,7 @@ where
             workspace,
             scratch,
             solver_scratch: SolverScratch::default(),
-            ids: IdPool::new(),
+            ids: IdPool::after(high_watermarks),
             history_capacity,
             pending: Vec::new(),
             associations: Vec::new(),
@@ -533,6 +551,7 @@ where
         let mut commands =
             Vec::with_capacity(observations.len().saturating_mul(2));
         let mut decisions = Vec::with_capacity(observations.len());
+        let mut outcomes = Vec::with_capacity(observations.len());
         let mut materializations = Vec::new();
         self.associations.clear();
 
@@ -573,7 +592,7 @@ where
                 None
             };
             commands.push(ResolutionCommand::CommitResolution {
-                inference,
+                inference: Arc::clone(&inference),
                 decision: Arc::clone(&decision),
                 created_identity,
             });
@@ -613,6 +632,12 @@ where
                     relation,
                 ));
             }
+            outcomes.push(ResolutionOutcome {
+                observation: observation.id(),
+                decision: Arc::clone(&decision),
+                inference,
+                created_identity,
+            });
             decisions.push(decision);
         }
         let phase = phase.decided();
@@ -635,8 +660,8 @@ where
                     CommitVersion::ZERO,
                 ));
             }
-            self.workspace.apply_committed(association)?;
         }
+        self.workspace.apply_committed_batch(&self.associations)?;
 
         self.pending.clear();
         for (materialization, decision, relation) in materializations {
@@ -660,6 +685,7 @@ where
             resolution_commit,
             final_version: self.ledger.current_version(),
             decisions: decisions.into_boxed_slice(),
+            outcomes: outcomes.into_boxed_slice(),
             pending_materializations: self.pending.clone().into_boxed_slice(),
         })
     }
@@ -866,9 +892,19 @@ mod tests {
         ResolutionRuntime<MemoryLedger, OccurPlanner, Materializer>,
         PipelineError,
     > {
+        runtime_with_ledger(MemoryLedger::default(), failures)
+    }
+
+    fn runtime_with_ledger(
+        ledger: MemoryLedger,
+        failures: usize,
+    ) -> Result<
+        ResolutionRuntime<MemoryLedger, OccurPlanner, Materializer>,
+        PipelineError,
+    > {
         let loss = LossModel::new(4.0, 4.0, 4.0, 10.0)?;
         ResolutionRuntime::new(
-            MemoryLedger::default(),
+            ledger,
             OccurPlanner,
             Materializer {
                 failures_left: AtomicUsize::new(failures),
@@ -918,6 +954,13 @@ mod tests {
         assert_eq!(result.resolution_commit.version, CommitVersion::new(2));
         assert_eq!(result.final_version, CommitVersion::new(3));
         assert!(result.pending_materializations.is_empty());
+        assert_eq!(result.outcomes.len(), 1);
+        assert_eq!(result.outcomes[0].observation, li_core::ObservationId(1));
+        assert!(result.outcomes[0].created_identity.is_some());
+        assert_eq!(
+            result.outcomes[0].decision.inference,
+            result.outcomes[0].inference.id
+        );
         assert_eq!(runtime.workspace().len(), 1);
         Ok(())
     }
@@ -945,6 +988,29 @@ mod tests {
             Err(PipelineError::EmptyBatch)
         ));
         assert_eq!(runtime.ledger().version(), CommitVersion::ZERO);
+        Ok(())
+    }
+
+    #[test]
+    fn runtime_restart_resumes_every_stable_identifier_sequence()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut first = runtime(0)?;
+        let first_result = first.process_batch(&[observation(1)?])?;
+        let first_identity = first_result.outcomes[0]
+            .created_identity
+            .ok_or_else(|| std::io::Error::other("missing first identity"))?;
+        let ledger = first.ledger().clone();
+
+        let mut restarted = runtime_with_ledger(ledger, 0)?;
+        let second_result = restarted.process_batch(&[observation(2)?])?;
+        let second_identity = second_result.outcomes[0]
+            .created_identity
+            .ok_or_else(|| std::io::Error::other("missing second identity"))?;
+
+        assert!(second_identity > first_identity);
+        assert!(
+            second_result.evidence_commit.version > first_result.final_version
+        );
         Ok(())
     }
 }

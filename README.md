@@ -10,6 +10,17 @@ event-state knowledge graph. The implementation separates three planes:
   decisions, revisions, dependencies, outbox entries, and receipts;
 - a host-only graph containing accepted native event-state relations.
 
+## Python
+
+The typed `licorne` extension exposes V2 observations, collective inference,
+dynamic client-defined candidate/factor providers, the hot workspace and
+storage contracts, host-graph materialization, standards projection, and a
+bounded asynchronous resolver. H3 is available only as an optional provider
+index; it has no role in default resolution semantics.
+
+See the [Python guide](python/README.md) for installation and an asynchronous
+create-then-match example.
+
 ## Benchmarks
 
 Benchmarked on a M2 Apple chip.
