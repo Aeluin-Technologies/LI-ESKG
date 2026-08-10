@@ -32,6 +32,29 @@ jobs:
       - name: Cargo fmt
         run: cargo fmt --check
 
+  python-style:
+    name: Check Python style & types
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout the repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+        with:
+          enable-cache: true
+
+      - name: Check Python formatting with ruff
+        run: uvx ruff format --check python
+
+      - name: Lint Python with ruff
+        run: uvx ruff check python
+
+      - name: Typecheck with pyright
+        run: uvx pyright python
+
   clippy:
     name: Run clippy
     needs: [style]
@@ -77,6 +100,34 @@ jobs:
       - name: Build & Test
         run: cargo test --all-features --locked
 
+  python-test:
+    name: Run Python tests
+    needs: [clippy]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout the repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: moonrepo/setup-rust@v1
+        with:
+          channel: stable
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+        with:
+          enable-cache: true
+
+      - name: Install dependencies & build Rust extension
+        run: |
+          uv sync --frozen --directory python
+          uv run --directory python maturin develop
+
+      - name: Run pytest
+        run: uv run --directory python pytest
+
   benchmark:
     name: Run benchmarks
     needs: [clippy]
@@ -87,7 +138,7 @@ jobs:
 
     steps:
       - name: Checkout the repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
