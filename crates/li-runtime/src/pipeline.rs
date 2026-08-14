@@ -25,7 +25,7 @@ use li_storage::{
 };
 use li_workspace::{
     CommittedAssociation, HotIdentity, HotWorkspace, WorkerScratch,
-    WorkspaceError,
+    WorkspaceError, WorkspacePool, WorkspacePoolError,
 };
 use thiserror::Error;
 use tracing::{info_span, instrument};
@@ -113,6 +113,9 @@ pub enum PipelineError {
     /// Hot cache could not apply a durable association.
     #[error(transparent)]
     Workspace(#[from] WorkspaceError),
+    /// Pooled execution memory could not be borrowed safely.
+    #[error(transparent)]
+    WorkspacePool(#[from] WorkspacePoolError),
 }
 
 /// Successful batch result, including host writes left safely pending.
@@ -403,6 +406,45 @@ where
         &mut self,
         observations: &[ObservationEnvelope],
     ) -> Result<ProcessResult, PipelineError> {
+        let mut workspace = std::mem::take(&mut self.workspace);
+        let mut scratch = std::mem::take(&mut self.scratch);
+        let result = self.process_batch_with_resources(
+            observations,
+            &mut workspace,
+            &mut scratch,
+        );
+        self.workspace = workspace;
+        self.scratch = scratch;
+        result
+    }
+
+    /// Executes one tenant batch using a scrub-on-return shared workspace.
+    ///
+    /// The runtime's ledger, providers, snapshots, identifier sequences, and
+    /// solver state remain tenant-owned. Only transient allocation containers
+    /// are borrowed from `pool`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PipelineError`] for pool, provider, inference, policy, or
+    /// durable ledger invariant failures. The lease is scrubbed on every exit.
+    #[instrument(skip_all, fields(batch_len = observations.len()))]
+    pub fn process_batch_pooled(
+        &mut self,
+        observations: &[ObservationEnvelope],
+        pool: &WorkspacePool,
+    ) -> Result<ProcessResult, PipelineError> {
+        let mut lease = pool.borrow();
+        let (workspace, scratch) = lease.resources_mut()?;
+        self.process_batch_with_resources(observations, workspace, scratch)
+    }
+
+    fn process_batch_with_resources(
+        &mut self,
+        observations: &[ObservationEnvelope],
+        workspace: &mut HotWorkspace,
+        scratch: &mut WorkerScratch,
+    ) -> Result<ProcessResult, PipelineError> {
         if observations.is_empty() {
             return Err(PipelineError::EmptyBatch);
         }
@@ -430,8 +472,8 @@ where
         let evidence_commit = self.ledger.commit_envelope(persistence)?;
         let phase = phase.persisted(evidence_commit.version);
 
-        self.scratch.reset(observations.len());
-        self.scratch.observations.extend_from_slice(observations);
+        scratch.reset(observations.len());
+        scratch.observations.extend_from_slice(observations);
         let snapshot = self.snapshot.load_full();
         let providers = self.providers.load_full();
         let context = ProviderContext {
@@ -450,11 +492,11 @@ where
             // it write into the solver buffer directly, avoiding a second
             // copy, sort, and dedup pass on the dominant deployment path.
             provider.generate_candidates(
-                &self.scratch.observations,
+                &scratch.observations,
                 context,
-                &mut self.scratch.candidates,
+                &mut scratch.candidates,
             )?;
-            let actual = self.scratch.candidates.observation_count();
+            let actual = scratch.candidates.observation_count();
             if actual != observations.len() {
                 return Err(PipelineError::IncompleteProvider {
                     provider: provider.provider_id(),
@@ -464,14 +506,13 @@ where
             }
         } else {
             for provider in providers.iter() {
-                self.scratch.provider_candidates.reset(observations.len());
+                scratch.provider_candidates.reset(observations.len());
                 provider.generate_candidates(
-                    &self.scratch.observations,
+                    &scratch.observations,
                     context,
-                    &mut self.scratch.provider_candidates,
+                    &mut scratch.provider_candidates,
                 )?;
-                let actual =
-                    self.scratch.provider_candidates.observation_count();
+                let actual = scratch.provider_candidates.observation_count();
                 if actual != observations.len() {
                     return Err(PipelineError::IncompleteProvider {
                         provider: provider.provider_id(),
@@ -481,32 +522,32 @@ where
                 }
                 for index in 0..observations.len() {
                     if let Some(candidates) =
-                        self.scratch.provider_candidates.get(index)
+                        scratch.provider_candidates.get(index)
                     {
-                        self.scratch.candidate_groups[index]
+                        scratch.candidate_groups[index]
                             .extend_from_slice(candidates);
                     }
                 }
             }
             for index in 0..observations.len() {
-                self.scratch.candidates.push_observation(
+                scratch.candidates.push_observation(
                     index,
                     observations.len(),
-                    self.scratch.candidate_groups[index].drain(..),
+                    scratch.candidate_groups[index].drain(..),
                 )?;
             }
         }
         for provider in providers.iter() {
             provider.emit_factors(
-                &self.scratch.observations,
-                &self.scratch.candidates,
+                &scratch.observations,
+                &scratch.candidates,
                 context,
-                &mut self.scratch.factors,
+                &mut scratch.factors,
             )?;
         }
         let posterior = self.solver.solve(
-            &self.scratch.candidates,
-            self.scratch.factors.as_slice(),
+            &scratch.candidates,
+            scratch.factors.as_slice(),
             &mut self.solver_scratch,
         )?;
         let phase = phase.inferred();
@@ -527,8 +568,7 @@ where
             configuration_hash: snapshot.configuration_hash,
         });
         let diagnostics = Arc::new(posterior.diagnostics);
-        let has_contributions = self
-            .scratch
+        let has_contributions = scratch
             .factors
             .as_slice()
             .iter()
@@ -536,7 +576,7 @@ where
         let mut contribution_groups = has_contributions.then(|| {
             let mut groups = Vec::with_capacity(observations.len());
             groups.resize_with(observations.len(), Vec::new);
-            for factor in self.scratch.factors.as_slice() {
+            for factor in scratch.factors.as_slice() {
                 for variable in factor.variables() {
                     let Ok(index) = usize::try_from(*variable) else {
                         continue;
@@ -651,8 +691,8 @@ where
         let phase = phase.committed(resolution_commit.version);
 
         for association in self.associations.iter().copied() {
-            if self.workspace.get(association.identity).is_none() {
-                self.workspace.insert(HotIdentity::new(
+            if workspace.get(association.identity).is_none() {
+                workspace.insert(HotIdentity::new(
                     association.identity,
                     4,
                     self.history_capacity,
@@ -661,7 +701,7 @@ where
                 ));
             }
         }
-        self.workspace.apply_committed_batch(&self.associations)?;
+        workspace.apply_committed_batch(&self.associations)?;
 
         self.pending.clear();
         for (materialization, decision, relation) in materializations {
@@ -820,6 +860,38 @@ mod tests {
                     Vec::new(),
                 )?);
             }
+            Ok(())
+        }
+    }
+
+    struct IncompleteProvider;
+
+    impl FactorProvider for IncompleteProvider {
+        fn artifact(&self) -> ProviderArtifact {
+            ProviderArtifact {
+                provider: ProviderId(99),
+                schema: SchemaId(99),
+                model_version: 1,
+                calibration_id: 1,
+            }
+        }
+
+        fn generate_candidates(
+            &self,
+            _batch: &[ObservationEnvelope],
+            _context: ProviderContext,
+            _output: &mut CandidateBuffer,
+        ) -> Result<(), ProviderError> {
+            Ok(())
+        }
+
+        fn emit_factors(
+            &self,
+            _batch: &[ObservationEnvelope],
+            _candidates: &CandidateBuffer,
+            _context: ProviderContext,
+            _output: &mut FactorBuffer,
+        ) -> Result<(), ProviderError> {
             Ok(())
         }
     }
@@ -1011,6 +1083,75 @@ mod tests {
         assert!(
             second_result.evidence_commit.version > first_result.final_version
         );
+        Ok(())
+    }
+
+    #[test]
+    fn pooled_runtimes_share_allocations_without_sharing_tenant_state()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let pool = WorkspacePool::new(li_workspace::WorkspacePoolConfig::new(
+            1, 8, 4, 8, 4, 16,
+        )?);
+        let mut first = runtime(0)?;
+        let mut second = runtime(0)?;
+
+        let first_batch =
+            first.process_batch_pooled(&[observation(1)?], &pool)?;
+        let second_batch =
+            second.process_batch_pooled(&[observation(1)?], &pool)?;
+        let first_next =
+            first.process_batch_pooled(&[observation(2)?], &pool)?;
+
+        assert_eq!(
+            first_batch.outcomes[0].created_identity,
+            Some(IdentityId(1))
+        );
+        assert_eq!(
+            second_batch.outcomes[0].created_identity,
+            Some(IdentityId(1))
+        );
+        assert_eq!(
+            first_next.outcomes[0].created_identity,
+            Some(IdentityId(2))
+        );
+        assert_eq!(
+            second.ledger().current_version(),
+            second_batch.final_version
+        );
+        assert!(
+            first.ledger().current_version() >
+                second.ledger().current_version()
+        );
+        assert_eq!(pool.stats().created, 1);
+        assert_eq!(pool.stats().idle, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn pooled_resources_return_scrubbed_after_provider_failure()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let pool = WorkspacePool::new(li_workspace::WorkspacePoolConfig::new(
+            1, 8, 4, 8, 4, 16,
+        )?);
+        let mut runtime = runtime(0)?;
+        runtime.publish(
+            vec![Arc::new(IncompleteProvider)],
+            RuntimeSnapshot {
+                host: CommitVersion::ZERO,
+                candidates: 1,
+                configuration_hash: ContentHash::new([9; 32]),
+            },
+        );
+        let result = runtime.process_batch_pooled(&[observation(1)?], &pool);
+        assert!(matches!(
+            result,
+            Err(PipelineError::IncompleteProvider { .. })
+        ));
+        assert_eq!(pool.stats().idle, 1);
+        let mut lease = pool.borrow();
+        let (workspace, scratch) = lease.resources_mut()?;
+        assert!(workspace.is_empty());
+        assert!(scratch.observations.is_empty());
         Ok(())
     }
 }

@@ -8,5 +8,7 @@
 #![deny(unsafe_code, missing_docs)]
 
 pub mod hot;
+pub mod pool;
 
 pub use hot::*;
+pub use pool::*;

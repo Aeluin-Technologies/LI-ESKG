@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use zeroize::Zeroize;
 
 use crate::evidence::ContentHash;
 use crate::host::HostEntityRef;
@@ -22,6 +23,16 @@ pub enum IdentityReference {
     Latent(IdentityId),
     /// Lightweight authoritative host-entity reference.
     Known(HostEntityRef),
+}
+
+impl IdentityReference {
+    /// Scrubs tenant-specific identity values in transient candidate storage.
+    pub fn zeroize_sensitive(&mut self) {
+        match self {
+            Self::Latent(identity) => identity.0.zeroize(),
+            Self::Known(reference) => reference.zeroize_sensitive(),
+        }
+    }
 }
 
 /// One value in the finite inference domain `C(o) union {new, noise}`.
@@ -144,6 +155,15 @@ impl ScoreContribution {
     /// Borrows the documented statistical validity domain.
     pub fn validity_domain(&self) -> &str {
         &self.validity_domain
+    }
+
+    /// Scrubs transient statistical evidence before buffer reuse.
+    pub fn zeroize_sensitive(&mut self) {
+        self.value.zeroize();
+        self.provider.0.zeroize();
+        self.model_version.zeroize();
+        self.calibration_id.zeroize();
+        self.validity_domain = Arc::from("redacted");
     }
 }
 

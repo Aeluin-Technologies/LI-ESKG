@@ -15,7 +15,9 @@ The binding provides:
   Sum-Product inference;
 - the bounded hot workspace, atomic storage contracts, authoritative host
   graph, and standards projector;
-- a bounded Crossbeam ingestion queue and Tokio-backed `asyncio` results;
+- bounded Crossbeam ingestion, fair tenant scheduling, a fixed worker set, and
+  Tokio-backed `asyncio` results;
+- isolated per-tenant ledgers/runtimes sharing only scrubbed allocation pools;
 - optional spatial utilities and an H3 index, with no H3 dependency in the
   default resolver semantics.
 
@@ -27,8 +29,8 @@ generation and once for factor emission. Returning an integer is shorthand for
 `Candidate.latent(id)`; `Candidate.known(...)` references an authoritative host
 entity without loading it into the hot workspace.
 
-Callbacks are synchronous because they execute in the dedicated resolver
-worker. Async AI pipelines should run in Galadril before submission and place
+Callbacks are synchronous because they execute in a bounded native worker.
+Async AI pipelines should run in Galadril before submission and place
 their canonical analysis in `Observation.payload`. A provider may query a
 persistent database or ANN service from its callback, but a native Rust
 provider is preferable for very hot numeric loops.
@@ -98,8 +100,9 @@ async def consume(
 async def main(index) -> None:
     resolver = licorne.AsyncResolver(
         providers=[ClientProvider(index)],
+        tenant_id="client-7",
         candidate_snapshot=index.snapshot_version,
-        ledger_path="./data/client-7-resolution-ledger",
+        ledger_root="./data/resolution-ledgers",
     )
     notifications = asyncio.Queue(maxsize=128)
     pump = asyncio.create_task(consume(resolver, notifications))
@@ -108,6 +111,7 @@ async def main(index) -> None:
     resolver.submit(licorne.Observation(1, 4, 20, 1_000_000, analysis))
     batch = await notifications.get()
     batch.raise_for_error()
+    assert batch.tenant_id == "client-7"
 
     resolver.close()
     pump.cancel()
@@ -115,6 +119,39 @@ async def main(index) -> None:
         await pump
     await resolver.wait_closed()
 ```
+
+## Pooled tenant isolation
+
+One resolver owns a bounded round-robin scheduler and fixed execution-thread
+set. Each registered tenant still owns a distinct `ResolutionRuntime`, ledger,
+provider set, snapshot, and ID sequence. Only `HotWorkspace` and
+`WorkerScratch` allocations cross tenants, and a lease is zeroized before it
+can return to the idle pool.
+
+```python
+resolver = licorne.AsyncResolver(
+    tenant_id="client-a",
+    providers=[ClientProvider(index_a)],
+    ledger_root="./data/tenant-ledgers",
+    worker_threads=4,
+    pool_max_idle=4,
+)
+resolver.register_tenant(
+    "client-b",
+    providers=[ClientProvider(index_b)],
+    candidate_snapshot=index_b.snapshot_version,
+)
+
+resolver.submit(client_a_observation)
+resolver.submit(client_b_observation, tenant_id="client-b")
+resolver.flush_all()
+```
+
+Tenant identifiers are restricted to safe ASCII path components. With
+`ledger_root`, durable ledgers are created only as direct, non-symlink child
+directories; arbitrary per-tenant paths are never accepted. `ledger_path`
+remains available only for the backward-compatible default single tenant and
+cannot be combined with `ledger_root`.
 
 ## Large persistent deployments
 

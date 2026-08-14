@@ -8,6 +8,7 @@ use li_core::{
 };
 use smallvec::SmallVec;
 use thiserror::Error;
+use zeroize::Zeroize;
 
 /// Error returned by provider dispatch or reusable buffer validation.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -150,6 +151,16 @@ impl CandidateBuffer {
     pub fn candidate_count(&self) -> usize {
         self.candidates.len()
     }
+
+    /// Scrubs tenant identity values while retaining structural allocations.
+    pub fn zeroize_sensitive(&mut self) {
+        for candidate in &mut self.candidates {
+            candidate.zeroize_sensitive();
+        }
+        self.candidates.clear();
+        self.offsets.clear();
+        self.next_observation = 0;
+    }
 }
 
 /// Dense factor table over batch-local assignment variables.
@@ -230,6 +241,13 @@ impl FactorTable {
     pub fn contributions(&self) -> &[ScoreContribution] {
         &self.contributions
     }
+
+    fn zeroize_sensitive(&mut self) {
+        self.log_potentials.zeroize();
+        for contribution in &mut self.contributions {
+            contribution.zeroize_sensitive();
+        }
+    }
 }
 
 /// Caller-owned collection of compiled provider factor tables.
@@ -264,6 +282,14 @@ impl FactorBuffer {
     /// Returns a factor subrange for provider-specific batching.
     pub fn range(&self, range: Range<usize>) -> Option<&[FactorTable]> {
         self.factors.get(range)
+    }
+
+    /// Scrubs factor evidence while retaining the table-vector allocation.
+    pub fn zeroize_sensitive(&mut self) {
+        for factor in &mut self.factors {
+            factor.zeroize_sensitive();
+        }
+        self.factors.clear();
     }
 }
 
@@ -382,5 +408,36 @@ mod tests {
                 actual: 1
             })
         );
+    }
+
+    #[test]
+    fn factor_scrub_overwrites_evidence_but_preserves_valid_shape() {
+        let contribution = ScoreContribution::new(
+            8.0,
+            ScoreSemantics::LogLikelihood,
+            ProviderId(9),
+            10,
+            11,
+            "tenant-secret-domain",
+        );
+        assert!(contribution.is_ok());
+        if let Ok(contribution) = contribution {
+            let factor = FactorTable::new(
+                SmallVec::from_slice(&[0]),
+                SmallVec::from_slice(&[2]),
+                vec![4.0, -4.0],
+                vec![contribution],
+            );
+            assert!(factor.is_ok());
+            if let Ok(mut factor) = factor {
+                factor.zeroize_sensitive();
+                assert_eq!(factor.log_potentials(), &[0.0, 0.0]);
+                assert_eq!(factor.contributions()[0].value(), 0.0);
+                assert_eq!(
+                    factor.contributions()[0].validity_domain(),
+                    "redacted"
+                );
+            }
+        }
     }
 }

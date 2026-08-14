@@ -66,6 +66,14 @@ impl<T> BoundedHistory<T> {
         self.entries.clear();
     }
 
+    /// Mutates every retained value before clearing logical history.
+    pub fn clear_with(&mut self, mut scrub: impl FnMut(&mut T)) {
+        for entry in &mut self.entries {
+            scrub(entry);
+        }
+        self.entries.clear();
+    }
+
     /// Appends an entry and returns the evicted oldest entry, if any.
     pub fn push(&mut self, entry: T) -> Option<T> {
         if self.capacity == 0 {
@@ -138,5 +146,15 @@ mod tests {
             r#"{"entries":[1,2],"capacity":1}"#,
         );
         assert!(invalid.is_err());
+    }
+
+    #[test]
+    fn clear_with_scrubs_values_and_retains_capacity() {
+        let mut history = BoundedHistory::new(2);
+        let _ = history.push(7_u64);
+        let capacity = history.entries.capacity();
+        history.clear_with(|value| *value = 0);
+        assert!(history.is_empty());
+        assert_eq!(history.entries.capacity(), capacity);
     }
 }

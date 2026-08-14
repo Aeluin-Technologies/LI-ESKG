@@ -241,6 +241,8 @@ class Resolution:
 
 class BatchResult:
     @property
+    def tenant_id(self) -> str: ...
+    @property
     def tickets(self) -> list[int]: ...
     @property
     def resolutions(self) -> list[Resolution]: ...
@@ -265,17 +267,33 @@ class AsyncResolver:
         max_batch_size: int = 256,
         max_batch_latency_ms: int = 5,
         providers: Sequence[AnalysisProvider],
+        tenant_id: str = "default",
+        worker_threads: int = 2,
+        pool_max_idle: int = 4,
         host_snapshot: int = 0,
         candidate_snapshot: int = 0,
         configuration_hash: bytes | None = None,
+        ledger_root: str | PathLike[str] | None = None,
         ledger_path: str | PathLike[str] | None = None,
         candidate_log_prior: float = 0.0,
         new_log_prior: float = 0.0,
         noise_log_prior: float = -4.0,
         history_capacity: int = 16,
     ) -> None: ...
-    def submit(self, observation: Observation) -> int: ...
-    def flush(self) -> None: ...
+    def register_tenant(
+        self,
+        tenant_id: str,
+        *,
+        providers: Sequence[AnalysisProvider],
+        host_snapshot: int = 0,
+        candidate_snapshot: int = 0,
+        configuration_hash: bytes | None = None,
+    ) -> None: ...
+    def submit(
+        self, observation: Observation, *, tenant_id: str | None = None
+    ) -> int: ...
+    def flush(self, *, tenant_id: str | None = None) -> None: ...
+    def flush_all(self) -> None: ...
     def try_result(self) -> BatchResult | None: ...
     def next_result(
         self, timeout_seconds: float | None = None
