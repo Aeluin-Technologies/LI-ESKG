@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use zeroize::Zeroize;
 
 use crate::ids::{
     CommitVersion, EventId, PhysicalNodeId, SemanticNodeId, StateId,
@@ -68,6 +69,13 @@ impl HostEntityRef {
     /// Returns the coherent host snapshot version.
     pub const fn snapshot(&self) -> CommitVersion {
         self.snapshot
+    }
+
+    /// Scrubs a transient host reference before pooled allocation reuse.
+    pub fn zeroize_sensitive(&mut self) {
+        self.backend.zeroize();
+        self.key = Arc::from("<redacted>");
+        self.snapshot = CommitVersion::ZERO;
     }
 }
 

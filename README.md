@@ -15,8 +15,10 @@ event-state knowledge graph. The implementation separates three planes:
 The typed `licorne` extension exposes V2 observations, collective inference,
 dynamic client-defined candidate/factor providers, the hot workspace and
 storage contracts, host-graph materialization, standards projection, and a
-bounded asynchronous resolver. H3 is available only as an optional provider
-index; it has no role in default resolution semantics.
+bounded asynchronous resolver. Its pooled single-tenant scheduler keeps one
+ledger and logical runtime per tenant while sharing only scrubbed workspace
+allocations and a fixed execution-thread set. H3 is available only as an
+optional provider index; it has no role in default resolution semantics.
 
 See the [Python guide](python/README.md) for installation and an asynchronous
 create-then-match example.

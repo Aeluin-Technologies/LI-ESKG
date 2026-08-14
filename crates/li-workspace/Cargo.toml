@@ -10,3 +10,4 @@ arc-swap = "1.7"
 bytes = { version = "1.10", features = ["serde"] }
 hashbrown = "0.17"
 thiserror = "2"
+zeroize = "1.8"

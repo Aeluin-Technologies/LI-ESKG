@@ -11,6 +11,7 @@ use li_core::{
 };
 use li_factors::{CandidateBuffer, FactorBuffer};
 use thiserror::Error;
+use zeroize::Zeroize;
 
 /// Provider-owned opaque sufficient or bounded summary handle.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +92,22 @@ impl HotIdentity {
             self.summaries.push(summary);
         }
     }
+
+    fn zeroize_sensitive(&mut self) {
+        self.identity.0.zeroize();
+        for summary in &mut self.summaries {
+            summary.provider.0.zeroize();
+            summary.schema.0.zeroize();
+            zeroize_bytes(&mut summary.opaque_key);
+            summary.version.zeroize();
+            summary.content_hash.zeroize_sensitive();
+        }
+        self.summaries.clear();
+        self.history
+            .clear_with(|observation| observation.0.zeroize());
+        self.last_activation = Timestamp::UNIX_EPOCH;
+        self.applied_version = CommitVersion::ZERO;
+    }
 }
 
 /// Proof object produced only after an association ledger commit succeeds.
@@ -121,7 +138,7 @@ pub enum WorkspaceError {
 }
 
 /// Active V2 belief cache with bounded history and allocation reuse.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct HotWorkspace {
     identities: Vec<Option<HotIdentity>>,
     identity_indexes: HashMap<IdentityId, usize>,
@@ -336,6 +353,23 @@ impl HotWorkspace {
     pub fn is_empty(&self) -> bool {
         self.identity_indexes.is_empty()
     }
+
+    /// Scrubs tenant state while retaining top-level allocation capacity.
+    pub fn zeroize_sensitive(&mut self) {
+        for identity in self.identities.iter_mut().filter_map(Option::as_mut) {
+            identity.zeroize_sensitive();
+        }
+        self.identities.clear();
+        self.identity_indexes.clear();
+        self.free_indexes.clear();
+    }
+}
+
+fn zeroize_bytes(bytes: &mut Bytes) {
+    let owned = std::mem::take(bytes);
+    if let Ok(mut unique) = owned.try_into_mut() {
+        unique.as_mut().zeroize();
+    }
 }
 
 /// Atomically published read-mostly provider or candidate-index snapshot.
@@ -364,7 +398,7 @@ impl<T> PublishedSnapshot<T> {
 }
 
 /// Per-worker allocation pool reused across complete collective batches.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct WorkerScratch {
     /// Loaded immutable observation envelopes.
     pub observations: Vec<ObservationEnvelope>,
@@ -424,6 +458,27 @@ impl WorkerScratch {
             group.clear();
         }
         self.factors.clear();
+        self.messages.clear();
+        self.adjacency_offsets.clear();
+        self.selection.clear();
+    }
+
+    /// Scrubs evidence-bearing buffers and retains structural allocations.
+    pub fn zeroize_sensitive(&mut self) {
+        for observation in &mut self.observations {
+            observation.zeroize_sensitive();
+        }
+        self.observations.clear();
+        self.candidates.zeroize_sensitive();
+        self.provider_candidates.zeroize_sensitive();
+        for group in &mut self.candidate_groups {
+            for candidate in group.iter_mut() {
+                candidate.zeroize_sensitive();
+            }
+            group.clear();
+        }
+        self.factors.zeroize_sensitive();
+        self.messages.zeroize();
         self.messages.clear();
         self.adjacency_offsets.clear();
         self.selection.clear();

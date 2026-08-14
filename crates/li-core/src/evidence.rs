@@ -5,6 +5,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use zeroize::Zeroize;
 
 use crate::ids::{ObservationId, SchemaId, SourceId};
 use crate::observation::{Modality, Timestamp};
@@ -34,6 +35,11 @@ impl ContentHash {
     /// Returns the digest bytes by reference.
     pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0
+    }
+
+    /// Overwrites a transient copy of the digest before allocation reuse.
+    pub fn zeroize_sensitive(&mut self) {
+        self.0.zeroize();
     }
 }
 
@@ -271,6 +277,67 @@ impl ObservationEnvelope {
     pub const fn supersedes(&self) -> Option<ObservationId> {
         self.supersedes
     }
+
+    /// Scrubs sensitive fields in a transient workspace copy.
+    ///
+    /// Shared payload allocations owned by a ledger are detached rather than
+    /// modified. Uniquely owned inline and quality byte buffers are
+    /// overwritten before release.
+    pub fn zeroize_sensitive(&mut self) {
+        self.id.0.zeroize();
+        self.source.0.zeroize();
+        self.modality.0.zeroize();
+        self.event_time = Timestamp::UNIX_EPOCH;
+        self.ingestion_time = Timestamp::UNIX_EPOCH;
+        match &mut self.payload {
+            PayloadRef::Inline(bytes) => zeroize_bytes(bytes),
+            PayloadRef::External {
+                backend,
+                key,
+                length,
+            } => {
+                backend.zeroize();
+                *key = Arc::from("");
+                length.zeroize();
+            },
+        }
+        self.payload = PayloadRef::Inline(Bytes::new());
+        match &mut self.quality {
+            QualityMetadata::PositionCovariance(matrix) => matrix.zeroize(),
+            QualityMetadata::Detection {
+                class_probability,
+                localization_quality,
+            } => {
+                *class_probability = Probability::new(0.0);
+                *localization_quality = Probability::new(0.0);
+            },
+            QualityMetadata::TextMention { start, end, score } => {
+                start.zeroize();
+                end.zeroize();
+                *score = Probability::new(0.0);
+            },
+            QualityMetadata::Opaque { schema, bytes } => {
+                schema.0.zeroize();
+                zeroize_bytes(bytes);
+            },
+        }
+        self.quality = QualityMetadata::Opaque {
+            schema: SchemaId(0),
+            bytes: Bytes::new(),
+        };
+        self.content_hash.zeroize_sensitive();
+        if let Some(supersedes) = &mut self.supersedes {
+            supersedes.0.zeroize();
+        }
+        self.supersedes = None;
+    }
+}
+
+fn zeroize_bytes(bytes: &mut Bytes) {
+    let owned = std::mem::take(bytes);
+    if let Ok(mut unique) = owned.try_into_mut() {
+        unique.as_mut().zeroize();
+    }
 }
 
 #[cfg(test)]
@@ -352,5 +419,33 @@ mod tests {
             Some(ObservationId(9)),
         );
         assert_eq!(self_correction, Err(EvidenceError::SelfSupersession));
+    }
+
+    #[test]
+    fn transient_observation_scrub_retains_a_valid_redacted_value()
+    -> Result<(), EvidenceError> {
+        let mut observation = ObservationEnvelope::new(
+            ObservationId(7),
+            SourceId(8),
+            Modality(9),
+            Timestamp::from_micros(10),
+            Timestamp::from_micros(11),
+            PayloadRef::Inline(Bytes::from_static(b"secret")),
+            QualityMetadata::Opaque {
+                schema: SchemaId(12),
+                bytes: Bytes::from_static(b"quality"),
+            },
+            ContentHash::new([13; 32]),
+            None,
+        )?;
+        observation.zeroize_sensitive();
+        assert_eq!(observation.id(), ObservationId(0));
+        assert_eq!(observation.payload(), &PayloadRef::Inline(Bytes::new()));
+        assert_eq!(observation.content_hash(), ContentHash::new([0; 32]));
+        assert!(matches!(
+            observation.quality(),
+            QualityMetadata::Opaque { schema: SchemaId(0), bytes } if bytes.is_empty()
+        ));
+        Ok(())
     }
 }

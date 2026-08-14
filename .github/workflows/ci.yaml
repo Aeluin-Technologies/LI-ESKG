@@ -53,7 +53,7 @@ jobs:
         run: uvx ruff check python
 
       - name: Typecheck with pyright
-        run: uvx pyright python
+        run: uvx --with pytest pyright python
 
   clippy:
     name: Run clippy
