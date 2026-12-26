@@ -52,6 +52,11 @@ cargo build --locked -p licorne --features pyo3/extension-module
 ln -s "$CARGO_TARGET_DIR/debug/liblicorne.so" "$TEST_TMPDIR/bin/licorne.so"
 export PYTHONPATH="$PWD/providers/splink/src:$TEST_TMPDIR/bin"
 export PYTHONDONTWRITEBYTECODE=1
+if [[ "$1" == partitions ]]; then
+    export PYTHONPATH="$PWD/benchmarks/li-d1:$PWD/providers/splink/integration:$PYTHONPATH"
+    "$PYO3_PYTHON" -B -m unittest discover -s benchmarks/identity -p test_metrics.py
+    exec "$PYO3_PYTHON" -B benchmarks/identity/partitions.py
+fi
 if [[ "$1" == spicedb ]]; then
     curl -fsSL --retry 3 https://github.com/authzed/spicedb/releases/download/v1.56.2/spicedb_1.56.2_linux_amd64.tar.gz -o "$TEST_TMPDIR/spice.tar.gz"
     echo "490dd2f91b5ef3a7afab600949f605a3db4d72eaa34e8b4172b38f20d1a3e477  $TEST_TMPDIR/spice.tar.gz" | sha256sum -c -
