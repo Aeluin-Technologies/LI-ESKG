@@ -1,0 +1,301 @@
+//! Dedicated FIFO worker and fixed outstanding reservations per private view.
+
+use super::{Failure, Generation, Probability, Reply, SealedBatch};
+use crossbeam_channel::{Sender, bounded};
+use std::sync::{
+    Arc, Condvar, Mutex, Weak,
+    atomic::{AtomicBool, Ordering},
+};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+/// Trusted host boundary. Check live access to every referenced record and
+/// independently approved definition, including profile and archive pins.
+/// Run the short action exactly once under a revocation fence or return None.
+/// Do not reenter the lane. The callback itself runs outside this fence.
+pub trait Fence: Send + Sync + 'static {
+    /// Linearize the action against all relevant revocations.
+    fn with_access<T>(
+        &self,
+        batch: &SealedBatch,
+        action: impl FnOnce() -> T,
+    ) -> Option<T>;
+}
+
+/// Poll between bounded units of trusted callback work.
+#[derive(Default)]
+pub struct Cancellation(AtomicBool);
+impl Cancellation {
+    /// True once cancellation has been requested.
+    pub fn requested(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+    fn request(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+/// Observable lifecycle. Ready includes settled failures.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Status {
+    /// Reserved but awaiting the worker.
+    Queued,
+    /// Worker owns the reservation, including callback cleanup.
+    Running,
+    /// A result or failure awaits consumption.
+    Ready,
+}
+
+struct Slot {
+    status: Status,
+    output: Vec<Probability>,
+    outcome: Result<(), Failure>,
+}
+
+struct Job {
+    batch: SealedBatch,
+    cancel: Cancellation,
+    ready: Condvar,
+    slot: Mutex<Slot>,
+}
+
+/// Private, lane-specific handle. A dropped waiter does not cancel execution.
+#[derive(Clone)]
+pub struct Operation(Weak<Job>, Weak<()>);
+
+struct Reservations {
+    last: u64,
+    outstanding: Vec<Arc<Job>>,
+}
+
+/// Provision one dedicated lane per authenticated generation. The host
+/// bounds lane count and provider memory. At most 64 outstanding batches
+/// share this lane's capacity, including running jobs and unread completions.
+/// Dropping the lane cancels and joins. Providers must cooperate and must
+/// never own, close or wait on their own lane.
+pub struct Lane<G: Fence> {
+    identity: Arc<()>,
+    generation: Generation,
+    limit: usize,
+    gate: Arc<G>,
+    jobs: Option<Sender<Arc<Job>>>,
+    worker: Option<JoinHandle<()>>,
+    reservations: Mutex<Reservations>,
+}
+
+impl<G: Fence> Lane<G> {
+    /// Allocate the private queue and reusable reservation table. No state
+    /// crosses a generation boundary. A panicking callback retires the
+    /// provider and remaining jobs settle as failures.
+    pub fn start(
+        generation: Generation,
+        limit: usize,
+        gate: G,
+        mut solve: impl FnMut(
+            &SealedBatch,
+            &Cancellation,
+        ) -> Result<Reply, Failure>
+        + Send
+        + 'static,
+    ) -> Result<Self, Failure> {
+        if !(1..=64).contains(&limit) {
+            return Err(Failure::Capacity);
+        }
+        let mut outstanding = Vec::new();
+        outstanding
+            .try_reserve_exact(limit)
+            .map_err(|_| Failure::Capacity)?;
+        let gate = Arc::new(gate);
+        let auth = gate.clone();
+        let (jobs, pending) = bounded::<Arc<Job>>(limit);
+        let worker = thread::Builder::new()
+            .spawn(move || {
+                let mut healthy = true;
+                while let Ok(job) = pending.recv() {
+                    let Ok(mut slot) = job.slot.lock() else {
+                        continue;
+                    };
+                    slot.status = Status::Running;
+                    let mut output = std::mem::take(&mut slot.output);
+                    drop(slot);
+                    let result = std::panic::catch_unwind(
+                        std::panic::AssertUnwindSafe(|| {
+                            if job.cancel.requested() {
+                                return Err(Failure::Cancelled);
+                            }
+                            if !healthy {
+                                return Err(Failure::Provider);
+                            }
+                            auth.with_access(&job.batch, || ())
+                                .ok_or(Failure::Denied)?;
+                            if job.cancel.requested() {
+                                return Err(Failure::Cancelled);
+                            }
+                            let reply = solve(&job.batch, &job.cancel)
+                                .map_err(|_| Failure::Provider)?;
+                            if job.cancel.requested() {
+                                return Err(Failure::Cancelled);
+                            }
+                            reply.route(&job.batch, &mut output)
+                        }),
+                    )
+                    .unwrap_or_else(|_| {
+                        healthy = false;
+                        Err(Failure::Provider)
+                    });
+                    if let Ok(mut slot) = job.slot.lock() {
+                        slot.outcome = result;
+                        slot.output = output;
+                        slot.status = Status::Ready;
+                        job.ready.notify_all();
+                    }
+                }
+            })
+            .map_err(|_| Failure::Closed)?;
+        Ok(Self {
+            identity: Arc::new(()),
+            generation,
+            limit,
+            gate,
+            jobs: Some(jobs),
+            worker: Some(worker),
+            reservations: Mutex::new(Reservations {
+                last: 0,
+                outstanding,
+            }),
+        })
+    }
+
+    /// Reserve queue and completion capacity before transferring ownership.
+    pub fn submit_batch(
+        &self,
+        batch: SealedBatch,
+    ) -> Result<Operation, Failure> {
+        if batch.generation() != &self.generation {
+            return Err(Failure::Stale);
+        }
+        let job = Arc::new(Job {
+            batch,
+            cancel: Cancellation::default(),
+            ready: Condvar::new(),
+            slot: Mutex::new(Slot {
+                status: Status::Queued,
+                output: Vec::new(),
+                outcome: Ok(()),
+            }),
+        });
+        self.gate
+            .with_access(&job.batch, || {
+                let mut state =
+                    self.reservations.lock().map_err(|_| Failure::Closed)?;
+                if job.batch.operation.get() <= state.last {
+                    return Err(Failure::Stale);
+                }
+                if state.outstanding.len() >= self.limit {
+                    return Err(Failure::Capacity);
+                }
+                job.slot
+                    .lock()
+                    .map_err(|_| Failure::Closed)?
+                    .output
+                    .try_reserve_exact(job.batch.members.len())
+                    .map_err(|_| Failure::Capacity)?;
+                self.jobs
+                    .as_ref()
+                    .ok_or(Failure::Closed)?
+                    .try_send(job.clone())
+                    .map_err(|_| Failure::Closed)?;
+                state.last = job.batch.operation.get();
+                state.outstanding.push(job.clone());
+                Ok(Operation(
+                    Arc::downgrade(&job),
+                    Arc::downgrade(&self.identity),
+                ))
+            })
+            .ok_or(Failure::Denied)?
+    }
+
+    fn access<T>(
+        &self,
+        op: &Operation,
+        action: impl FnOnce(&mut Reservations, usize, &Job) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        if !op.1.ptr_eq(&Arc::downgrade(&self.identity)) {
+            return Err(Failure::Denied);
+        }
+        let job = op.0.upgrade().ok_or(Failure::Denied)?;
+        if job.batch.generation() != &self.generation {
+            return Err(Failure::Denied);
+        }
+        self.gate
+            .with_access(&job.batch, || {
+                let mut state =
+                    self.reservations.lock().map_err(|_| Failure::Closed)?;
+                let index = state
+                    .outstanding
+                    .iter()
+                    .position(|j| Arc::ptr_eq(j, &job))
+                    .ok_or(Failure::Denied)?;
+                action(&mut state, index, &job)
+            })
+            .ok_or(Failure::Denied)?
+    }
+
+    /// Inspect only an authorized, outstanding operation.
+    pub fn status(&self, op: &Operation) -> Result<Status, Failure> {
+        self.access(op, |_, _, job| {
+            Ok(job.slot.lock().map_err(|_| Failure::Closed)?.status)
+        })
+    }
+
+    /// Suppress any unread output. Retain the slot through worker settlement.
+    pub fn cancel(&self, op: &Operation) -> Result<(), Failure> {
+        self.access(op, |_, _, job| {
+            job.cancel.request();
+            Ok(())
+        })
+    }
+
+    /// Consume once at a fresh fence. Timeout leaves the operation intact.
+    pub fn await_result(
+        &self,
+        op: &Operation,
+        timeout: Duration,
+    ) -> Result<Vec<Probability>, Failure> {
+        self.status(op)?;
+        let job = op.0.upgrade().ok_or(Failure::Denied)?;
+        let slot = job.slot.lock().map_err(|_| Failure::Closed)?;
+        let (slot, _) = job
+            .ready
+            .wait_timeout_while(slot, timeout, |s| s.status != Status::Ready)
+            .map_err(|_| Failure::Closed)?;
+        let ready = slot.status == Status::Ready;
+        drop(slot);
+        self.access(op, |state, index, job| {
+            if !ready {
+                return Err(Failure::Timeout);
+            }
+            state.outstanding.swap_remove(index);
+            if job.cancel.requested() {
+                return Err(Failure::Cancelled);
+            }
+            let mut slot = job.slot.lock().map_err(|_| Failure::Closed)?;
+            slot.outcome?;
+            Ok(std::mem::take(&mut slot.output))
+        })
+    }
+}
+
+impl<G: Fence> Drop for Lane<G> {
+    fn drop(&mut self) {
+        if let Ok(state) = self.reservations.get_mut() {
+            for job in &state.outstanding {
+                job.cancel.request();
+            }
+        }
+        self.jobs.take();
+        if let Some(worker) = self.worker.take() {
+            let _settled = worker.join();
+        }
+    }
+}
