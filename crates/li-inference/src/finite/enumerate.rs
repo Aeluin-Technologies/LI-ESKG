@@ -6,7 +6,7 @@ use li_factors::admission::{Domain, Emission, Model, Value};
 
 use super::{Component, Posterior, SolveError, World};
 
-fn live(check: &impl Fn() -> bool) -> Result<(), SolveError> {
+pub(super) fn live(check: &impl Fn() -> bool) -> Result<(), SolveError> {
     if check() {
         Ok(())
     } else {
@@ -87,11 +87,12 @@ fn graph(
     Ok(nodes)
 }
 
-pub(super) fn solve(
-    model: &Model,
+pub(super) fn solve<'a>(
+    model: &'a Model,
     mut work: usize,
     check: impl Fn() -> bool,
-) -> Result<Posterior<'_>, SolveError> {
+    prior: Option<&super::reuse::Prior<'_>>,
+) -> Result<Posterior<'a>, SolveError> {
     live(&check)?;
     let nodes = graph(model, &check)?;
     let mut seen = BTreeSet::new();
@@ -141,8 +142,17 @@ pub(super) fn solve(
             .checked_mul(width)
             .and_then(|cost| work.checked_sub(cost))
             .ok_or(SolveError::Budget)?;
-        let worlds = enumerate(&domains, &tables, rows, &check)?;
+        let reusable = prior
+            .and_then(|previous| previous.matching(model, &members, &factors));
+        let worlds = match reusable {
+            Some(component) => {
+                super::reuse::rebind(component, &domains, &check)?
+            },
+            None => enumerate(&domains, &tables, rows, &check)?,
+        };
         components.push(Component {
+            members,
+            factors,
             variables: domains.iter().map(|d| &d.variable).collect(),
             worlds,
         });
@@ -200,7 +210,8 @@ fn enumerate<'a>(
     let mut state = vec![0usize; domains.len()];
     let mut offsets = vec![0usize; tables.len()];
     let mut values = Vec::new();
-    'world: for mut row in 0..rows {
+    'world: for ordinal in 0..rows {
+        let mut row = ordinal;
         live(check)?;
         for (domain, index) in domains.iter().zip(&mut state).rev() {
             let k = domain.values.len();
@@ -248,6 +259,7 @@ fn enumerate<'a>(
         }
         peak = peak.max(score);
         worlds.push(World {
+            ordinal,
             values: values.clone(),
             weight: score,
         });
