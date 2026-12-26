@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use li_core::partition::ModelPin;
+use li_core::partition::{ModelPin, Selection};
 use li_core::scoped::{Generation, Kind, Ref};
 use li_core::{ProviderArtifact, ProviderId};
 use serde::{Deserialize, Serialize};
@@ -257,8 +257,9 @@ pub(super) fn projection(
 }
 
 impl Proposal {
-    /// Return the immutable family and parameters, or None for historical
-    /// v1 entries. Never fill a missing pin from the current default.
+    /// Return the immutable family and parameters. The original closed
+    /// births v1 wire already carries its block weight in round-trip decimal
+    /// form. Older unrelated DTOs have no family. Never infer a new default.
     pub fn partition_model(&self) -> Result<Option<ModelPin>, Error> {
         let mut models = self.basis.dependencies.iter().filter(|r| {
             r.kind() == Kind::Model &&
@@ -283,6 +284,26 @@ impl Proposal {
         {
             return Err(Error::Invalid);
         }
+        if model.is_none() &&
+            self.basis.assumptions.starts_with("Closed births, ")
+        {
+            let (_, tail) = self
+                .basis
+                .assumptions
+                .split_once(", log block weight ")
+                .ok_or(Error::Invalid)?;
+            let (literal, _) = tail.split_once(", ").ok_or(Error::Invalid)?;
+            let value = literal.parse::<f64>().map_err(|_| Error::Invalid)?;
+            if literal != value.to_string() {
+                return Err(Error::Invalid);
+            }
+            return ModelPin::new(
+                Selection::legacy(value),
+                self.observations.len(),
+            )
+            .map(Some)
+            .map_err(|_| Error::Invalid);
+        }
         Ok(model)
     }
 
@@ -292,7 +313,13 @@ impl Proposal {
         &mut self,
         model: ModelPin,
     ) -> Result<(), Error> {
-        if self.partition_model()?.is_some() ||
+        if self.basis.dependencies.iter().any(|r| {
+            r.kind() == Kind::Model &&
+                r.key().starts_with("li/partition-model/")
+        }) || self
+            .basis
+            .assumptions
+            .starts_with("Registered partition v1. ") ||
             model.n != self.observations.len()
         {
             return Err(Error::Invalid);

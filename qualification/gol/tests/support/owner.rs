@@ -158,6 +158,26 @@ impl Owner {
         })
     }
 
+    /// Approve exactly the two-row microclustering fixture independently
+    /// of the caller's proposed model and permissions.
+    pub(crate) fn micro() -> Test<Self> {
+        use li_core::partition::{ModelPin, Prior, Profile, Selection};
+        let mut approved = fixture()?;
+        let selection = Selection {
+            profile: Profile::StandardEntityResolution,
+            prior: Prior::MicroEp {
+                lambda_ppm: 500_000,
+                discount_ppm: 0,
+            },
+        };
+        approved.bind_partition_model(ModelPin::new(selection, 2)?)?;
+        Ok(Self {
+            approved,
+            expected_roots: 5,
+            current: RefCell::new(policies(None)?),
+        })
+    }
+
     /// Independently provision the broad view, never from a presented cut.
     pub(crate) fn broad() -> Test<Self> {
         let mut approved = fixture()?;

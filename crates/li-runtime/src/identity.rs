@@ -525,16 +525,21 @@ fn execute<'a, B: KvBackend, A: Authority>(
         .unwrap_or_else(|| Selection::legacy(q.constraints.log_block_weight));
     let expected = ModelPin::new(selection, rows.len())
         .map_err(|_| AdmissionError::Projection)?;
-    let pin = match journal.operation(&q.operation) {
+    match journal.operation(&q.operation) {
         Ok((_, stored)) => match stored.partition_model()? {
-            Some(original) if original == expected => Some(original),
-            None if model.is_none() => None,
+            Some(original) if original == expected => (),
             _ => return Err(proposals::Error::Conflict.into()),
         },
-        Err(proposals::Error::Stale) => Some(expected),
+        Err(proposals::Error::Stale) => (),
         Err(e) => return Err(e.into()),
     };
-    let execution = Execution { pool, prior, pin };
+    // The v1 exchange already records the precise block weight. Preserve
+    // both its signed bytes and its historical approval on retry.
+    let execution = Execution {
+        pool,
+        prior,
+        pin: model.map(|_| expected),
+    };
     let proposal = journal.with_projection(&generation, &rows, || {
         if !live() {
             return Err(Failure::Admission(AdmissionError::Cancelled));

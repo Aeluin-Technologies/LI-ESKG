@@ -214,7 +214,7 @@ fn registered_prior_is_scoped_and_transferred_with_the_seal() -> Test {
     };
     let pin = ModelPin::new(selection, p.observations.len())?;
     p.bind_partition_model(pin)?;
-    let owner = Owner::new(&p)?;
+    let owner = Owner::micro()?;
     let mut journal = ProposalJournal::open(
         MemoryKvBackend::new(),
         p.generation.scope().clone(),
