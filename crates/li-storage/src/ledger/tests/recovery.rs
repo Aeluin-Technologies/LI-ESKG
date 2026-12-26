@@ -336,6 +336,8 @@ fn ambiguous_receipt_cannot_be_redispatched_from_a_stale_outbox() -> TestResult
         Err(LedgerError::Storage(StorageError::TransactionFailed))
     );
     assert!(ledger.materialization(id).is_none());
+    assert!(ledger.memory().outbox(id).is_none());
+    assert!(ledger.memory().materialization(id).is_none());
     let mut reopened = DurableLedger::open(ledger.into_backend())?;
     assert!(reopened.commit_envelope(receipt)?.replayed);
     assert_eq!(
@@ -396,5 +398,145 @@ fn issuance_matches_full_history_across_sparse_reversal_schedules()
             );
         }
     }
+    Ok(())
+}
+
+fn revert_decision() -> ResolutionCommand {
+    ResolutionCommand::Revert {
+        transaction: TransactionId(2),
+        mode: RevertMode::Strict,
+    }
+}
+
+fn successor() -> TestResult<ResolutionCommand> {
+    let (inference, decision) = inference_and_decision(
+        3,
+        ObservationId(1),
+        DecisionAction::RejectNoise,
+    )?;
+    Ok(ResolutionCommand::CommitResolution {
+        inference,
+        decision,
+        created_identity: None,
+    })
+}
+
+#[test]
+fn reverting_superseded_decision_preserves_original_interval() -> TestResult {
+    let mut ledger = resolved()?;
+    ledger.commit_envelope(envelope(3, 2, vec![successor()?])?)?;
+    ledger.commit_envelope(envelope(4, 3, vec![revert_decision()])?)?;
+    let reopened = Ledger::open(ledger.into_backend())?;
+    for (cut, expected) in [(2, 2), (3, 3), (4, 3)] {
+        let version = CommitVersion::new(cut);
+        let memory = reopened.memory();
+        assert_eq!(
+            memory
+                .decisions
+                .values()
+                .filter(|row| row.validity.contains(version))
+                .count(),
+            1
+        );
+        assert_eq!(
+            memory
+                .decision_as_of(ObservationId(1), version)
+                .map(|row| row.id),
+            Some(DecisionId(expected))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn reverted_decision_cannot_authorize_new_intents() -> TestResult {
+    let mut ledger = resolved()?;
+    ledger.commit_envelope(envelope(3, 2, vec![revert_decision()])?)?;
+    let mut reopened = Ledger::open(ledger.into_backend())?;
+    assert_eq!(
+        reopened.commit_envelope(envelope(4, 3, vec![enqueue(4)])?),
+        Err(LedgerError::InvalidLineage)
+    );
+    assert!(reopened.materialization(MaterializationId(4)).is_none());
+    Ok(())
+}
+
+#[test]
+fn closing_decision_fences_pending_intents_from_other_transactions()
+-> TestResult {
+    for close in [revert_decision(), {
+        let (inference, decision) = inference_and_decision(
+            4,
+            ObservationId(1),
+            DecisionAction::RejectNoise,
+        )?;
+        ResolutionCommand::CommitResolution {
+            inference,
+            decision,
+            created_identity: None,
+        }
+    }] {
+        let mut ledger = resolved()?;
+        ledger.commit_envelope(envelope(3, 2, vec![enqueue(4)])?)?;
+        ledger.commit_envelope(envelope(4, 3, vec![close])?)?;
+        let reopened = Ledger::open(ledger.into_backend())?;
+        assert!(reopened.memory().outbox(MaterializationId(4)).is_none());
+        assert!(reopened.materialization(MaterializationId(4)).is_none());
+        assert_eq!(reopened.high_watermarks().materialization, 4);
+    }
+    Ok(())
+}
+
+#[test]
+fn closure_and_new_intent_for_same_decision_cannot_commit_together()
+-> TestResult {
+    for close in [revert_decision(), successor()?] {
+        for commands in
+            [vec![close.clone(), enqueue(4)], vec![enqueue(4), close]]
+        {
+            let mut ledger = resolved()?;
+            assert_eq!(
+                ledger.commit_envelope(envelope(3, 2, commands)?),
+                Err(LedgerError::InvalidLineage)
+            );
+            assert_eq!(ledger.current_version(), CommitVersion::new(2));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cascade_fences_intents_of_transitive_dependents_in_same_envelope()
+-> TestResult {
+    let mut ledger = Ledger::open(MemoryKvBackend::new())?;
+    ledger.commit_envelope(evidence()?)?;
+    let (inference, decision) = inference_and_decision(
+        2,
+        ObservationId(1),
+        DecisionAction::CreateIdentity,
+    )?;
+    ledger.commit_envelope(CommandEnvelope::new(
+        TransactionId(2),
+        CommitVersion::new(1),
+        key(2)?,
+        Timestamp::UNIX_EPOCH,
+        vec![TransactionId(1)],
+        vec![ResolutionCommand::CommitResolution {
+            inference,
+            decision,
+            created_identity: Some(IdentityId(7)),
+        }],
+    )?)?;
+    let cascade = ResolutionCommand::Revert {
+        transaction: TransactionId(1),
+        mode: RevertMode::Cascade,
+    };
+    assert_eq!(
+        ledger.commit_envelope(envelope(3, 2, vec![enqueue(3), cascade])?),
+        Err(LedgerError::InvalidLineage)
+    );
+    assert_eq!(ledger.high_watermarks().materialization, 0);
+    ledger.commit_envelope(envelope(3, 2, vec![enqueue(3)])?)?;
+    assert!(ledger.materialization(MaterializationId(3)).is_some());
     Ok(())
 }
