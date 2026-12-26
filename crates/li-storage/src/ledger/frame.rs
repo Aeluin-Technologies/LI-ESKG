@@ -1,19 +1,23 @@
-//! Single-owner local L/2 acceptance file, separate from the 0.2.0 log.
+//! Single-owner local L/2 file, separate from the 0.2.0 log.
 //!
 //! The trusted host supplies a private regular file in a durable directory,
 //! an independent authenticated anchor and an exclusively owned incarnation.
 //! It authorizes the full scope and evidence before open and every retry.
-//! Only immutable evidence references are stored. No automatic migration,
-//! distributed writers, resolution records, host dispatch or reconciliation.
+//! Only L/2.2 retains marginal results. No automatic migration,
+//! distributed writers, host dispatch or reconciliation.
 //! The digest authenticates history only relative to the trusted anchor.
 
 mod codec;
-
+mod history;
+mod resolution;
 use std::fs::File;
 use std::io::{Read, Seek, Write};
 use std::num::NonZeroU64;
 
+pub use history::{Correction, Outcome, Revision};
+use history::{History, Phase};
 use li_core::scoped::{Generation, Kind, Ref};
+pub use resolution::ResolutionJournal;
 
 use super::CommitResult;
 use super::acceptance::{Accepted, AdmissionError, LocalHead, LocalJournal};
@@ -48,7 +52,7 @@ impl From<std::io::Error> for FrameError {
 /// one MiB body limit and a maximum of 4096 members.
 #[derive(Clone, Copy)]
 pub struct Limits {
-    /// Total accepted operations retained in this file.
+    /// Total frames including both acceptance and resolution.
     pub records: usize,
     /// Maximum members per operation.
     pub members: usize,
@@ -62,9 +66,11 @@ pub struct Limits {
 pub struct Anchor {
     /// Exact permitted view with tenant, issuer and workspace.
     pub scope: Ref,
-    /// None selects L/2.0. Some pins a single approved L/2.1 generation,
+    /// None selects L/2.0. Some pins a single approved generation,
     /// including the definition. Authenticated even for an empty journal.
     pub generation: Option<Generation>,
+    /// Separate L/2.2 resolution profile authenticated even at genesis.
+    pub resolutions: bool,
     /// Unique store identity never reused after a restore or fork.
     pub incarnation: NonZeroU64,
     /// Latest successful writer claim, including empty sessions.
@@ -76,6 +82,19 @@ pub struct Anchor {
 }
 
 impl Anchor {
+    /// Provision a fresh L/2.2 resolution history under a closed projection.
+    ///
+    /// # Errors
+    /// Requires an independently approved definition-bearing generation.
+    pub fn initial_resolutions(
+        generation: Generation,
+        incarnation: NonZeroU64,
+    ) -> Result<Self, FrameError> {
+        let mut anchor = Self::initial_bound(generation, incarnation)?;
+        anchor.resolutions = true;
+        Ok(anchor)
+    }
+
     /// Provision L/2.1 with the complete independently verified generation.
     ///
     /// # Errors
@@ -107,6 +126,7 @@ impl Anchor {
         Ok(Self {
             scope,
             generation: None,
+            resolutions: false,
             incarnation,
             epoch: 0,
             sequence: 0,
@@ -162,7 +182,7 @@ impl<A: AnchorStore> FileJournal<A> {
         owner: A,
         limits: Limits,
     ) -> Result<Self, FrameError> {
-        Self::recover(file, scope, None, owner, limits)
+        Self::recover(file, scope, None, owner, limits, None)
     }
 
     /// Recover L/2.1 using one independently approved generation. The host
@@ -186,6 +206,7 @@ impl<A: AnchorStore> FileJournal<A> {
             Some(trusted),
             owner,
             limits,
+            None,
         )
     }
 
@@ -195,6 +216,7 @@ impl<A: AnchorStore> FileJournal<A> {
         generation: Option<Generation>,
         mut owner: A,
         limits: Limits,
+        mut history: Option<&mut History>,
     ) -> Result<Self, FrameError> {
         file.try_lock().map_err(|_| FrameError::File)?;
         let metadata = file.metadata()?;
@@ -206,7 +228,10 @@ impl<A: AnchorStore> FileJournal<A> {
             return Err(FrameError::Limit);
         }
         let trusted = owner.load(&scope)?;
-        if trusted.scope != scope || trusted.generation != generation {
+        if trusted.scope != scope ||
+            trusted.generation != generation ||
+            trusted.resolutions != history.is_some()
+        {
             return Err(FrameError::Untrusted);
         }
         if usize::try_from(trusted.sequence).map_err(|_| FrameError::Limit)? >
@@ -216,27 +241,36 @@ impl<A: AnchorStore> FileJournal<A> {
         }
         let mut cursor = Anchor::initial(scope.clone(), trusted.incarnation)?;
         cursor.generation = generation;
+        cursor.resolutions = history.is_some();
         let mut journal =
             LocalJournal::new(scope, limits.records, limits.members)?;
         file.rewind()?;
         let mut source = Read::take(&mut file, metadata.len());
         for _ in 0..trusted.sequence {
-            let (record, next) = codec::decode(
+            let (record, phase, next) = codec::decode(
                 &mut source,
                 &cursor,
                 trusted.epoch,
                 limits.members,
             )?;
-            let result = journal.prepare(
-                &journal.head(),
-                &record.operation,
-                &record.generation,
-                &record.members,
-            )?;
+            let result = if let Some(state) = history.as_deref() {
+                state.prepare(&journal, &journal.head(), &record, &phase)?
+            } else {
+                journal.prepare(
+                    &journal.head(),
+                    &record.operation,
+                    &record.generation,
+                    &record.members,
+                )?
+            };
             if result.replayed || result.version != record.version {
                 return Err(FrameError::Invalid);
             }
-            journal.publish(record);
+            if let Some(state) = history.as_deref_mut() {
+                state.publish(&mut journal, record, phase);
+            } else {
+                journal.publish(record);
+            }
             cursor = next;
         }
         if !super::checks::at_anchor(
@@ -282,12 +316,7 @@ impl<A: AnchorStore> FileJournal<A> {
         generation: &Generation,
         members: &[Ref],
     ) -> Result<CommitResult, FrameError> {
-        if self.fenced ||
-            self.owner.load(&self.anchor.scope)? != self.anchor ||
-            self.file.metadata()?.len() != self.length
-        {
-            return Err(FrameError::Untrusted);
-        }
+        self.verify_head()?;
         match &self.anchor.generation {
             Some(trusted) if trusted == generation => {},
             None if generation.definition().is_none() => {},
@@ -305,7 +334,28 @@ impl<A: AnchorStore> FileJournal<A> {
             generation: generation.clone(),
             members: members.into(),
         };
-        let (frame, digest) = codec::encode(&self.anchor, &record)?;
+        self.append(&record, &Phase::Accept(None))?;
+        self.journal.publish(record);
+        self.fenced = false;
+        Ok(result)
+    }
+
+    fn verify_head(&self) -> Result<(), FrameError> {
+        if self.fenced ||
+            self.owner.load(&self.anchor.scope)? != self.anchor ||
+            self.file.metadata()?.len() != self.length
+        {
+            return Err(FrameError::Untrusted);
+        }
+        Ok(())
+    }
+
+    fn append(
+        &mut self,
+        record: &Accepted,
+        phase: &Phase,
+    ) -> Result<(), FrameError> {
+        let (frame, digest) = codec::encode(&self.anchor, record, phase)?;
         let length = self
             .length
             .checked_add(
@@ -314,7 +364,7 @@ impl<A: AnchorStore> FileJournal<A> {
             .filter(|length| *length <= self.max_bytes)
             .ok_or(FrameError::Limit)?;
         let next = Anchor {
-            sequence: result.version.get(),
+            sequence: record.version.get(),
             digest,
             ..self.anchor.clone()
         };
@@ -322,10 +372,8 @@ impl<A: AnchorStore> FileJournal<A> {
         self.file.write_all(&frame)?;
         self.file.sync_all()?;
         self.owner.advance(&self.anchor, &next)?;
-        self.journal.publish(record);
         self.length = length;
         self.anchor = next;
-        self.fenced = false;
-        Ok(result)
+        Ok(())
     }
 }

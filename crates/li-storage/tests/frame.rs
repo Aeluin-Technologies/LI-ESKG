@@ -662,3 +662,4 @@ fn bound_golden_vector_includes_the_complete_definition() -> TestResult {
     assert_eq!(std::fs::read(path.path())?, fixture);
     Ok(())
 }
+mod history;

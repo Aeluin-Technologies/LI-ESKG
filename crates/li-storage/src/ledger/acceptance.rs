@@ -178,10 +178,24 @@ impl LocalJournal {
                 replayed: true,
             });
         }
+        self.next(expected)
+    }
+
+    pub(super) fn advance_resolution(&mut self, version: CommitVersion) {
+        self.head.version = version;
+    }
+
+    pub(super) fn next(
+        &self,
+        expected: &LocalHead,
+    ) -> Result<CommitResult, AdmissionError> {
         if expected.version != self.head.version {
             return Err(AdmissionError::Stale);
         }
-        if self.records.len() >= self.max_records {
+        if usize::try_from(self.head.version.get())
+            .map_err(|_| AdmissionError::Capacity)? >=
+            self.max_records
+        {
             return Err(AdmissionError::Capacity);
         }
         let version = self
