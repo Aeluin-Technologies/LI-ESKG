@@ -60,6 +60,46 @@ class Strategy:
     calibration_id: int
 
 
+@dataclass(frozen=True, slots=True)
+class PartitionSpec:
+    """Explicit experimental prior, in millionths. None means unresolved.
+
+    The native registry validates all fields before extraction. A missing
+    Plan.partition is reserved for the historical block law.
+    """
+
+    family: (
+        Literal["ep-v1", "mep-v1", "esc-geometric-v1", "kolchin-geometric-v1"]
+        | None
+    ) = None
+    profile: Literal[
+        "standard_entity_resolution",
+        "general_clustering",
+        "multi_file_linkage",
+        "longitudinal_identity",
+        "custom_partition_model",
+    ] = "standard_entity_resolution"
+    theta_ppm: int | None = None
+    lambda_ppm: int | None = None
+    discount_ppm: int | None = None
+    rate_ppm: int | None = None
+    success_ppm: int | None = None
+
+    def wire(self) -> dict[str, object]:
+        """Do not supply undeclared defaults for missing hyperparameters."""
+        prior: dict[str, object] = {"family": self.family}
+        for name, value in (
+            ("theta_ppm", self.theta_ppm),
+            ("lambda_ppm", self.lambda_ppm),
+            ("discount_ppm", self.discount_ppm),
+            ("rate_ppm", self.rate_ppm),
+            ("success_ppm", self.success_ppm),
+        ):
+            if value is not None:
+                prior[name] = value
+        return {"profile": self.profile, "prior": prior}
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class Plan:
     """Single scoped request. References must be in increasing ID order."""
@@ -85,6 +125,7 @@ class Plan:
     block_weight: float = 0.0
     strategies: tuple[Strategy, ...] = ()
     pool: Literal["pooled-llr/v1", "roster-llr/v2"] = "pooled-llr/v1"
+    partition: PartitionSpec | None = None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -192,6 +233,11 @@ def _wire(plan: Plan) -> str:
             "beam": plan.beam,
             "block_weight": plan.block_weight,
             **pool_fields,
+            **(
+                {"partition": plan.partition.wire()}
+                if plan.partition is not None
+                else {}
+            ),
         },
         allow_nan=False,
     )

@@ -7,6 +7,7 @@ mod h3_provider;
 mod identity;
 mod inference;
 mod model;
+mod partition;
 mod provider;
 mod retrieval;
 mod sealed;
@@ -37,6 +38,14 @@ fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module
         .add_function(wrap_pyfunction!(identity::resolve_identity, module)?)?;
     module.add_function(wrap_pyfunction!(retrieval::retrieval, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        partition::partition_registry,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        partition::partition_review,
+        module
+    )?)?;
     module
         .add_function(wrap_pyfunction!(retrieval::ordered_panel, module)?)?;
     module.add_class::<PyGeoPoint>()?;

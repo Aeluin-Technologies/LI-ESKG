@@ -6,8 +6,9 @@ mod signals;
 
 use std::cell::OnceCell;
 
+use li_core::partition::{ModelPin, Selection};
 use li_factors::admission::AdmissionError;
-use li_runtime::identity::{Batch, Link, resolve_union};
+use li_runtime::identity::{Batch, Link, resolve_profiled, resolve_union};
 use li_storage::ledger::proposals::{Decision, ProposalJournal};
 use pyo3::prelude::*;
 use pyo3::types::PyBool;
@@ -52,6 +53,7 @@ pub(crate) fn resolve_identity(
     }
     let mut manifest =
         serde_json::from_str::<Manifest>(spec).map_err(|_| refused())?;
+    let partition = manifest.partition;
     let strategies = std::mem::take(&mut manifest.strategies);
     let q = manifest
         .admit(blake3::hash(spec.as_bytes()).to_hex().as_str(), &strategies)
@@ -128,7 +130,13 @@ pub(crate) fn resolve_identity(
             .declarations
             .first_key_value()
             .ok_or_else(refused)?;
-        if stored.question != q.question ||
+        let selected = partition.unwrap_or_else(|| {
+            Selection::legacy(q.constraints.log_block_weight)
+        });
+        let requested =
+            ModelPin::new(selected, roster.len()).map_err(|_| refused())?;
+        if stored.partition_model().map_err(|_| refused())? != Some(requested) ||
+            stored.question != q.question ||
             stored.generation != q.projection.generation ||
             !stored.basis.dependencies.contains(factor) ||
             !stored.basis.dependencies.contains(&declaration.model)
@@ -146,19 +154,24 @@ pub(crate) fn resolve_identity(
             replayed: true,
         }
     } else {
-        resolve_union(
-            &mut journal,
-            q,
-            extract,
-            |pairs| {
-                owner
-                    .call_method1("rescore", (pairs.to_vec(),))
-                    .and_then(|v| v.extract())
-                    .map(decode)
-                    .map_err(|_| AdmissionError::Provider)
-            },
-            || true,
-        )
+        let complete = |pairs: &[(usize, usize)]| {
+            owner
+                .call_method1("rescore", (pairs.to_vec(),))
+                .and_then(|v| v.extract())
+                .map(decode)
+                .map_err(|_| AdmissionError::Provider)
+        };
+        match partition {
+            Some(selected) => resolve_profiled(
+                &mut journal,
+                q,
+                selected,
+                extract,
+                complete,
+                || true,
+            ),
+            None => resolve_union(&mut journal, q, extract, complete, || true),
+        }
         .map_err(|_| refused())?
     };
     let answer = journal

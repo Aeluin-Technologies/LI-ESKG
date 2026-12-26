@@ -476,3 +476,11 @@ def resolve_identity(
 ]:
     """Run the native proposal use case inside the caller's authority fence."""
     ...
+
+def partition_registry() -> str:
+    """JSON inventory of profiles, properties, routes and parameter names."""
+    ...
+
+def partition_review(request: str) -> str:
+    """Exact private loss comparison for 2–6 observations, without writes."""
+    ...

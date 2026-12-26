@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use li_core::partition::Selection;
 use li_core::scoped::{
     DefinitionFields, DefinitionPin, Generation, Issuer, Kind, Ref, ScopeError,
 };
@@ -34,6 +35,8 @@ enum Pool {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Manifest {
+    #[serde(default, deserialize_with = "selection")]
+    pub partition: Option<Selection>,
     #[serde(default)]
     pool: Pool,
     pub strategies: Vec<super::signals::Strategy>,
@@ -61,6 +64,13 @@ pub(super) struct Manifest {
     contest: bool,
     beam: Option<usize>,
     block_weight: f64,
+}
+
+// Omission denotes the historical wire. Explicit null is invalid.
+fn selection<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<Selection>, D::Error> {
+    Selection::deserialize(input).map(Some)
 }
 
 fn digest(input: &str) -> Result<[u8; 32], ScopeError> {
