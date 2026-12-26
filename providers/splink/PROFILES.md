@@ -126,3 +126,42 @@ The synthetic contract tests compare a supervised fit against known counts,
 check all five blocks against an independent oracle, compare both TF modes
 across incremental cuts and reject incomplete or over-budget predictions.
 They measure no production recall, partition quality or live host authority.
+
+## Rescoring the multimodal union
+
+```python
+from li_splink.union import predict_union
+
+union = predict_union(scope, records, approved_model, active, pairs)
+```
+
+The native candidate providers supply the complete deduplicated union,
+including every structured edge. Supply pairs as a tuple of distinct
+zero-based positions (i, j) with i < j in the roster sorted by observation
+ID. At most 256 records and 32,640 edges are admitted in a single request.
+The host binds the authorized roster, candidate union, individual provider
+dependencies and model into the scope. The projection digest covers the
+same rows as the full profile. It cannot certify the candidate set or its
+origin.
+
+The profile classifies each supplied edge by the first of the five
+structured keys it satisfies. Compare the number in each class with
+Splink's exact marginal count on the whole roster. Since positions are
+distinct and validated, equality proves inclusion of every structured
+edge. Edges outside all five blocks receive a sixth rule, supplemental.
+Its count describes support from the union without attributing the edge
+to any particular retrieval provider.
+
+The adapter builds the TF table on the **whole authorized projection**
+before Splink can prune unused source records. It then uses Splink's
+[registered blocked pairs interface](https://github.com/moj-analytical-services/splink/blob/v5.0.0/splink/internals/linker_components/table_management.py)
+and unthresholded predict with the unchanged full model. Each returned
+pair must consume exactly one expected position and retain its rule.
+Unexpected, omitted and duplicate predictions refuse the entire batch.
+The result replaces the first structured score set. Combining both sets
+would count the same evidence twice.
+
+Supplemental edges may have a different selection mechanism and error
+distribution. Validate calibration on that support before using the scores
+as evidence. A row pair missing all comparisons retains the model prior,
+which contributes zero after removal of prior log odds.

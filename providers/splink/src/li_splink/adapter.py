@@ -61,7 +61,9 @@ class _Registry[T](Protocol):
 
 def register_projection[T](
     source: _Registry[T],
-    table: Literal["projected", "recent", "prior_rows"] = "projected",
+    table: Literal[
+        "projected", "recent", "prior_rows", "candidate_pairs"
+    ] = "projected",
 ) -> T:
     """Use only the fixed table-name overload, including in native checks."""
     return source.register(table)
