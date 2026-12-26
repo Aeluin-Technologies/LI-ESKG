@@ -10,6 +10,10 @@ export RUSTFLAGS="-D warnings"
 export CARGO_BUILD_JOBS=6
 cargo --version
 rustc --version
+if [[ "$1" == gol ]]; then
+    test -f gol-source/rust/Cargo.toml || { echo "Run build/stage-authorities.sh in a clean LI archive first"; exit 1; }
+    exec cargo test --locked --manifest-path qualification/gol/Cargo.toml
+fi
 if [[ "$1" == native ]]; then
     packages=(-p li-core -p li-factors -p li-inference -p li-model -p li-runtime -p li-storage -p li-workspace)
     cargo test --no-fail-fast --locked --no-default-features "${packages[@]}"

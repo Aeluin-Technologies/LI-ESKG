@@ -57,3 +57,11 @@ qualification_test(
     runner = "build/qualify.sh",
     timeout = "long",
 )
+
+qualification_test(
+    name = "gol",
+    args = ["gol"],
+    inputs = [":workspace"] + glob(["qualification/gol/**"]) + glob(["gol-source/**"], allow_empty = True),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
