@@ -168,8 +168,8 @@ def gibbs(
     n = len(energy)
     z = np.arange(n)
     rng = np.random.default_rng(seed)
-    sums = np.zeros_like(energy)
-    failures = np.zeros_like(energy)
+    sums = np.zeros_like(energy, dtype=np.longdouble)
+    failures = np.zeros_like(energy, dtype=np.longdouble)
     for sweep in range(warm + keep):
         for j in rng.permutation(n):
             old = z[j]
@@ -199,7 +199,7 @@ def gibbs(
     no = (failures + failures.T)[tri]
     total = yes + no
     np.testing.assert_allclose(total, 2 * keep, atol=1e-10, rtol=0)
-    return yes / total, no / total
+    return (yes / total).astype(float), (no / total).astype(float)
 
 
 def full(data: Population, train: Population) -> None:
