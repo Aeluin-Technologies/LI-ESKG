@@ -179,10 +179,11 @@ impl PairScore {
 }
 
 impl Basis {
-    fn valid(
+    pub(in crate::ledger) fn valid_with_limit(
         &self,
         tenant: &str,
         candidates: &BTreeSet<(usize, usize)>,
+        score_limit: usize,
     ) -> bool {
         if ![
             &self.assumptions,
@@ -196,7 +197,7 @@ impl Basis {
             !(1..=256).contains(&self.providers.len()) ||
             !(1..=4096).contains(&self.evidence.len()) ||
             !(1..=4096).contains(&self.dependencies.len()) ||
-            self.scores.len() > 32768
+            self.scores.len() > score_limit
         {
             return false;
         }
@@ -354,7 +355,7 @@ impl Proposal {
                 .candidates
                 .iter()
                 .all(|&(i, j)| i < j && j < n && pairs.insert((i, j))) ||
-            !self.basis.valid(scope.tenant(), &pairs) ||
+            !self.basis.valid_with_limit(scope.tenant(), &pairs, 32768) ||
             !probability(self.omitted_mass_bound)
         {
             return Err(Error::Invalid);

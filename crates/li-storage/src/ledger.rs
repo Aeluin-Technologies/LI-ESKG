@@ -3,6 +3,7 @@
 pub mod acceptance;
 mod checks;
 pub mod frame;
+pub mod population;
 pub mod proposals;
 
 use std::hash::Hash;

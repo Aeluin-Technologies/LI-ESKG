@@ -62,7 +62,7 @@ impl TryFrom<Pin<'_>> for Ref {
     }
 }
 
-pub(super) mod reference {
+pub(in crate::ledger) mod reference {
     use super::*;
     pub(crate) fn serialize<S: Serializer>(
         value: &Ref,
@@ -79,7 +79,7 @@ pub(super) mod reference {
     }
 }
 
-pub(super) mod optional {
+pub(in crate::ledger) mod optional {
     use super::*;
     pub(crate) fn serialize<S: Serializer>(
         value: &Option<Ref>,
@@ -102,7 +102,7 @@ pub(super) mod optional {
     }
 }
 
-pub(super) mod references {
+pub(in crate::ledger) mod references {
     use super::*;
     pub(crate) fn serialize<S: Serializer>(
         values: &[Ref],
@@ -126,7 +126,7 @@ pub(super) mod references {
     }
 }
 
-pub(super) mod generation {
+pub(in crate::ledger) mod generation {
     use super::*;
 
     #[derive(Serialize, Deserialize)]

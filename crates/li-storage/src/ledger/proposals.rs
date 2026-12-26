@@ -15,7 +15,7 @@
 #![deny(missing_docs)]
 
 pub mod blocks;
-mod codec;
+pub(super) mod codec;
 mod model;
 mod store;
 mod timeline;
