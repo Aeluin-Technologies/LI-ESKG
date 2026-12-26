@@ -6,7 +6,6 @@ from collections.abc import Sequence
 from typing import TypedDict
 
 import numpy as np
-
 from metrics import clusters, quality, score
 from stability import F, I, report, scores
 

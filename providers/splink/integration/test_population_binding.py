@@ -32,11 +32,12 @@ class PopulationBridge(unittest.TestCase):
         self.assertTrue(all(len(z) == 504 for z in result["worlds"]))
         self.assertGreater(result["probabilities"][0], 0.0)
         self.assertEqual(result, json.loads(licorne.population_sample(wire)))
-        for change in (
+        changes: tuple[dict[str, object], ...] = (
             {"n": 4097},
             {"budget": {}},
             {"accept": True},
             {"queries": [[1, 0]]},
-        ):
+        )
+        for change in changes:
             with self.assertRaises(ValueError):
                 licorne.population_sample(json.dumps(request | change))

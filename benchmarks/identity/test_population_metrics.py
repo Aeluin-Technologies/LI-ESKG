@@ -5,7 +5,6 @@ import unittest
 from itertools import product
 
 import numpy as np
-
 from population_metrics import (
     decisions,
     evaluate,

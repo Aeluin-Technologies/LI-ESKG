@@ -7,10 +7,31 @@ import numpy as np
 from compare_priors import geometric
 from exchangeable import support
 from ordered import ABSENT
-from population import calibrate, geometric_rate, models, pair_rate, split_rhat
+from population import (
+    calibrate,
+    energies,
+    geometric_rate,
+    models,
+    pair_rate,
+    split_rhat,
+)
 
 
 class PopulationChecks(unittest.TestCase):
+    def test_shared_attraction_is_bounded_and_permutation_equivariant(self) -> None:
+        graph = {(0, 1): (0, 0, 1), (0, 2): (0, 0, 2), (1, 2): (1, 0, 0)}
+        weights = {(0, 0, 1): 6.0, (0, 0, 2): 3.0, (1, 0, 0): -2.0}
+        self.assertEqual(
+            energies(graph, weights, None), [(0, 1, 6.0), (0, 2, 3.0), (1, 2, -2.0)]
+        )
+        self.assertEqual(
+            energies(graph, weights, 6.0), [(0, 1, 4.0), (0, 2, 2.0), (1, 2, -2.0)]
+        )
+        permuted = {(2 - j, 2 - i): v for (i, j), v in graph.items()}
+        self.assertEqual(
+            energies(permuted, weights, 6.0), [(0, 1, -2.0), (0, 2, 2.0), (1, 2, 4.0)]
+        )
+
     def test_composition_formula_matches_every_world(self) -> None:
         for n in range(2, 7):
             worlds = support(n)

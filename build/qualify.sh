@@ -49,7 +49,7 @@ if [[ "$1" == workspace ]]; then
 fi
 uv sync --project providers/splink --python 3.13 --locked --no-dev --no-install-project --no-build
 export PYO3_PYTHON="$UV_PROJECT_ENVIRONMENT/bin/python"
-if [[ "$1" == population ]]; then
+if [[ "$1" == population || "$1" == balanced ]]; then
     cargo --config 'profile.dev.package.li-inference.opt-level=3' build --locked -p licorne --features pyo3/extension-module
 else
     cargo build --locked -p licorne --features pyo3/extension-module
@@ -103,11 +103,14 @@ if [[ "$1" == stability || "$1" == exchangeable || "$1" == temperature || "$1" =
     export PYTHONPATH="$PWD/providers/splink/integration:$PYTHONPATH"
     exec "$PYO3_PYTHON" -B "benchmarks/identity/$1.py"
 fi
-if [[ "$1" == population ]]; then
+if [[ "$1" == population || "$1" == balanced ]]; then
     export OPENBLAS_NUM_THREADS=1
     export PYTHONPATH="$PWD/benchmarks/li-d1:$PWD/providers/splink/integration:$PYTHONPATH"
     uv pip install --python "$PYO3_PYTHON" --no-build numpy==2.3.5
     "$PYO3_PYTHON" -B -m unittest discover -s benchmarks/identity -p 'test_population*.py'
+    if [[ "$1" == balanced ]]; then
+        exec "$PYO3_PYTHON" -B benchmarks/identity/population.py --balanced "$2"
+    fi
     exec "$PYO3_PYTHON" -B benchmarks/identity/population.py
 fi
 if [[ "$1" == population_candidates ]]; then

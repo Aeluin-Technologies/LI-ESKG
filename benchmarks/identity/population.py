@@ -22,7 +22,9 @@ from metrics import reference
 from ordered import ABSENT, Bin, Bins, panels
 from population_candidates import Graph, extract, report
 from population_metrics import evaluate
-from retrieval import Pair, Population
+from retrieval import Pair, Population, procurement, synthetic
+from retrieval_v2 import synthetic_holdout
+from retrieval_v3 import restaurant
 from stability import F
 
 BUDGET = {
@@ -158,8 +160,38 @@ class Sample:
     work: int
 
 
+def energies(
+    bins: Bins, weights: dict[Bin, float], capacity: float | None
+) -> list[tuple[int, int, float]]:
+    """Cap total attractive energy at either endpoint, before seeing labels.
+
+    For positive w, w' = w / max(1, sum_i / capacity, sum_j / capacity).
+    Thus the sum of attractions incident at i cannot exceed capacity.
+    Negative energies and the missing-pair level remain unchanged.
+    """
+    raw = [(i, j, weights.get(key, 0.0)) for (i, j), key in sorted(bins.items())]
+    if capacity is None:
+        return raw
+    if not math.isfinite(capacity) or capacity <= 0:
+        raise ValueError("capacity")
+    totals: dict[int, list[float]] = {}
+    for i, j, w in raw:
+        if w > 0:
+            totals.setdefault(i, []).append(w)
+            totals.setdefault(j, []).append(w)
+    sums = {i: math.fsum(v) for i, v in totals.items()}
+    return [
+        (i, j, w * capacity / max(capacity, sums[i], sums[j]) if w > 0 else w)
+        for i, j, w in raw
+    ]
+
+
 def sample(
-    n: int, graph: Graph, weights: dict[Bin, float], spec: PartitionSpec
+    n: int,
+    graph: Graph,
+    weights: dict[Bin, float],
+    spec: PartitionSpec,
+    capacity: float | None,
 ) -> Sample:
     """Query the full upper triangle only for evaluation, in row-major order."""
     started = perf_counter_ns()
@@ -168,9 +200,7 @@ def sample(
         "selection": spec.wire(),
         "budget": BUDGET,
         "background": weights[ABSENT],
-        "edges": [
-            (i, j, weights.get(key, 0.0)) for (i, j), key in sorted(graph.bins.items())
-        ],
+        "edges": energies(graph.bins, weights, capacity),
         "queries": list(combinations(range(n), 2)),
     }
     data = json.loads(licorne.population_sample(json.dumps(request, allow_nan=False)))
@@ -244,14 +274,23 @@ def revision(full: Sample, previous: Sample, n: int, size: int) -> dict[str, obj
     }
 
 
-def compare(train: Population, panel: Population) -> None:
+def compare(train: Population, panel: Population, *, balanced: bool = False) -> None:
     """Compare all five laws, using exactly one graph for each distinct roster."""
     development = extract(train.name, train.rows)
     base, weights = calibrate(development.n, train.truth, development.bins)
+    capacity = math.log((1 - base) / base) if balanced else None
+    if balanced and weights[ABSENT] > 0:
+        raise ValueError("positive background outside attraction budget")
     specs = models(development.n, base)
     calibration = sha256(
         json.dumps(
-            [development.pin, sorted(train.truth), base, sorted(weights.items())],
+            [
+                development.pin,
+                sorted(train.truth),
+                base,
+                sorted(weights.items()),
+                capacity,
+            ],
             allow_nan=False,
         ).encode()
     ).hexdigest()
@@ -265,9 +304,9 @@ def compare(train: Population, panel: Population) -> None:
         raise ValueError("Spend Network roster")
     workloads: set[tuple[int, ...]] = set()
     for name, spec in specs.items():
-        first = sample(before.n, before, weights, spec)
-        full = sample(n, graph, weights, spec)
-        last = sample(after.n, after, weights, spec)
+        first = sample(before.n, before, weights, spec, capacity)
+        full = sample(n, graph, weights, spec, capacity)
+        last = sample(after.n, after, weights, spec, capacity)
         workloads.add(tuple(run.work for run in (first, full, last)))
         if len(workloads) != 1:
             raise ValueError("unmatched global solve budgets")
@@ -275,7 +314,8 @@ def compare(train: Population, panel: Population) -> None:
             truth, full.worlds, full.log_weights, full.p, full.q, base, full.passes
         )
         result = {
-            "study": "full-population/v1",
+            "study": "endpoint-budget/v1" if balanced else "full-population/v1",
+            "capacity": capacity,
             "panel": panel.name,
             "model": name,
             "selection": spec.wire(),
@@ -302,6 +342,23 @@ def compare(train: Population, panel: Population) -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--balanced"]:
+        name = sys.argv[2]
+        if name == "sn":
+            compare(procurement(development=True), procurement(), balanced=True)
+        elif name == "restaurant":
+            compare(restaurant(development=True), restaurant(), balanced=True)
+        elif name == "triples":
+            compare(synthetic(seed=21419), synthetic(), balanced=True)
+        elif name in {"pairs", "fresh"}:
+            compare(
+                synthetic_holdout(seed=129893),
+                synthetic_holdout(seed=513073 if name == "pairs" else 812039),
+                balanced=True,
+            )
+        else:
+            raise ValueError("unregistered panel")
+        sys.exit(0)
     seen: set[str] = set()
     for training, test in panels():
         if len(sys.argv) == 1 or sys.argv[1:] == [test.name]:
