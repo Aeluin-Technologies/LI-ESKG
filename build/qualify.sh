@@ -16,6 +16,7 @@ if [[ "$1" == gol ]]; then
 fi
 if [[ "$1" == native ]]; then
     packages=(-p li-core -p li-factors -p li-inference -p li-model -p li-runtime -p li-storage -p li-workspace)
+    cargo test --locked --no-default-features -p li-inference --test methods -- --nocapture --test-threads=1
     cargo test --no-fail-fast --locked --no-default-features "${packages[@]}"
     rustup component add clippy
     cargo clippy --locked --no-default-features "${packages[@]}" --all-targets -- -D warnings
