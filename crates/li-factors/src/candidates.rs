@@ -7,12 +7,14 @@
 
 #![deny(missing_docs)]
 
+mod indexed;
 mod report;
 mod signals;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
+pub use indexed::IndexedReferences;
 use li_core::scoped::{Generation, Kind, Ref};
 use li_core::{ProviderArtifact, ProviderId};
 pub use report::{Report, Strategy, Support};

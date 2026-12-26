@@ -90,6 +90,11 @@ if [[ "$1" == stability || "$1" == exchangeable || "$1" == temperature || "$1" =
     export PYTHONPATH="$PWD/providers/splink/integration:$PYTHONPATH"
     exec "$PYO3_PYTHON" -B "benchmarks/identity/$1.py"
 fi
+if [[ "$1" == population_candidates ]]; then
+    export PYTHONPATH="$PWD/benchmarks/li-d1:$PYTHONPATH"
+    "$PYO3_PYTHON" -B -m unittest discover -s benchmarks/identity -p test_population_candidates.py
+    exec "$PYO3_PYTHON" -B benchmarks/identity/population_candidates.py
+fi
 if [[ "$1" == panels ]]; then
     export PYTHONPATH="$PWD/benchmarks/li-d1:$PYTHONPATH"
     exec "$PYO3_PYTHON" -B benchmarks/identity/ordered.py

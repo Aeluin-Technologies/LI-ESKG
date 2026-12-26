@@ -207,3 +207,16 @@ qualification_test(
     runner = "build/qualify.sh",
     timeout = "eternal",
 )
+
+qualification_test(
+    name = "population_candidates",
+    args = ["population_candidates"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/uv.lock",
+        "providers/splink/integration/**/*.py",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "eternal",
+)

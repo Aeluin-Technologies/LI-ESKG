@@ -3,7 +3,7 @@
 use li_core::scoped::{Generation, Issuer, Kind, Ref};
 use li_core::{ProviderArtifact, ProviderId, SchemaId};
 use li_factors::candidates::{
-    CandidateLimits, Channel, Pair, Signal, collect,
+    CandidateLimits, Channel, IndexedReferences, Pair, Signal, collect,
 };
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyInt, PyTuple};
@@ -105,15 +105,57 @@ pub fn retrieval(
     documents: &Bound<'_, PyTuple>,
     contexts: &Bound<'_, PyTuple>,
 ) -> PyResult<(Edges, Costs)> {
+    retrieve(py, pin, revisions, structured, documents, contexts, false)
+}
+
+/// Inverted document/context postings. The five structured rules retain
+/// their complete, unthresholded union. This profile is for public data.
+#[pyfunction]
+pub fn indexed_retrieval(
+    py: Python<'_>,
+    pin: &Bound<'_, PyBytes>,
+    revisions: &Bound<'_, PyTuple>,
+    structured: &Bound<'_, PyTuple>,
+    documents: &Bound<'_, PyTuple>,
+    contexts: &Bound<'_, PyTuple>,
+) -> PyResult<(Edges, Costs)> {
+    retrieve(py, pin, revisions, structured, documents, contexts, true)
+}
+
+fn retrieve(
+    py: Python<'_>,
+    pin: &Bound<'_, PyBytes>,
+    revisions: &Bound<'_, PyTuple>,
+    structured: &Bound<'_, PyTuple>,
+    documents: &Bound<'_, PyTuple>,
+    contexts: &Bound<'_, PyTuple>,
+    indexed: bool,
+) -> PyResult<(Edges, Costs)> {
     let (generation, rows) = roster(pin, revisions)?;
     let structured = pairs(structured)?;
     let documents = keys(documents, rows.len())?;
     let contexts = keys(contexts, rows.len())?;
     py.detach(move || {
+        let doc = IndexedReferences::Document(&documents);
+        let ctx = IndexedReferences::Context(&contexts);
         let channels = [
             (11, Signal::Structured(&structured)),
-            (21, Signal::Document(&documents)),
-            (31, Signal::Contextual(&contexts)),
+            (
+                21,
+                if indexed {
+                    Signal::External(&doc)
+                } else {
+                    Signal::Document(&documents)
+                },
+            ),
+            (
+                31,
+                if indexed {
+                    Signal::External(&ctx)
+                } else {
+                    Signal::Contextual(&contexts)
+                },
+            ),
         ]
         .map(|(id, signal)| Channel {
             generation: &generation,
@@ -121,7 +163,13 @@ pub fn retrieval(
             artifact: ProviderArtifact {
                 provider: ProviderId(id),
                 schema: SchemaId(1),
-                model_version: if id == 11 { 12 } else { 1 },
+                model_version: if id == 11 {
+                    12
+                } else if indexed {
+                    2
+                } else {
+                    1
+                },
                 calibration_id: if id == 11 { 13 } else { 1 },
             },
             signal,

@@ -437,6 +437,16 @@ def retrieval(
     """Collect direct pairs and costs for the public retrieval benchmark."""
     ...
 
+def indexed_retrieval(
+    pin: bytes,
+    revisions: tuple[bytes, ...],
+    structured: tuple[tuple[int, int], ...],
+    documents: tuple[tuple[int, ...], ...],
+    contexts: tuple[tuple[int, ...], ...],
+) -> tuple[list[tuple[int, int, list[int]]], list[tuple[int, int, int]]]:
+    """Index direct pairs and costs for the public retrieval benchmark."""
+    ...
+
 def ordered_panel(
     rows: tuple[tuple[float, ...], ...],
 ) -> tuple[list[int], float, list[tuple[int, int, float]]]:

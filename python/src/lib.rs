@@ -40,6 +40,10 @@ fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
         .add_function(wrap_pyfunction!(identity::resolve_identity, module)?)?;
     module.add_function(wrap_pyfunction!(retrieval::retrieval, module)?)?;
     module.add_function(wrap_pyfunction!(
+        retrieval::indexed_retrieval,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
         partition::partition_registry,
         module
     )?)?;
