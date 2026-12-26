@@ -80,6 +80,7 @@ fn cancel_after_sync_reopen_and_recompute_exactly_once_per_attempt()
         p.clone(),
         Pair {
             block: Some((tx, Mutex::new(rx))),
+            ..Pair::default()
         },
         gate.clone(),
     )?;
@@ -142,6 +143,7 @@ fn superseded_anchor_blocks_emission_before_any_file_append()
         p.clone(),
         Pair {
             block: Some((tx, Mutex::new(rx))),
+            ..Pair::default()
         },
         gate,
     )?;

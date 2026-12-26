@@ -80,6 +80,7 @@ fn artifact() -> ProviderArtifact {
 }
 #[derive(Default)]
 struct Pair {
+    unsupported: bool,
     block: Option<(mpsc::Sender<()>, std::sync::Mutex<mpsc::Receiver<()>>)>,
 }
 impl FactorProvider for Pair {
@@ -87,7 +88,7 @@ impl FactorProvider for Pair {
         artifact()
     }
     fn scoped(&self) -> Option<&dyn ScopedProvider> {
-        Some(self)
+        if self.unsupported { None } else { Some(self) }
     }
     fn generate_candidates(
         &self,
@@ -258,6 +259,7 @@ fn cancel_during_emission_keeps_marker_and_releases_capacity_after_cleanup()
         p.clone(),
         Pair {
             block: Some((tx, std::sync::Mutex::new(rx))),
+            ..Pair::default()
         },
     )?;
     let op = lane.submit_batch(batch(&p, 1)?)?;
@@ -332,6 +334,7 @@ fn revoked_emission_cannot_release_or_resume_through_a_narrower_view()
         p.clone(),
         Pair {
             block: Some((tx, std::sync::Mutex::new(rx))),
+            ..Pair::default()
         },
         gate.clone(),
     )?;
@@ -360,3 +363,43 @@ fn revoked_emission_cannot_release_or_resume_through_a_narrower_view()
 }
 
 mod replay;
+
+#[test]
+fn malformed_lineage_and_incompatible_roster_leave_no_marker()
+-> Result<(), Error> {
+    let p = input("1")?;
+    let mut journal = PrivateJournal::new(LocalJournal::new(
+        p.generation.scope().clone(),
+        1,
+        2,
+    )?);
+    let mut copied = p.clone();
+    copied.origins.clear();
+    assert!(matches!(
+        start(&mut journal, copied, Pair::default()),
+        Err(Failure::Invalid)
+    ));
+    let mut drift = p.clone();
+    drift
+        .providers
+        .get_mut(&ID)
+        .ok_or("provider")?
+        .model_version = 3;
+    for (projection, provider, expected) in [
+        (drift, Pair::default(), Failure::Stale),
+        (
+            p,
+            Pair {
+                unsupported: true,
+                ..Pair::default()
+            },
+            Failure::Unsupported,
+        ),
+    ] {
+        let lane = start(&mut journal, projection.clone(), provider)?;
+        let op = lane.submit_batch(batch(&projection, 1)?)?;
+        assert_eq!(lane.await_result(&op, WAIT), Err(expected));
+        assert_eq!(lane.finish()?.accepted().len(), 0);
+    }
+    Ok(())
+}
