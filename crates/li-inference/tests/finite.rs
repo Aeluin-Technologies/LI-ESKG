@@ -767,3 +767,183 @@ fn refresh_rechecks_outputs_of_unchanged_provider_pins_and_empty_gates()
     assert_ne!(prior.components(), cold.components());
     Ok(())
 }
+
+use li_inference::finite::{DrawKey, DrawTape};
+
+struct Tape {
+    pin: Ref,
+    reads: std::cell::Cell<usize>,
+}
+impl Tape {
+    fn new() -> Result<Self, Error> {
+        Ok(Self {
+            pin: pin(Kind::Payload, "test-tape-v1")?,
+            reads: std::cell::Cell::new(0),
+        })
+    }
+}
+impl DrawTape for Tape {
+    fn reference(&self) -> &Ref {
+        &self.pin
+    }
+
+    fn word(&self, key: DrawKey<'_>) -> Result<u64, SolveError> {
+        self.reads.set(self.reads.get() + 1);
+        let seed = match key.component.key() {
+            "a" => 5,
+            "c" => 131,
+            _ => return Err(SolveError::Invalid),
+        };
+        // SplitMix64 finalizer for reproducible fixture words only.
+        let mut x = (u64::from(key.ordinal) << 8) | seed;
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+        Ok(x ^ (x >> 31))
+    }
+}
+
+#[test]
+fn keyed_joint_draws_replay_bijections_and_independent_components()
+-> Result<(), Error> {
+    let mut batch = Fixture::new("cba", false)?;
+    let left = pin(Kind::Identity, "left")?;
+    let right = pin(Kind::Identity, "right")?;
+    for item in &mut batch.projection.observations {
+        item.gate = Gate::Complete;
+        item.noise = false;
+        item.aliases = BTreeMap::from([
+            (left.clone(), left.clone()),
+            (right.clone(), right.clone()),
+        ]);
+    }
+    batch.add(
+        "unique",
+        binary([0, 1], [1.0; 4])?,
+        Some(vec![false, true, true, false]),
+    )?;
+    batch.add("third", unary(2, [3f64.ln(), 0.0])?, None)?;
+    let model = batch.model()?;
+    let posterior = solve(&model, 100, || true)?;
+    let tape = Tape::new()?;
+    let draws = posterior.draws(16384, 500_000, &tape, || true)?;
+    assert_eq!(draws.samples().len(), 16384);
+    assert_eq!(draws.tape(), &tape.pin);
+    assert!(std::ptr::eq(draws.model(), &model));
+    let mut counts = [0usize; 4];
+    let yes = Value::Existing(left);
+    for draw in draws.samples() {
+        let [(_, a), (_, b), (_, c)] = draw.assignments.as_slice() else {
+            return Err("incomplete".into());
+        };
+        assert_ne!(a, b);
+        let bin = 2 * usize::from(**a == yes) + usize::from(**c == yes);
+        *counts.get_mut(bin).ok_or("bin")? += 1;
+        assert_eq!(draw.weight, 1.0 / 16384.0);
+    }
+    for (count, expected) in counts.into_iter().zip([2048, 6144, 2048, 6144]) {
+        assert!(count.abs_diff(expected) < 328);
+    }
+    let warm = posterior.refresh(&model, 100, |_| true, |_, _| true)?;
+    assert_eq!(
+        warm.draws(16384, 500_000, &tape, || true)?.samples(),
+        draws.samples()
+    );
+    Ok(())
+}
+
+#[test]
+fn draw_support_preserves_birth_blocks_and_their_relation() -> Result<(), Error>
+{
+    let mut batch = Fixture::new("ab", true)?;
+    let relation = pin(Kind::Relation, "paired")?;
+    batch.projection.relations.push(Relation {
+        variable: relation.clone(),
+        predicate: pin(Kind::Definition, "paired")?,
+        roles: vec![
+            pin(Kind::Observation, "a")?,
+            pin(Kind::Observation, "b")?,
+        ],
+    });
+    batch.add(
+        "pair",
+        binary([1, 2], [1.0; 4])?,
+        Some(vec![false, true, true, false]),
+    )?;
+    batch.add("measurement", unary(1, [3f64.ln(), 0.0])?, None)?;
+    let model = batch.model()?;
+    let posterior = solve(&model, 100, || true)?;
+    let tape = Tape::new()?;
+    let draws = posterior.draws(4096, 100_000, &tape, || true)?;
+    let mut grouped = 0usize;
+    for draw in draws.samples() {
+        let [(_, a), (_, b), (name, value)] = draw.assignments.as_slice()
+        else {
+            return Err("missing label".into());
+        };
+        assert_eq!(**name, relation);
+        assert_eq!(**value, Value::Relation(a == b));
+        grouped += usize::from(a == b);
+    }
+    assert!(grouped.abs_diff(3072) < 123);
+    Ok(())
+}
+
+#[test]
+fn draw_errors_never_return_partial_samples() -> Result<(), Error> {
+    let tape = Tape::new()?;
+    let batch = Fixture::new("ab", false)?;
+    let unresolved = batch.model()?;
+    let outside = solve(&unresolved, 100, || true)?;
+    assert_eq!(
+        outside.draws(1, 100, &tape, || true).err(),
+        Some(SolveError::Unresolved)
+    );
+    let mut births = Fixture::new("ab", true)?;
+    let model = births.model()?;
+    let posterior = solve(&model, 100, || true)?;
+    assert_eq!(
+        posterior.draws(0, 100, &tape, || true).err(),
+        Some(SolveError::Invalid)
+    );
+    assert_eq!(
+        posterior.draws(1, 1, &tape, || true).err(),
+        Some(SolveError::Budget)
+    );
+    assert_eq!(
+        posterior
+            .draws(usize::MAX, usize::MAX, &tape, || true)
+            .err(),
+        Some(SolveError::Budget)
+    );
+    births.add("extreme", unary(1, [0.0, -100.0])?, None)?;
+    let small = births.model()?;
+    let unrepresentable = solve(&small, 100, || true)?;
+    assert_eq!(
+        unrepresentable.draws(1, 100, &tape, || true).err(),
+        Some(SolveError::Numeric)
+    );
+    let other = Tape {
+        pin: Ref::new(
+            "two",
+            tape.pin.issuer().clone(),
+            Kind::Payload,
+            "test-tape-v1",
+            "1",
+        )?,
+        reads: std::cell::Cell::new(0),
+    };
+    assert_eq!(
+        posterior.draws(1, 100, &other, || true).err(),
+        Some(SolveError::Invalid)
+    );
+    assert_eq!(other.reads.get(), 0);
+    assert_eq!(tape.reads.get(), 0);
+    assert_eq!(
+        posterior
+            .draws(2, 100, &tape, || tape.reads.get() < 2)
+            .err(),
+        Some(SolveError::Cancelled)
+    );
+    assert_eq!(tape.reads.get(), 2);
+    Ok(())
+}

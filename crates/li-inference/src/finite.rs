@@ -8,11 +8,13 @@
 
 #![deny(unsafe_code, missing_docs)]
 
+mod draws;
 mod enumerate;
 mod reuse;
 
 use std::collections::BTreeMap;
 
+pub use draws::{Draw, DrawKey, DrawTape, Draws};
 use li_core::scoped::{Kind, Ref};
 use li_factors::admission::{Model, Value};
 use thiserror::Error;
