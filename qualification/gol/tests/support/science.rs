@@ -16,6 +16,7 @@ use galadril_ontology::{
     Classification, ModuleVersion, Ontology, TypeRef, Version,
 };
 use li_core::CommitVersion;
+use li_storage::ledger::proposals::blocks::Manifest;
 use li_storage::ledger::proposals::{Exchange, PROFILE};
 use li_storage::postcard_adapter::serialize;
 
@@ -81,16 +82,126 @@ pub(crate) fn consume(
     let bytes = envelope(&expected)?;
     let source = producer()?;
     let schema = Schema::compile(include_str!("../../identity.golt"))?;
+    let delivery = Delivery {
+        owner,
+        sink,
+        denied,
+        bytes,
+        original: &expected,
+    };
+    review(
+        delivery,
+        &source,
+        target,
+        schema,
+        "ProposalEnvelope",
+        || Ok(candidate),
+    )
+}
+
+fn archive_contract(name: &str) -> Test<ScientificContract> {
+    let module =
+        ModuleVersion::new("gol.science".parse()?, Version::new(1, 0, 0));
+    let mut body: InstanceBody =
+        serde_json::from_str(include_str!("../../contract.json"))?;
+    body.fields.insert("contractName".into(), name.into());
+    body.fields
+        .insert("payloadModule".into(), "li.archive".into());
+    body.fields
+        .insert("payloadName".into(), "ProposalBlocks".into());
+    Ok(ScientificContract::decode(
+        &module.reference("ResultContract".parse()?),
+        &body,
+    )?)
+}
+
+fn record(manifest: &Manifest) -> Test<Vec<u8>> {
+    let mut references = String::new();
+    for digest in manifest.blocks() {
+        write!(references, "{}", digest.to_hex())?;
+    }
+    let mut body = serde_json::json!({"fields":{
+        "profile":"li/identity-blocks/v1",
+        "length":manifest.bytes().to_string(),
+        "digest":manifest.digest().to_hex().to_string(),
+        "references":references
+    },"type":"ProposalBlocks"});
+    // Cedar can enable serde_json's insertion-order feature transitively.
+    // GOL authenticates canonical JSON independently of Cargo feature
+    // unification.
+    body.sort_all_objects();
+    Ok(serde_json::to_vec(&body)?)
+}
+
+pub(crate) fn consume_blocks<'a>(
+    owner: &Owner,
+    offered: &Manifest,
+    blocks: impl IntoIterator<Item = &'a [u8]>,
+    denied: Option<Stage>,
+) -> Test<Vec<u8>> {
+    if !owner.consumer_read(false)? {
+        return Err("unavailable".into());
+    }
+    let original = serialize(&Exchange {
+        profile: PROFILE,
+        revision: CommitVersion::new(1),
+        proposal: &owner.approved,
+    })?;
+    let sealed = Manifest::seal(&original)?;
+    let bytes = record(&sealed)?;
+    if record(offered)? != bytes {
+        return Err("unavailable".into());
+    }
+    let delivery = Delivery {
+        owner,
+        sink: Classification::Restricted,
+        denied,
+        bytes,
+        original: &original,
+    };
+    review(
+        delivery,
+        &archive_contract("IdentityBlocks")?,
+        &archive_contract("ReadIdentityBlocks")?,
+        Schema::compile(include_str!("../../archive.golt"))?,
+        "ProposalBlocks",
+        || Ok(sealed.recover(blocks)?),
+    )
+}
+
+struct Delivery<'a> {
+    owner: &'a Owner,
+    sink: Classification,
+    denied: Option<Stage>,
+    bytes: Vec<u8>,
+    original: &'a [u8],
+}
+
+fn review(
+    delivery: Delivery<'_>,
+    source: &ScientificContract,
+    target: &ScientificContract,
+    schema: Schema,
+    element: &str,
+    recover: impl FnOnce() -> Test<Vec<u8>>,
+) -> Test<Vec<u8>> {
+    let Delivery {
+        owner,
+        sink,
+        denied,
+        bytes,
+        original,
+    } = delivery;
     let module = Ontology::new(schema.module().clone());
     let list = TypeRef::List {
         element: Box::new(TypeRef::Named(
-            schema.module().reference("ProposalEnvelope".parse()?),
+            schema.module().reference(element.parse()?),
         )),
         max_length: NonZeroU32::MIN,
     };
     let view =
         ListView::check(&schema, &module, &list, &list, ListPosition::Read)?;
-    let read = ScientificRead::check(&source, target, &view)?;
+    let read = ScientificRead::check(source, target, &view)?;
     let mut context = Computation::from_inputs(
         Clearance::new(Classification::Restricted),
         Flow::new(Classification::Public),
@@ -104,7 +215,7 @@ pub(crate) fn consume(
         view.observe(&mut context, &aliases, view.requirements(), &values)?;
     let partition = Partition::new(
         *blake3::hash(b"tenantA").as_bytes(),
-        *blake3::hash(&expected).as_bytes(),
+        *blake3::hash(original).as_bytes(),
     )?;
     let flow = Flow::new(Classification::Restricted);
     let digest = *blake3::hash(&bytes).as_bytes();
@@ -147,11 +258,11 @@ pub(crate) fn consume(
         });
     }
     let input = ScientificInput {
-        producer: &source,
+        producer: source,
         payload: &payload,
         run: &run,
         seal: &seal,
-        expected_roots: 4,
+        expected_roots: owner.expected_roots,
         roots: &roots,
     };
     let submitted = ScientificInput {
@@ -159,6 +270,8 @@ pub(crate) fn consume(
         ..input
     };
     let required = BTreeSet::from([[1; 32], [2; 32], digest]);
+    let mut take = Some(recover);
+    let mut verified = None;
     let checked = read.observe(
         &gate,
         &mut context,
@@ -170,6 +283,13 @@ pub(crate) fn consume(
             {
                 return None;
             }
+            if stage == Stage::Read {
+                let received = take.take()?().ok()?;
+                if received != original {
+                    return None;
+                }
+                verified = Some(received);
+            }
             Some(partition)
         },
     )?;
@@ -178,5 +298,17 @@ pub(crate) fn consume(
     {
         return Err("incomplete exchange".into());
     }
-    Ok(candidate)
+    verified.ok_or_else(|| "incomplete exchange".into())
+}
+
+#[test]
+fn largest_supported_manifest_fits_the_unchanged_nominal_budget() -> Test {
+    let bytes = vec![31; (8 << 20) + 128];
+    let sealed = Manifest::seal(&bytes)?;
+    assert_eq!(sealed.blocks().len(), 513);
+    let body = record(&sealed)?;
+    let schema = Schema::compile(include_str!("../../archive.golt"))?;
+    schema.validate("ProposalBlocks", &body)?;
+    assert!(body.len() <= 65_536);
+    Ok(())
 }
