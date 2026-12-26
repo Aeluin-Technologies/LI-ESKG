@@ -51,6 +51,26 @@ pub struct DefinitionPin {
     evidence: Ref,
 }
 impl DefinitionPin {
+    /// Retain the complete commitment for trusted encoders. This record
+    /// conveys no live approval or permission.
+    pub fn fields(&self) -> DefinitionFields<'_> {
+        DefinitionFields {
+            source: self.source.clone(),
+            namespace: &self.namespace,
+            ontology: &self.ontology,
+            version: &self.version,
+            symbol_kind: &self.symbol_kind,
+            symbol_key: &self.symbol_key,
+            generation: &self.generation,
+            deployment: &self.deployment,
+            profile: &self.profile,
+            archive: self.archive,
+            compiled: self.compiled,
+            required: self.required,
+            evidence: self.evidence.clone(),
+        }
+    }
+
     /// Reject mismatched tenants, reference kinds and malformed tokens.
     pub fn new(fields: DefinitionFields<'_>) -> Result<Self, ScopeError> {
         if fields.source.kind() != Kind::Definition
