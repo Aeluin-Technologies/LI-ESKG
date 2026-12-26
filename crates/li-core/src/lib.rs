@@ -15,6 +15,7 @@ pub mod identity;
 pub mod ids;
 pub mod inference;
 pub mod observation;
+pub mod partition;
 pub mod probability;
 pub mod scoped;
 

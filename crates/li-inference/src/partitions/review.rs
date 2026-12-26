@@ -12,6 +12,12 @@ pub enum Loss {
     Map,
     /// Expected fraction of pair mistakes, equal merge and split costs.
     Binder,
+    /// False merge costs this many false splits, normalized by merge cost.
+    /// A zero ratio is invalid.
+    AsymmetricBinder {
+        /// Cost of one false merge relative to one false split.
+        merge_cost: u32,
+    },
     /// Expected variation of information divided by log(n).
     Variation,
     /// Posterior signed disagreement, affinely equivalent to Binder.
@@ -70,7 +76,8 @@ pub fn review(
         return Err(SolveError::Budget);
     }
     let count = n * (n - 1) / 2;
-    if report.status != Status::Exact ||
+    if matches!(loss, Loss::AsymmetricBinder { merge_cost: 0 }) ||
+        report.status != Status::Exact ||
         report.omitted_mass_bound != 0.0 ||
         !(0.0..=1.0).contains(&defer) ||
         positive.iter().any(|&(i, j)| i >= j || j >= n) ||
@@ -112,6 +119,20 @@ pub fn review(
                 .iter()
                 .map(|v| v.probability * information(&w.labels, &v.labels))
                 .sum(),
+            Loss::AsymmetricBinder { merge_cost } => {
+                prediction
+                    .iter()
+                    .zip(&probabilities)
+                    .map(|(&same, &p)| {
+                        if same {
+                            1. - p
+                        } else {
+                            p / f64::from(merge_cost)
+                        }
+                    })
+                    .sum::<f64>() /
+                    count as f64
+            },
             Loss::Binder | Loss::Correlation => {
                 prediction
                     .iter()

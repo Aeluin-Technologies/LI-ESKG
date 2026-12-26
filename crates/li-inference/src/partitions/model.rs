@@ -9,6 +9,7 @@ pub(super) struct Layer<'a> {
     edges: Vec<(usize, f64)>,
     patterns: Vec<&'a Pattern>,
     prior: f64,
+    registered: Option<&'a dyn crate::registry::PartitionPrior>,
     pub cost: usize,
     pub ceiling: f64,
 }
@@ -44,6 +45,7 @@ fn validate(pattern: &Pattern, size: usize) -> Result<usize, SolveError> {
 
 pub(super) fn compile<'a>(
     problem: &'a Problem,
+    registered: Option<&'a dyn crate::registry::PartitionPrior>,
     check: &impl Fn() -> bool,
 ) -> Result<Vec<Layer<'a>>, SolveError> {
     let n = problem.size;
@@ -63,8 +65,20 @@ pub(super) fn compile<'a>(
             edges: Vec::new(),
             patterns: Vec::new(),
             prior: problem.log_block_weight,
-            cost: i + 1,
-            ceiling: problem.log_block_weight.max(0.0),
+            registered,
+            cost: i + 1 + if registered.is_some() { i + 1 } else { 0 },
+            // Conditional EP / ordered increments have probability at most
+            // one up to rounding. Geometric ratios are at most 4295 * 256.
+            ceiling: registered.map_or(
+                problem.log_block_weight.max(0.),
+                |law| {
+                    if law.properties().microclustering {
+                        14.0
+                    } else {
+                        1e-12
+                    }
+                },
+            ),
         })
         .collect();
     for (links, require) in
@@ -124,7 +138,15 @@ fn check_precision(layers: &[Layer<'_>]) -> Result<(), SolveError> {
                 Effect::Forbid => None,
             });
         let mut additions = 0;
-        magnitude = (magnitude + layer.prior.abs()).next_up();
+        // Even the least likely ordered predecessor has weight >=
+        // 1e-10 / (1 + 255 * 1e5). Bound all registered log increments.
+        magnitude = (magnitude +
+            if layer.registered.is_some() {
+                41.0
+            } else {
+                layer.prior.abs()
+            })
+        .next_up();
         for energy in edges.chain(patterns) {
             magnitude = (magnitude + energy.abs()).next_up();
             additions += 1;
@@ -175,14 +197,18 @@ impl Layer<'_> {
         &self,
         prefix: &[usize],
         next: usize,
-        birth: bool,
+        blocks: usize,
     ) -> Result<Option<f64>, SolveError> {
         for &(i, require) in &self.equal {
             if (prefix.get(i) == Some(&next)) != require {
                 return Ok(None);
             }
         }
-        let mut score = if birth { self.prior } else { 0.0 };
+        let mut score = match self.registered {
+            Some(law) => law.step(prefix, blocks, next)?,
+            None if next == blocks => self.prior,
+            None => 0.0,
+        };
         for &(i, energy) in &self.edges {
             if prefix.get(i) == Some(&next) {
                 score += energy;

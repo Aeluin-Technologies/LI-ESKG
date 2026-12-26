@@ -116,11 +116,8 @@ pub(super) fn run(
                 if !budget.charge(layer.cost) {
                     return Ok(budget.empty(Status::Truncated));
                 }
-                let Some(delta) = layer.score(
-                    &prefix.labels,
-                    label,
-                    label == prefix.blocks,
-                )?
+                let Some(delta) =
+                    layer.score(&prefix.labels, label, prefix.blocks)?
                 else {
                     continue;
                 };

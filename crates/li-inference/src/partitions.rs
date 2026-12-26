@@ -138,8 +138,17 @@ pub fn solve(
     search: Search,
     check: impl Fn() -> bool,
 ) -> Result<Report, SolveError> {
+    solve_with(problem, search, None, check)
+}
+
+pub(crate) fn solve_with(
+    problem: &Problem,
+    search: Search,
+    prior: Option<&dyn crate::registry::PartitionPrior>,
+    check: impl Fn() -> bool,
+) -> Result<Report, SolveError> {
     live(&check)?;
-    let layers = model::compile(problem, &check)?;
+    let layers = model::compile(problem, prior, &check)?;
     let mut budget = search::Budget::new(search, problem.size)?;
     let result = search::run(&layers, &mut budget, &check)?;
     live(&check)?;

@@ -828,6 +828,7 @@ dependencies = [
  "bytes",
  "chrono",
  "serde",
+ "serde_json",
  "thiserror",
  "zeroize",
 ]

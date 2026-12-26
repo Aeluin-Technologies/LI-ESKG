@@ -44,6 +44,31 @@ impl Law {
         Ok(Self { rows })
     }
 
+    pub(crate) fn roster_len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub(crate) fn conditional(
+        &self,
+        prefix: &[usize],
+        blocks: usize,
+        label: usize,
+    ) -> Result<f64, SolveError> {
+        let row = self.rows.get(prefix.len()).ok_or(SolveError::Invalid)?;
+        let (&start, previous) =
+            row.split_last().ok_or(SolveError::Invalid)?;
+        let probability = if label == blocks {
+            start
+        } else {
+            previous
+                .iter()
+                .zip(prefix)
+                .filter_map(|(p, &l)| (l == label).then_some(*p))
+                .sum()
+        };
+        Ok(probability.ln())
+    }
+
     /// Natural log probability of exactly one canonical partition. For
     /// each repeated label sum all eligible parent choices in that block
     /// before taking the log. A block's first occurrence must innovate.
@@ -56,23 +81,16 @@ impl Law {
         }
         let mut blocks = 0;
         let mut log_mass = 0.0;
-        for (row, &label) in self.rows.iter().zip(labels) {
-            let (&start, previous) =
-                row.split_last().ok_or(SolveError::Invalid)?;
+        for (i, &label) in labels.iter().enumerate() {
             if label > blocks {
                 return Err(SolveError::Invalid);
             }
-            let probability = if label == blocks {
-                blocks += 1;
-                start
-            } else {
-                previous
-                    .iter()
-                    .zip(labels)
-                    .filter_map(|(p, &l)| (l == label).then_some(*p))
-                    .sum()
-            };
-            log_mass += probability.ln();
+            log_mass += self.conditional(
+                labels.get(..i).ok_or(SolveError::Invalid)?,
+                blocks,
+                label,
+            )?;
+            blocks += usize::from(label == blocks);
         }
         Ok(log_mass)
     }
