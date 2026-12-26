@@ -23,5 +23,8 @@ Rscript -e 'options(repos=c(CRAN=Sys.getenv("R_REPOSITORY")), HTTPUserAgent=spri
 deps <- c("Rcpp","BH","RcppProgress","RcppArmadillo","coda","mcmcse","future.apply","comparator","salso","chomper")
 install.packages(deps, Ncpus=3, quiet=TRUE)
 stopifnot(all(vapply(deps, requireNamespace, logical(1), quietly=TRUE)))'
+mkdir -p "$HOME/.R"
+echo "CXX11STD = -std=gnu++17" > "$HOME/.R/Makevars"
+export R_MAKEVARS_USER="$HOME/.R/Makevars"
 R CMD INSTALL "$HOME/exchanger.tar.gz"
 exec Rscript qualification/references/compare.R
