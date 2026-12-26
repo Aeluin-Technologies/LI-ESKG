@@ -1,6 +1,7 @@
 //! Append-only resolution ledger with atomic visibility and replay checks.
 
 pub mod acceptance;
+pub mod frame;
 
 use std::hash::Hash;
 use std::sync::Arc;
