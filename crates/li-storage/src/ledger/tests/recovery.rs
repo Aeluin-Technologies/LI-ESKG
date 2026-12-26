@@ -702,3 +702,64 @@ fn merge_requires_support_to_survive_the_entire_commit() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn scalar_checks_match_independent_boundary_oracles() {
+    let ids = [0, 1, 2, u64::MAX - 1, u64::MAX];
+    for prior in ids {
+        for next in ids {
+            let history = std::collections::BTreeSet::from([prior, next]);
+            assert_eq!(Some(&checks::issued(prior, next)), history.last());
+            for current in [false, true] {
+                for pending in [false, true] {
+                    assert_eq!(
+                        checks::unissued(current, pending),
+                        (current, pending) == (false, false)
+                    );
+                    let mut allowed = std::collections::BTreeSet::new();
+                    if current || pending {
+                        allowed.insert(next);
+                    }
+                    allowed.remove(&prior);
+                    assert_eq!(
+                        checks::supports(prior, next, current, pending),
+                        allowed.contains(&next)
+                    );
+                }
+            }
+            for epoch in ids {
+                for prior_epoch in ids {
+                    for ceiling in ids {
+                        let successor =
+                            u128::from(prior) + 1 == u128::from(next);
+                        let epoch_allowed = (1..=ceiling).contains(&epoch) &&
+                            epoch >= prior_epoch;
+                        assert_eq!(
+                            checks::follows(
+                                prior,
+                                next,
+                                prior_epoch,
+                                epoch,
+                                ceiling
+                            ),
+                            successor && epoch_allowed
+                        );
+                    }
+                }
+            }
+            for remaining in ids {
+                for extra in [false, true] {
+                    for digest in [false, true] {
+                        let observation = (prior, remaining, extra, digest);
+                        assert_eq!(
+                            checks::at_anchor(
+                                prior, next, remaining, extra, digest
+                            ),
+                            observation == (next, 0, false, true)
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
