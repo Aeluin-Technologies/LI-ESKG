@@ -412,3 +412,55 @@ fn reject_oversized_body_before_reading_past_file_budget() -> TestResult {
     ));
     Ok(())
 }
+
+#[test]
+fn every_torn_tail_is_refused_without_rewriting_the_file() -> TestResult {
+    let path = tempfile::NamedTempFile::new()?;
+    let owner = owner()?;
+    let mut log = open(path.reopen()?, owner.clone())?;
+    log.accept(
+        &log.head(),
+        &pin(Kind::Operation, "p")?,
+        &generation()?,
+        &[pin(Kind::Observation, "a")?],
+    )?;
+    drop(log);
+    let frame = golden()?;
+    let head = owner.load(&scope()?)?;
+    for end in 0..frame.len() {
+        let prefix = frame.get(..end).ok_or("offset")?;
+        std::fs::write(path.path(), prefix)?;
+        assert!(open(path.reopen()?, owner.clone()).is_err());
+        assert_eq!(owner.load(&scope()?)?, head);
+        assert_eq!(std::fs::read(path.path())?, prefix);
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_write_fences_the_handle_and_preserves_the_claimed_head() -> TestResult
+{
+    let path = tempfile::NamedTempFile::new()?;
+    let owner = owner()?;
+    let mut log = open(File::open(path.path())?, owner.clone())?;
+    let claim = owner.load(&scope()?)?;
+    let op = pin(Kind::Operation, "p")?;
+    let members = [pin(Kind::Observation, "a")?];
+    assert!(matches!(
+        log.accept(&log.head(), &op, &generation()?, &members),
+        Err(FrameError::File)
+    ));
+    assert!(matches!(
+        log.accept(&log.head(), &op, &generation()?, &members),
+        Err(FrameError::Untrusted)
+    ));
+    assert_eq!(owner.load(&scope()?)?, claim);
+    drop(log);
+    let mut recovered = open(path.reopen()?, owner)?;
+    assert!(
+        !recovered
+            .accept(&recovered.head(), &op, &generation()?, &members)?
+            .replayed
+    );
+    Ok(())
+}
