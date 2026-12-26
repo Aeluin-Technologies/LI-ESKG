@@ -42,6 +42,14 @@ impl Fixture {
         &self,
         pair: Pair,
     ) -> Result<ResolutionLane<Head, Revocable>, Failure> {
+        self.open_as(pair, self.head.clone(), self.gate.clone())
+    }
+    fn open_as<A: AnchorStore + Send + 'static, G: ResolutionFence>(
+        &self,
+        pair: Pair,
+        owner: A,
+        gate: G,
+    ) -> Result<ResolutionLane<A, G>, Failure> {
         ResolutionLane::open(
             self.projection.clone(),
             BTreeMap::from([(ID, Box::new(pair) as Box<dyn FactorProvider>)]),
@@ -57,14 +65,14 @@ impl Fixture {
             },
             Store {
                 file: self.file.reopen().map_err(|_| Failure::Closed)?,
-                owner: self.head.clone(),
+                owner,
                 limits: FileLimits {
                     records: 16,
                     members: 2,
                     bytes: 65536,
                 },
             },
-            self.gate.clone(),
+            gate,
         )
     }
     fn sequence(&self) -> Result<u64, Error> {
@@ -128,5 +136,46 @@ fn resolved_restart_bypasses_providers_and_fences_historical_reads()
         lane.submit_batch(batch(p, 2)?),
         Err(Failure::Denied)
     ));
+    Ok(())
+}
+
+struct LostResponse(Head);
+impl AnchorStore for LostResponse {
+    fn load(&self, scope: &Ref) -> Result<Anchor, FrameError> {
+        self.0.load(scope)
+    }
+    fn advance(
+        &mut self,
+        expected: &Anchor,
+        next: &Anchor,
+    ) -> Result<(), FrameError> {
+        self.0.advance(expected, next)?;
+        if next.sequence == 2 {
+            return Err(FrameError::File);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn lost_resolution_ack_requires_recovery_before_releasing_answer()
+-> Result<(), Error> {
+    let f = Fixture::new()?;
+    let lane = f.open_as(
+        Pair::default(),
+        LostResponse(f.head.clone()),
+        f.gate.clone(),
+    )?;
+    let op = lane.submit_batch(batch(&f.projection, 1)?)?;
+    assert_eq!(lane.await_result(&op, WAIT), Err(Failure::UnknownCommit));
+    assert_eq!(f.sequence()?, 2);
+    drop(lane);
+    let lane = f.open(Pair {
+        unsupported: true,
+        ..Pair::default()
+    })?;
+    let resumed = lane.submit_batch(batch(&f.projection, 1)?)?;
+    assert_eq!(lane.await_result(&resumed, WAIT)?.len(), 2);
+    assert_eq!(f.sequence()?, 2);
     Ok(())
 }

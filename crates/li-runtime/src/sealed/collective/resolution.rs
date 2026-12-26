@@ -102,15 +102,25 @@ impl<A: AnchorStore + Send + 'static, G: ResolutionFence> Fence
         b: &SealedBatch,
         action: impl FnOnce() -> T,
     ) -> Option<T> {
-        self.0
-            .transaction(Access::Batch(b), |journal| {
-                if b.generation() != &self.0.generation {
-                    return Err(Failure::Denied);
-                }
-                journal.current(&operation_ref(b)?).map_err(failure)?;
-                Ok(action())
-            })
-            .ok()
+        self.checked_access(b, action).ok()
+    }
+    fn checked_access<T>(
+        &self,
+        b: &SealedBatch,
+        action: impl FnOnce() -> T,
+    ) -> Result<T, Failure> {
+        self.0.transaction(Access::Batch(b), |journal| {
+            if b.generation() != &self.0.generation {
+                return Err(Failure::Denied);
+            }
+            journal.current(&operation_ref(b)?).map_err(
+                |e| match failure(e) {
+                    Failure::UnknownCommit => Failure::UnknownCommit,
+                    _ => Failure::Denied,
+                },
+            )?;
+            Ok(action())
+        })
     }
 }
 

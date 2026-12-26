@@ -98,7 +98,8 @@ fn artifact() -> ProviderArtifact {
 struct Pair {
     unsupported: bool,
     first_candidate: Option<mpsc::SyncSender<std::time::Instant>>,
-    block: Option<(mpsc::SyncSender<()>, std::sync::Mutex<mpsc::Receiver<()>>)>,
+    block:
+        Option<(mpsc::SyncSender<()>, std::sync::Mutex<mpsc::Receiver<()>>)>,
 }
 impl FactorProvider for Pair {
     fn artifact(&self) -> ProviderArtifact {

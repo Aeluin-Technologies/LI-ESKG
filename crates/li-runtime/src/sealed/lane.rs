@@ -20,6 +20,16 @@ pub trait Fence: Send + Sync + 'static {
         batch: &SealedBatch,
         action: impl FnOnce() -> T,
     ) -> Option<T>;
+
+    /// Preserve a recovery-required signal only under fresh authority.
+    /// No action may run on denial or an indeterminate storage head.
+    fn checked_access<T>(
+        &self,
+        batch: &SealedBatch,
+        action: impl FnOnce() -> T,
+    ) -> Result<T, Failure> {
+        self.with_access(batch, action).ok_or(Failure::Denied)
+    }
 }
 
 /// Poll between bounded units of trusted callback work.
@@ -147,8 +157,7 @@ impl<G: Fence> Lane<G> {
                             if !healthy {
                                 return Err(Failure::Provider);
                             }
-                            auth.with_access(&job.batch, || ())
-                                .ok_or(Failure::Denied)?;
+                            auth.checked_access(&job.batch, || ())?;
                             if job.cancel.requested() {
                                 return Err(Failure::Cancelled);
                             }
@@ -157,8 +166,7 @@ impl<G: Fence> Lane<G> {
                                 return Err(Failure::Cancelled);
                             }
                             reply.route(&job.batch, &mut output)?;
-                            auth.with_access(&job.batch, || ())
-                                .ok_or(Failure::Denied)
+                            auth.checked_access(&job.batch, || ())
                         }),
                     )
                     .unwrap_or_else(|_| {
@@ -218,33 +226,31 @@ impl<G: Fence> Lane<G> {
         });
         let mut state =
             self.reservations.lock().map_err(|_| Failure::Closed)?;
-        self.gate
-            .with_access(&job.batch, || {
-                if job.batch.operation.get() <= state.last {
-                    return Err(Failure::Stale);
-                }
-                if state.outstanding.len() >= self.limit {
-                    return Err(Failure::Capacity);
-                }
-                job.slot
-                    .lock()
-                    .map_err(|_| Failure::Closed)?
-                    .output
-                    .try_reserve_exact(job.batch.members.len())
-                    .map_err(|_| Failure::Capacity)?;
-                self.jobs
-                    .as_ref()
-                    .ok_or(Failure::Closed)?
-                    .try_send(job.clone())
-                    .map_err(|_| Failure::Closed)?;
-                state.last = job.batch.operation.get();
-                state.outstanding.push(job.clone());
-                Ok(Operation(
-                    Arc::downgrade(&job),
-                    Arc::downgrade(&self.identity),
-                ))
-            })
-            .ok_or(Failure::Denied)?
+        self.gate.checked_access(&job.batch, || {
+            if job.batch.operation.get() <= state.last {
+                return Err(Failure::Stale);
+            }
+            if state.outstanding.len() >= self.limit {
+                return Err(Failure::Capacity);
+            }
+            job.slot
+                .lock()
+                .map_err(|_| Failure::Closed)?
+                .output
+                .try_reserve_exact(job.batch.members.len())
+                .map_err(|_| Failure::Capacity)?;
+            self.jobs
+                .as_ref()
+                .ok_or(Failure::Closed)?
+                .try_send(job.clone())
+                .map_err(|_| Failure::Closed)?;
+            state.last = job.batch.operation.get();
+            state.outstanding.push(job.clone());
+            Ok(Operation(
+                Arc::downgrade(&job),
+                Arc::downgrade(&self.identity),
+            ))
+        })?
     }
 
     fn access<T>(
@@ -273,12 +279,13 @@ impl<G: Fence> Lane<G> {
         {
             return Err(Failure::Denied);
         }
-        if let Some(result) = self
+        let failure = match self
             .gate
-            .with_access(&job.batch, || action(&mut state, index, &job))
+            .checked_access(&job.batch, || action(&mut state, index, &job))
         {
-            return result;
-        }
+            Ok(result) => return result,
+            Err(error) => error,
+        };
         job.cancel.request();
         let mut slot = job.slot.lock().map_err(|_| Failure::Closed)?;
         slot.outcome = Err(Failure::Denied);
@@ -287,7 +294,7 @@ impl<G: Fence> Lane<G> {
             state.outstanding.swap_remove(index);
         }
         job.ready.notify_all();
-        Err(Failure::Denied)
+        Err(failure)
     }
 
     /// Inspect only an authorized, outstanding operation.
