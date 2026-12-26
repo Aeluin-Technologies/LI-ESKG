@@ -129,28 +129,47 @@ jobs:
   benchmark:
     name: Run benchmarks
     needs: [clippy]
-    runs-on: ubuntu-latest
+    # The simulation instrument needs a matching Valgrind build.
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       id-token: write
 
     steps:
       - name: Checkout the repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
       - name: Setup Rust & cargo-codspeed
-        uses: moonrepo/setup-rust@v1
+        uses: moonrepo/setup-rust@abb2d32350334249b178c401e5ec5836e0cd88d3
         with:
-          channel: stable
-          bins: cargo-codspeed
+          channel: "1.101.0"
+          bins: cargo-codspeed@6.2.0
+
+      - name: Verify the simulation environment
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          sha256sum Cargo.lock
+          uname -smr
+          LC_ALL=C lscpu | grep -E '^(Model name|CPU\(s\)|Architecture):'
+          grep '^MemTotal:' /proc/meminfo
+          rustc --version | grep -F 'rustc 1.101.0 ('
+          # cargo-codspeed 6.2.0 propagates Clap's DisplayVersion as exit 1.
+          version=$(cargo codspeed --version 2>&1) || test "$?" -eq 1
+          expected='^(cargo[- ])?codspeed 6\.2\.0$'
+          [[ $version =~ $expected ]] || exit 1
+          printf '%s\n' "$version"
 
       - name: Build benchmarks
-        run: cargo codspeed build
+        run: |
+          cargo codspeed build --locked
+          git diff --exit-code -- Cargo.lock
 
       - name: Run benchmarks with CodSpeed
-        uses: CodSpeedHQ/action@v4
+        uses: CodSpeedHQ/action@f22792bfac16f3e14eb9fbea76f4a48e9cc22b93
         with:
           run: cargo codspeed run
           mode: simulation
+          runner-version: "4.19.1"
