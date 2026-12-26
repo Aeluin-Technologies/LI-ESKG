@@ -4,7 +4,12 @@ import unittest
 from dataclasses import dataclass, replace
 from unittest.mock import patch
 
+import duckdb
+from splink import DuckDBAPI, block_on
+from splink.blocking_analysis import count_comparisons_from_blocking_rules
+
 from li_splink import Calibration, Field, Record, Refused, Scope, predict
+from li_splink.adapter import register_projection
 
 
 @dataclass(frozen=True)
@@ -145,7 +150,7 @@ class Adapter(unittest.TestCase):
                         | issue,
                     ],
                 ),
-                self.assertRaises(Refused),
+                self.assertRaisesRegex(Refused, "prediction"),
             ):
                 predict(SCOPE, ROWS, MODEL, active)
 
@@ -182,7 +187,71 @@ class Adapter(unittest.TestCase):
         ):
             predict(SCOPE, missing, MODEL, active)
 
+    def test_missing_predictions_refuse_the_whole_projection(self) -> None:
+        # In sorted order 0-3 agrees on both fields and 0-1 and 1-3 on
+        # postcode. All individual scores below are internally consistent.
+        rows = [
+            {
+                "unique_id_l": left,
+                "unique_id_r": right,
+                "match_key": rule,
+                "match_probability": 0.5,
+                "match_weight": 0.0,
+            }
+            for left, right, rule in ((0, 3, "0"), (0, 1, "1"), (1, 3, "1"))
+        ]
+        for truncated in ([], rows[1:], rows[:1], rows[:-1]):
+            with (
+                self.subTest(count=len(truncated)),
+                patch("li_splink.adapter._predictions", return_value=truncated),
+                self.assertRaisesRegex(Refused, "incomplete"),
+            ):
+                predict(SCOPE, ROWS, MODEL, active)
+
+    def test_exact_native_counts_with_nulls_and_overlapping_rules(self) -> None:
+        # All cells of the agreement table, including SQL NULL in either
+        # field, are repeated. The provider alone generates the pairs.
+        grid = tuple(
+            (a, b)
+            for a in (None, "ab", "é", "e\u0301")
+            for b in (None, "c", "bc")
+        )
+        for copies, expected_pairs in ((1, 21), (2, 95), (4, 402)):
+            fields = grid * copies
+            records = tuple(record(i, a, b) for i, (a, b) in enumerate(fields))
+            result = predict(SCOPE, records, MODEL, active)
+            with duckdb.connect(
+                ":memory:",
+                config={"threads": 1, "enable_external_access": "false"},
+            ) as db:
+                db.execute(
+                    "CREATE TABLE projected (unique_id BIGINT, nm VARCHAR, "
+                    "pc VARCHAR)"
+                )
+                db.executemany(
+                    "INSERT INTO projected VALUES (?, ?, ?)",
+                    [(i, a, b) for i, (a, b) in enumerate(fields)],
+                )
+                name, code = count_comparisons_from_blocking_rules(
+                    register_projection(DuckDBAPI(db)),
+                    blocking_rules=[block_on("nm"), block_on("pc")],
+                    link_type="dedupe_only",
+                    record_sample_proportion=1.0,
+                )
+            self.assertFalse(name["is_estimate"] or code["is_estimate"])
+            self.assertEqual(len(result.pairs), expected_pairs)
+            self.assertEqual(
+                len(result.pairs), code["cumulative_comparison_count"]
+            )
+            for expected, column in ((name, "name"), (code, "postcode")):
+                self.assertEqual(
+                    sum(pair.rule == column for pair in result.pairs),
+                    expected["marginal_comparison_count"],
+                )
+
     def test_log2_odds_validate_both_tails_without_overflow(self) -> None:
+        # Keep exactly one expected candidate for this single-row fixture.
+        records = (record(1, "alpha", "A"), record(2, "beta", "A"))
         for probability, weight, valid in (
             (0.9, -3.0, False),
             (0.5 + 1e-10, 0.0, False),
@@ -209,8 +278,8 @@ class Adapter(unittest.TestCase):
                 patch("li_splink.adapter._predictions", return_value=[row]),
             ):
                 if valid:
-                    result = predict(SCOPE, ROWS, MODEL, active)
+                    result = predict(SCOPE, records, MODEL, active)
                     self.assertEqual(result.pairs[0].probability, probability)
                 else:
                     with self.assertRaisesRegex(Refused, "prediction"):
-                        predict(SCOPE, ROWS, MODEL, active)
+                        predict(SCOPE, records, MODEL, active)

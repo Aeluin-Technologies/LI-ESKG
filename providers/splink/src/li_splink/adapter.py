@@ -1,9 +1,10 @@
 """A fresh in-memory Splink 5 request within a reusable Python worker."""
 
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from hashlib import sha256
 from json import dumps
-from math import exp2, isclose, isfinite, ulp
+from math import comb, exp2, isclose, isfinite, ulp
 from typing import Protocol
 
 import duckdb
@@ -39,7 +40,8 @@ class _Registry[T](Protocol):
     def register(self, table: str) -> T: ...
 
 
-def _registered[T](source: _Registry[T]) -> T:
+def register_projection[T](source: _Registry[T]) -> T:
+    """Use only the fixed table-name overload, including in native checks."""
     return source.register("projected")
 
 
@@ -163,7 +165,7 @@ def _predictions(
                 [b for _, b in fields],
             ],
         )
-        frame = _registered(DuckDBAPI(db))
+        frame = register_projection(DuckDBAPI(db))
         linker = Linker(frame, _settings(model), log_level=None)
         return linker.inference.predict().as_record_list()
 
@@ -186,6 +188,22 @@ def _first_rule(left: Values, right: Values) -> str | None:
     if left[1] is not None and left[1] == right[1]:
         return "1"
     return None
+
+
+def _expected_pairs(fields: tuple[Values, ...]) -> int:
+    """Verify cardinality for the two exact blocks without generating pairs.
+
+    Under SQL equality NULL never contributes. A pair in both blocks is
+    counted twice, so subtract the nonmissing joint cardinality once.
+    """
+    names = Counter(a for a, _ in fields if a is not None)
+    codes = Counter(b for _, b in fields if b is not None)
+    both = Counter((a, b) for a, b in fields if a is not None and b is not None)
+    return (
+        sum(comb(n, 2) for n in names.values())
+        + sum(comb(n, 2) for n in codes.values())
+        - sum(comb(n, 2) for n in both.values())
+    )
 
 
 def _decode(
@@ -215,6 +233,10 @@ def _decode(
         pairs[i, j] = Pair(
             refs[i], refs[j], "name" if rule == "0" else "postcode", p, w
         )
+    # Each returned key is already unique and eligible. Matching cardinality
+    # therefore proves equality with the full set of eligible keys.
+    if len(pairs) != _expected_pairs(fields):
+        raise _Reject("incomplete")
     return tuple(pairs[k] for k in sorted(pairs))
 
 

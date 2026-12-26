@@ -55,9 +55,25 @@ admitting rule. For emitted pairs the adapter verifies that the first
 nonmissing equal field explains that rule. It also checks probability
 against the returned log2 odds in the numerically stable direction, using
 a relative tolerance of eight binary64 epsilons for exponentiation, addition
-and division. Endpoints require identical saturation. These checks cannot
-detect omitted candidates or a misspecified model. They neither enumerate
-pairs nor re-estimate probabilities from fields.
+and division. Endpoints require identical saturation.
+
+The adapter also rejects incomplete prediction batches. Write C(X) for
+the sum of n(n−1)/2 over groups of n equal, nonmissing X values. The union
+contains exactly C(name) + C(postcode) − C(name, postcode) distinct pairs.
+Every decoded pair is already eligible and unique, so equality of counts
+proves complete coverage of the two rules on the supplied projection.
+This additional check uses linear space and expected linear time in the
+number of records. It never generates a pair or estimates a probability.
+The formula applies only to this exact equality profile. A new blocking
+profile needs a new check.
+
+The differential test compares marginal and cumulative counts to Splink's
+`count_comparisons_from_blocking_rules` with `record_sample_proportion=1.0`
+on 12, 24 and 48 records with missing values and overlapping blocks. The
+official counter materializes blocked pairs and stays in the test suite.
+Completeness cannot detect missing inputs, pairs outside both rules or a
+misspecified model. Candidate recall still requires independent labels.
+
 Optional native name frequency adjustment is recomputed
 from the current projection only. Each call creates a fresh DuckDB
 connection with external access and spill disabled, one thread and a
