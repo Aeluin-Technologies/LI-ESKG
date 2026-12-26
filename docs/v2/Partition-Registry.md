@@ -170,3 +170,36 @@ across entities. Percentile intervals describe the sampled panels with
 fixed predictions and training. They exclude refitting and order uncertainty.
 The [earlier external comparison](Identity-Selection.md#external-references)
 retains exchanger, CHOMPER and SALSO as whole-system references.
+
+### Observed conditional results
+
+The [signed comparison run](https://app.buildbuddy.io/invocation/d5f23b25-0cc9-412a-b44c-e03a5400ced0)
+at `521d3e3` produced [four aggregate records](evidence/priors.jsonl).
+Each evaluation panel has 504 observations. Groups of six leave 1,260
+pairs to score. Groups of three leave 504. The link column shows true
+links inside groups over all true links. Lower conditional log loss is
+better within one row.
+
+| Panel | Group size | Links | DP | PY | M-EP | ESC | Kolchin |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Spend Network | 6 | 49/88 | 0.117613 | 0.116452 | 0.116452 | 0.118088 | 0.118889 |
+| Spend Network | 3 | 33/88 | 0.185763 | 0.187286 | 0.195091 | 0.195582 | 0.196507 |
+| Restaurant | 6 | 32/43 | 0.109742 | 0.109979 | 0.109979 | 0.109767 | 0.109638 |
+| Restaurant | 3 | 26/43 | 0.257915 | 0.260690 | 0.251230 | 0.248530 | 0.245417 |
+
+At six rows PY and M-EP use exactly the same concentration and discount.
+Their equality tests the implementation. At three rows the M-EP
+concentration halves while PY stays fixed. The paired 95% interval for
+M-EP minus DP at six rows spans zero on Spend Network
+[−0.003595, 0.000946] and lies slightly above zero on Restaurant
+[0.0000085, 0.0005083]. These exploratory intervals have no multiplicity
+correction. Neither panel establishes a generally preferable family.
+
+The decision policy matters even with identical predictions. On Spend
+Network at three rows, M-EP with symmetric Binder retained 13 true
+links and two false ones. Asymmetric Binder retained 14 true links
+and no false links. On Restaurant the same asymmetric rule retained
+zero true links and three false links. At six rows on Spend Network,
+six true links were common to the M-EP Binder minimizers before deferral
+and none survived deferral. A retained partition may contain only
+singletons. Count accepted links separately from accepted partitions.
