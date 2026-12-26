@@ -1,4 +1,4 @@
-//! L/2 acceptance-only frame. Big-endian integers. A u32 body length
+//! L/2 versioned frame. Big-endian integers. A u32 body length
 //! precedes magic, version, tenant, incarnation, sequence, epoch, previous
 //! BLAKE3 digest, u32 payload length and payload. The trailing 32-byte
 //! BLAKE3 digest covers the entire prefix and body. Tag 1 fixes reference
@@ -12,11 +12,14 @@ use std::io::Read;
 
 use li_core::scoped::{Generation, Issuer, Kind, Ref};
 
-use super::{Anchor, FrameError};
+use super::{Anchor, FrameError, Phase};
+mod resolution;
 use crate::ledger::acceptance::Accepted;
 
 fn magic(anchor: &Anchor) -> &'static [u8; 6] {
-    if anchor.generation.is_some() {
+    if anchor.resolutions {
+        b"LIAF\x02\x02"
+    } else if anchor.generation.is_some() {
         b"LIAF\x02\x01"
     } else {
         b"LIAF\x02\x00"
@@ -24,6 +27,7 @@ fn magic(anchor: &Anchor) -> &'static [u8; 6] {
 }
 
 const ACCEPTED: u8 = 1;
+const RESOLVED: u8 = 2;
 const MAX_BODY: usize = 1 << 20;
 pub(super) const MAX_MEMBERS: usize = 4096;
 
@@ -78,8 +82,14 @@ fn definition(generation: &Generation) -> Result<Vec<u8>, FrameError> {
 pub(super) fn encode(
     anchor: &Anchor,
     record: &Accepted,
+    phase: &Phase,
 ) -> Result<(Vec<u8>, [u8; 32]), FrameError> {
-    let mut payload = vec![ACCEPTED];
+    let tag = match phase {
+        Phase::Accept(_) => ACCEPTED,
+        Phase::Resolve(_) if anchor.resolutions => RESOLVED,
+        _ => return Err(FrameError::Invalid),
+    };
+    let mut payload = vec![tag];
     reference(&mut payload, &record.operation)?;
     reference(&mut payload, record.generation.scope())?;
     reference(&mut payload, record.generation.bundle())?;
@@ -93,6 +103,9 @@ pub(super) fn encode(
         reference(&mut payload, member)?;
     }
 
+    if anchor.resolutions {
+        resolution::encode(&mut payload, phase)?;
+    }
     let mut frame = vec![0; 4];
     frame.extend_from_slice(magic(anchor));
     token(&mut frame, anchor.scope.tenant())?;
@@ -163,7 +176,7 @@ pub(super) fn decode(
     prior: &Anchor,
     max_epoch: u64,
     max_members: usize,
-) -> Result<(Accepted, Anchor), FrameError> {
+) -> Result<(Accepted, Phase, Anchor), FrameError> {
     let mut prefix = [0; 4];
     source.read_exact(&mut prefix)?;
     let body_bytes = u32::from_be_bytes(prefix);
@@ -200,8 +213,11 @@ pub(super) fn decode(
     {
         return Err(FrameError::Invalid);
     }
-    if cursor.length()? != cursor.0.len() || cursor.fixed::<1>()? != [ACCEPTED]
-    {
+    if cursor.length()? != cursor.0.len() {
+        return Err(FrameError::Invalid);
+    }
+    let [tag] = cursor.fixed::<1>()?;
+    if tag != ACCEPTED && !(prior.resolutions && tag == RESOLVED) {
         return Err(FrameError::Invalid);
     }
     let operation = cursor.pin(tenant, Kind::Operation)?;
@@ -230,6 +246,11 @@ pub(super) fn decode(
     for _ in 0..count {
         members.push(cursor.pin(tenant, Kind::Observation)?);
     }
+    let phase = if prior.resolutions {
+        resolution::decode(&mut cursor, tenant, &members, tag == RESOLVED)?
+    } else {
+        Phase::Accept(None)
+    };
     if !cursor.0.is_empty() {
         return Err(FrameError::Invalid);
     }
@@ -241,6 +262,7 @@ pub(super) fn decode(
     };
     Ok((
         record,
+        phase,
         Anchor {
             sequence,
             epoch,

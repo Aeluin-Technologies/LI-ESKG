@@ -89,3 +89,15 @@ pub(super) fn at_anchor(
 pub(super) fn unissued(live: bool, reverted: bool) -> bool {
     !live && !reverted
 }
+
+/// Resolve a recording cut without incrementing an inclusive boundary.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == (begin <= cut && match end { Some(close) => cut < close, None => true }),
+))]
+pub(super) fn visible(begin: u64, end: Option<u64>, cut: u64) -> bool {
+    match end {
+        Some(close) => begin <= cut && cut < close,
+        None => begin <= cut,
+    }
+}

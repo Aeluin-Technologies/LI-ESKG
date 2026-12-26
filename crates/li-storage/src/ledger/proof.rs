@@ -145,3 +145,16 @@ proof fn replay_frontier(frames: Seq<(u64, u64)>, ceiling: u64)
 }
 
 } // verus!
+
+#[verus_verify]
+fn administrative_supersession(begin: u64, successor: u64, cut: u64) {
+    let before = checks::visible(begin, None, cut);
+    let prior = checks::visible(begin, Some(successor), cut);
+    let current = checks::visible(successor, None, cut);
+    proof! {
+        assert(!(prior && current));
+        assert(cut < successor ==> prior == before);
+        assert(begin < successor ==> before == (prior || current));
+        assert(cut == successor ==> !prior && current);
+    }
+}
