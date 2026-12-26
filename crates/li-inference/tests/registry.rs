@@ -216,3 +216,41 @@ fn invalid_selections_never_fall_back_or_mix_priors() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn reuse_requires_an_unchanged_projective_law_and_frozen_prefix() -> Test {
+    for prior in [DP, ME, ESC, KP] {
+        let old = Registered::new(select(prior), 2)?;
+        let new = Registered::new(select(prior), 3)?;
+        let extended = new.append_log_ratio(&old, &[0, 0, 1])?;
+        assert_eq!(extended.is_some(), prior == DP);
+        if let Some(delta) = extended {
+            assert!(
+                (old.log_weight(&[0, 0])? + delta -
+                    new.log_weight(&[0, 0, 1])?)
+                .abs() <
+                    1e-12
+            );
+        }
+        let changed = Registered::new(
+            Selection {
+                profile: Profile::GeneralClustering,
+                prior: Prior::EwensPitman {
+                    theta_ppm: 2_000_000,
+                    discount_ppm: 0,
+                },
+            },
+            3,
+        )?;
+        assert_eq!(changed.append_log_ratio(&old, &[0, 0, 1])?, None);
+    }
+    let old = Law::new(vec![vec![], vec![2.]])?;
+    assert!(
+        Law::new(vec![vec![], vec![2.], vec![3., 4.]])?.preserves_prefix(&old)
+    );
+    assert!(
+        !Law::new(vec![vec![], vec![3.], vec![3., 4.]])?
+            .preserves_prefix(&old)
+    );
+    Ok(())
+}

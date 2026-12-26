@@ -44,6 +44,13 @@ impl Law {
         Ok(Self { rows })
     }
 
+    /// Reuse is limited to the exact normalized prefix in the same authorized
+    /// order. The caller must separately authenticate occurrence identities.
+    pub fn preserves_prefix(&self, previous: &Self) -> bool {
+        self.rows.len() > previous.rows.len() &&
+            self.rows.starts_with(&previous.rows)
+    }
+
     pub(crate) fn roster_len(&self) -> usize {
         self.rows.len()
     }

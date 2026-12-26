@@ -56,6 +56,42 @@ pub struct Registered {
 }
 
 impl Registered {
+    /// Log conditional weight of the suffix, or None when a new full prior
+    /// is required. This authorizes no reuse of evidence or posterior mass.
+    /// The caller must verify the observation prefix and its permissions.
+    pub fn append_log_ratio(
+        &self,
+        previous: &Self,
+        labels: &[usize],
+    ) -> Result<Option<f64>, SolveError> {
+        use sealed::Checked;
+        if !self.properties().projective ||
+            self.selection != previous.selection ||
+            self.n <= previous.n
+        {
+            return Ok(None);
+        }
+        if labels.len() != self.n {
+            return Err(SolveError::Invalid);
+        }
+        let mut blocks = 0;
+        let mut delta = 0.;
+        for (i, &label) in labels.iter().enumerate() {
+            if label > blocks {
+                return Err(SolveError::Invalid);
+            }
+            if i >= previous.n {
+                delta += self.step(
+                    labels.get(..i).ok_or(SolveError::Invalid)?,
+                    blocks,
+                    label,
+                )?;
+            }
+            blocks += usize::from(label == blocks);
+        }
+        Ok(Some(delta))
+    }
+
     /// Reject unimplemented profiles, invalid parameters and incompatible
     /// inputs.
     pub fn new(selection: Selection, n: usize) -> Result<Self, SolveError> {
@@ -166,15 +202,61 @@ pub fn infer(
     search: Search,
     check: impl Fn() -> bool,
 ) -> Result<Report, SolveError> {
-    if prior.size() != problem.size ||
-        problem.log_block_weight != 0. ||
-        (prior.properties().order_sensitive &&
-            (!problem.pairs.is_empty() ||
-                problem.patterns.iter().any(|p| {
-                    matches!(p.effect, partitions::Effect::Energy(_))
-                })))
-    {
-        return Err(SolveError::Invalid);
+    search.run(prior, problem, &check)
+}
+
+/// A backend computes a distribution or a defined view of one.
+/// Different representations must expose their own support limitations.
+pub trait InferenceBackend<P: PartitionPrior + ?Sized> {
+    /// Further evidence and constraints accepted by this backend.
+    type Evidence: ?Sized;
+    /// Joint or marginal result, never an identity action.
+    type Output;
+    /// Run under continuous authority or refuse without a partial result.
+    fn run(
+        &self,
+        prior: &P,
+        evidence: &Self::Evidence,
+        live: &dyn Fn() -> bool,
+    ) -> Result<Self::Output, SolveError>;
+}
+
+impl<'a> InferenceBackend<dyn PartitionPrior + 'a> for Search {
+    type Evidence = Problem;
+    type Output = Report;
+
+    fn run(
+        &self,
+        prior: &(dyn PartitionPrior + 'a),
+        problem: &Problem,
+        live: &dyn Fn() -> bool,
+    ) -> Result<Report, SolveError> {
+        if prior.size() != problem.size ||
+            problem.log_block_weight != 0. ||
+            (prior.properties().order_sensitive &&
+                (!problem.pairs.is_empty() ||
+                    problem.patterns.iter().any(|p| {
+                        matches!(p.effect, partitions::Effect::Energy(_))
+                    })))
+        {
+            return Err(SolveError::Invalid);
+        }
+        partitions::solve_with(problem, *self, Some(prior), live)
     }
-    partitions::solve_with(problem, search, Some(prior), check)
+}
+
+/// Exact marginal recurrence for the conditional ordered model only.
+pub struct Compact;
+impl InferenceBackend<Law> for Compact {
+    type Evidence = ();
+    type Output = Vec<(usize, usize, f64)>;
+
+    fn run(
+        &self,
+        prior: &Law,
+        _: &(),
+        live: &dyn Fn() -> bool,
+    ) -> Result<Self::Output, SolveError> {
+        prior.marginals(live)
+    }
 }

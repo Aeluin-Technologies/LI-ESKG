@@ -156,7 +156,7 @@ pub fn ordered_panel(
     py: Python<'_>,
     rows: &Bound<'_, PyTuple>,
 ) -> PyResult<OrderedResult> {
-    use li_inference::registry::ordered;
+    use li_inference::registry::{Compact, InferenceBackend, ordered};
     use pyo3::types::PyFloat;
 
     if !(1..=512).contains(&rows.len()) {
@@ -180,7 +180,8 @@ pub fn ordered_panel(
         let law = ordered(weights).map_err(value_error)?;
         let labels = law.greedy().map_err(value_error)?;
         let log_mass = law.log_mass(&labels).map_err(value_error)?;
-        let marginal = law.marginals(|| true).map_err(value_error)?;
+        let marginal =
+            Compact.run(&law, &(), &|| true).map_err(value_error)?;
         Ok((labels, log_mass, marginal))
     })
 }
