@@ -1,6 +1,7 @@
 //! Reuse only independently normalized components with the same full inputs.
 //! The outgoing result borrows only from the newly admitted model.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use li_core::scoped::{Generation, Kind, Ref};
@@ -11,12 +12,16 @@ use super::{Component, Posterior, SolveError, World, enumerate};
 impl Posterior<'_> {
     /// Update an exact posterior after a fresh admission. The host checks
     /// live authority on each generation and attests unchanged external
-    /// conditioning (selectors including empty reads, index, definitions,
-    /// numerical profile and other dependencies outside the realized tables).
+    /// conditioning (writer roster, selection grants, selectors including
+    /// empty reads, index, definitions, numerical profile and dependencies
+    /// outside the realized tables). Authorization checks and their counts
+    /// are private host operations, never externally visible events.
     ///
     /// A different scope, inaccessible predecessor or incompatible pins
-    /// force a cold solve. Revocation while reusing cancels the entire solve.
-    /// Always charge the cold work bound. No hit information is released.
+    /// force a cold solve. If only predecessor rights lapse, discard the
+    /// attempt and restart cold once with fresh current authorization. Loss
+    /// of current authority always cancels. Charge the cold work bound per
+    /// attempt and reserve for one restart when enabling this method.
     /// The caller still fences publication and discards revoked results.
     pub fn refresh<'n>(
         &self,
@@ -31,14 +36,30 @@ impl Posterior<'_> {
             return Err(SolveError::Cancelled);
         }
         if current.scope() != old.scope() ||
-            !authorized(old) ||
+            (old != current && !authorized(old)) ||
             !compatible(old, current) ||
             self.model.projection().providers != next.projection().providers
         {
             return super::solve(next, work, || authorized(current));
         }
-        let check = || authorized(current) && authorized(old);
-        enumerate::live(&check)?;
+        let predecessor_lost = Cell::new(false);
+        let check = || {
+            if !authorized(current) {
+                return false;
+            }
+            if old != current && !authorized(old) {
+                predecessor_lost.set(true);
+                return false;
+            }
+            true
+        };
+        if !check() {
+            return if predecessor_lost.get() {
+                super::solve(next, work, || authorized(current))
+            } else {
+                Err(SolveError::Cancelled)
+            };
+        }
         let prior = Prior {
             model: self.model,
             components: self
@@ -47,7 +68,12 @@ impl Posterior<'_> {
                 .filter_map(|c| c.variables.first().map(|&r| (r, c)))
                 .collect(),
         };
-        enumerate::solve(next, work, check, Some(&prior))
+        match enumerate::solve(next, work, check, Some(&prior)) {
+            Err(SolveError::Cancelled) if predecessor_lost.get() => {
+                super::solve(next, work, || authorized(current))
+            },
+            result => result,
+        }
     }
 }
 

@@ -796,9 +796,8 @@ impl MemoryLedger {
                         }
                     }
                     if support.iter().any(|id| {
-                        !self.decisions.contains_key(id) &&
-                            !pending_decisions.contains(id) &&
-                            !pending_merges.contains(id)
+                        !self.is_current_decision(*id) &&
+                            !pending_decisions.contains(id)
                     }) {
                         return Err(LedgerError::InvalidMerge);
                     }
@@ -929,14 +928,14 @@ impl MemoryLedger {
                 },
             }
         }
-        if !pending_materializations.is_empty() {
-            self.validate_intent_closures(envelope, closing_decisions)?;
+        if !pending_materializations.is_empty() || !pending_merges.is_empty() {
+            self.validate_support_closures(envelope, closing_decisions)?;
         }
         Ok(ValidatedBatch { next_version })
     }
 
-    // A later reversal or replacement can invalidate an earlier intent.
-    fn validate_intent_closures(
+    // Reversals and replacements can invalidate earlier intents and merges.
+    fn validate_support_closures(
         &self,
         envelope: &CommandEnvelope,
         mut closing: HashSet<DecisionId>,
@@ -968,13 +967,19 @@ impl MemoryLedger {
         }
         if !closing.is_empty() {
             for command in envelope.commands() {
-                if let ResolutionCommand::EnqueueMaterialization {
-                    decision,
-                    ..
-                } = command &&
-                    closing.contains(decision)
-                {
-                    return Err(LedgerError::InvalidLineage);
+                match command {
+                    ResolutionCommand::EnqueueMaterialization {
+                        decision,
+                        ..
+                    } if closing.contains(decision) => {
+                        return Err(LedgerError::InvalidLineage);
+                    },
+                    ResolutionCommand::Merge { support, .. }
+                        if support.iter().any(|id| closing.contains(id)) =>
+                    {
+                        return Err(LedgerError::InvalidMerge);
+                    },
+                    _ => {},
                 }
             }
         }

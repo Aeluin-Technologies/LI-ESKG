@@ -643,7 +643,7 @@ fn refresh_honors_scope_live_authority_and_cold_budget() -> Result<(), Error> {
         &next,
         100,
         |g| {
-            if g == &first.projection().generation {
+            if g == &next.projection().generation {
                 calls.set(calls.get() + 1);
                 return calls.get() < 4;
             }
@@ -945,5 +945,36 @@ fn draw_errors_never_return_partial_samples() -> Result<(), Error> {
         Some(SolveError::Cancelled)
     );
     assert_eq!(tape.reads.get(), 2);
+    Ok(())
+}
+
+#[test]
+fn old_only_revocation_discards_attempt_and_restarts_current_cold()
+-> Result<(), Error> {
+    let prior = Fixture::new("abc", true)?.model()?;
+    let old = solve(&prior, 100, || true)?;
+    for names in ["abc", "xyz"] {
+        let mut batch = Fixture::new(names, true)?;
+        next_cut(&mut batch, "current")?;
+        let next = batch.model()?;
+        let checks = std::cell::Cell::new(0);
+        let result = old.refresh(
+            &next,
+            100,
+            |g| {
+                if g == &prior.projection().generation {
+                    checks.set(checks.get() + 1);
+                    return checks.get() < 8;
+                }
+                true
+            },
+            |_, _| true,
+        )?;
+        assert_eq!(checks.get(), 8);
+        assert_eq!(
+            result.components(),
+            solve(&next, 100, || true)?.components()
+        );
+    }
     Ok(())
 }
