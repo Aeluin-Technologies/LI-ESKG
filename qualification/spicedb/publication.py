@@ -3,23 +3,34 @@
 import json
 import sqlite3
 import unittest
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import replace
+from multiprocessing import get_context
+from multiprocessing.synchronize import Event
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
 
 import psycopg
-from check import Owner, assignment, serve
-from li_publication import Fence, Publisher, revoke
+from check import Owner, Spice, assignment, serve
+from li_publication import Database, Fence, Publisher, revoke
 from li_splink import Refused
-from li_splink.bridge import Plan, resolve, resume
+from li_splink.bridge import Plan, Session, resolve, resume
 from test_bridge import example
 
 
-def connect():
+def connect() -> Database:
     return psycopg.connect(autocommit=True, connect_timeout=5)
+
+
+def contend(spice: Spice, edge: dict[str, object], ready: Event) -> None:
+    """A distinct process with its own PostgreSQL and SpiceDB clients."""
+    with connect() as writer:
+        row = writer.execute("SELECT pg_try_advisory_lock(71017513)").fetchone()
+        if row != (False,):
+            raise AssertionError("lease missing")
+        ready.set()
+        revoke(writer, lambda: spice.write(False, edge))
 
 
 class Durable(unittest.TestCase):
@@ -34,7 +45,7 @@ class Durable(unittest.TestCase):
                 owner = Owner(spice, plan)
 
                 @contextmanager
-                def policy(p: Plan, prior: bytes | None):
+                def policy(p: Plan, prior: bytes | None) -> Iterator[Session]:
                     if prior is not None:
                         owner.approved[p.operation] = prior
                     with owner.hold(p) as session:
@@ -89,29 +100,57 @@ class Durable(unittest.TestCase):
                 Fence.acquire(db)
                 with self.assertRaises(Refused):
                     old.validate(db)
-            ready = Event()
+            with connect() as db, db.transaction(), self.assertRaises(Refused):
+                Fence.acquire(db)
+            with replace(fresh(), purpose="different").hold(plan) as lease:
+                self.assertIsNone(lease.publication)
+            with closing(sqlite3.connect(file)) as db, self.assertRaises(Refused):
+                resume(db, replace(fresh(), purpose="different"), plan, deliver=True)
+            with (
+                self.assertRaises(Refused),
+                replace(fresh(), authorize=lambda p: True).hold(
+                    replace(plan, epoch="2")
+                ),
+            ):
+                self.fail("reused operation under a different plan")
+            attempted = False
+            with (
+                closing(connect()) as lost,
+                self.assertRaises(psycopg.OperationalError),
+                replace(fresh(), connect=lambda: lost).hold(plan) as lease,
+            ):
+                approved = lease.publication
+                if approved is None:
+                    self.fail("approval missing")
+                payload = "[" + approved.decode() + "," + value.decode() + "]"
+                self.assertTrue(lease.check("materialize", payload))
+                self.assertEqual(
+                    admin.execute(
+                        "SELECT pg_terminate_backend(%s,5000)",
+                        (lost.info.backend_pid,),
+                    ).fetchone(),
+                    (True,),
+                )
+                with connect() as successor:
+                    Fence.acquire(successor)
+                attempted = True
+                lease.replace(plan.operation, value.decode())
+                self.fail("stale publication")
+            self.assertTrue(attempted)
+            self.assertEqual(count("li_effect"), 1)
             grant = next(g for g in Owner(spice, plan).grants if g.name == "influence")
-
-            def contend():
-                with connect() as writer:
-                    self.assertFalse(
-                        writer.execute(
-                            "SELECT pg_try_advisory_lock(71017513)"
-                        ).fetchone()[0]
-                    )
-                    ready.set()
-                    revoke(
-                        writer,
-                        lambda: spice.write(False, assignment(plan.tenant, grant)),
-                    )
-
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                with fresh().hold(plan) as lease:
-                    pending = pool.submit(contend)
-                    self.assertTrue(ready.wait(8))
-                    self.assertTrue(lease.check("recover", ""))
-                    self.assertFalse(pending.done())
-                pending.result(timeout=15)
+            ctx = get_context("spawn")
+            ready = ctx.Event()
+            pending = ctx.Process(
+                target=contend, args=(spice, assignment(plan.tenant, grant), ready)
+            )
+            with fresh().hold(plan) as lease:
+                pending.start()
+                self.assertTrue(ready.wait(8))
+                self.assertTrue(lease.check("recover", ""))
+                self.assertTrue(pending.is_alive())
+            pending.join(timeout=20)
+            self.assertEqual(pending.exitcode, 0)
             self.assertFalse(spice.has(plan.tenant, grant))
             with closing(sqlite3.connect(file)) as db, self.assertRaises(Refused):
                 resume(db, fresh(), plan, deliver=True)
@@ -120,7 +159,7 @@ class Durable(unittest.TestCase):
             with connect() as reader, self.assertRaises(Refused):
                 Fence.acquire(reader)
             print(
-                "PostgreSQL durable approval, effect rollback, lost receipt, stale fence, blocked revocation and interrupted policy change verified"
+                "PostgreSQL durable approval, effect rollback, lost receipt, stale fence, backend termination, cross-process revocation and interrupted policy change verified"
             )
 
 

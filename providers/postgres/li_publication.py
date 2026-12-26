@@ -13,6 +13,7 @@ from hashlib import sha256
 from li_splink import Refused
 from li_splink.bridge import Plan, Session, _wire
 from psycopg import Connection
+from psycopg.pq import TransactionStatus
 
 type Database = Connection[tuple[object, ...]]
 type Policy = Callable[[Plan, bytes | None], AbstractContextManager[Session]]
@@ -27,7 +28,7 @@ class Fence:
 
     @classmethod
     def acquire(cls, db: Database) -> "Fence":
-        if not db.autocommit:
+        if not db.autocommit or db.info.transaction_status != TransactionStatus.IDLE:
             raise Refused("autocommit required")
         db.execute("SET statement_timeout = '15s'")
         db.execute("SELECT pg_advisory_lock(71017513)")
@@ -78,7 +79,14 @@ class _Request:
     def bind(cls, plan: Plan, purpose: str) -> "_Request":
         if not purpose:
             raise Refused("purpose")
-        key = (plan.tenant, plan.issuer, plan.view, purpose, plan.question)
+        key = (
+            "li/identity-proposal/v1",
+            plan.tenant,
+            plan.issuer,
+            plan.view,
+            purpose,
+            plan.question,
+        )
         return cls(
             sha256(json.dumps(key).encode()).digest(),
             plan.operation,
