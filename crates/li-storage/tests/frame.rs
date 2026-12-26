@@ -464,3 +464,43 @@ fn failed_write_fences_the_handle_and_preserves_the_claimed_head() -> TestResult
     );
     Ok(())
 }
+
+fn bound(deployment: &str) -> TestResult<Generation> {
+    use li_core::scoped::{DefinitionFields, DefinitionPin};
+    let definition = DefinitionPin::new(DefinitionFields {
+        source: pin(Kind::Definition, "rule")?,
+        namespace: "ns",
+        ontology: "identity",
+        version: "3.1",
+        symbol_kind: "type",
+        symbol_key: "object",
+        generation: "g1",
+        deployment,
+        profile: "verified",
+        archive: [1; 32],
+        compiled: [2; 32],
+        required: 1,
+        evidence: pin(Kind::Payload, "verification")?,
+    })?;
+    Ok(generation()?.with_definition(definition, "verified", 1)?)
+}
+
+#[test]
+fn legacy_acceptance_profile_never_drops_definition_bindings() -> TestResult {
+    let path = tempfile::NamedTempFile::new()?;
+    let owner = owner()?;
+    let mut log = open(path.reopen()?, owner.clone())?;
+    let claim = owner.load(&scope()?)?;
+    assert!(matches!(
+        log.accept(
+            &log.head(),
+            &pin(Kind::Operation, "p")?,
+            &bound("approved")?,
+            &[pin(Kind::Observation, "a")?]
+        ),
+        Err(FrameError::Invalid)
+    ));
+    assert_eq!(owner.load(&scope()?)?, claim);
+    assert_eq!(path.as_file().metadata()?.len(), 0);
+    Ok(())
+}
