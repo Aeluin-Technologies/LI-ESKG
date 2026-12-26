@@ -44,7 +44,8 @@ pub struct Limits {
     pub work: usize,
 }
 
-struct SharedGate<G>(Arc<G>);
+/// Authorization shared between admission, inference and consumption.
+pub struct SharedGate<G>(Arc<G>);
 impl<G: Fence> Fence for SharedGate<G> {
     fn with_access<T>(
         &self,
@@ -91,6 +92,70 @@ struct Engine<G> {
     gate: Arc<G>,
 }
 
+/// Start with a fresh private memory journal, discarded on shutdown.
+/// At most 1024 distinct evidence operations can be accepted in its lifetime.
+/// The owner must bind all projection inputs to a single immutable generation.
+pub fn in_memory<G: Fence>(
+    projection: Projection,
+    providers: BTreeMap<ProviderId, Box<dyn FactorProvider>>,
+    limits: Limits,
+    gate: G,
+) -> Result<Lane<SharedGate<G>>, Failure> {
+    let store = LocalJournal::new(
+        projection.generation.scope().clone(),
+        1024,
+        super::Capabilities::LOCAL.max_members,
+    )
+    .map_err(|_| Failure::Invalid)?;
+    spawn(
+        projection,
+        providers,
+        Arc::new(Mutex::new(store)),
+        limits,
+        gate,
+    )
+}
+
+fn spawn<G: Fence, J: EvidenceJournal<G>>(
+    projection: Projection,
+    providers: BTreeMap<ProviderId, Box<dyn FactorProvider>>,
+    store: Arc<Mutex<J>>,
+    limits: Limits,
+    gate: G,
+) -> Result<Lane<SharedGate<G>>, Failure> {
+    if providers.keys().ne(projection.providers.keys()) || limits.work == 0 {
+        return Err(Failure::Invalid);
+    }
+    projection.validate().map_err(|_| Failure::Invalid)?;
+    let generation = projection.generation.clone();
+    let gate = Arc::new(gate);
+
+    let worker = Engine {
+        projection,
+        providers,
+
+        limits,
+        gate: gate.clone(),
+    };
+
+    Lane::start_internal(
+        generation,
+        limits.slots,
+        SharedGate(gate),
+        move |b, c| {
+            let op = worker.operation(b)?;
+            worker.preflight(b, c)?;
+            store.lock().map_err(|_| Failure::Closed)?.record(
+                worker.gate.as_ref(),
+                b,
+                c,
+                &op,
+            )?;
+            worker.infer(b, c).map(|(reply, _)| reply)
+        },
+    )
+}
+
 impl<'owner, G: Fence, J: EvidenceJournal<G>> CollectiveLane<'owner, G, J> {
     /// Borrow the private journal exclusively and take the provider roster.
     /// No provider is invoked until a batch is submitted and authorized.
@@ -101,38 +166,9 @@ impl<'owner, G: Fence, J: EvidenceJournal<G>> CollectiveLane<'owner, G, J> {
         limits: Limits,
         gate: G,
     ) -> Result<Self, Failure> {
-        if providers.keys().ne(projection.providers.keys()) || limits.work == 0
-        {
-            return Err(Failure::Invalid);
-        }
-        projection.validate().map_err(|_| Failure::Invalid)?;
-        let generation = projection.generation.clone();
-        let gate = Arc::new(gate);
         journal.inspect()?;
-        let worker = Engine {
-            projection,
-            providers,
-
-            limits,
-            gate: gate.clone(),
-        };
-        let store = journal.0.clone();
-        let lane = Lane::start_internal(
-            generation,
-            limits.slots,
-            SharedGate(gate),
-            move |b, c| {
-                let op = worker.operation(b)?;
-                worker.preflight(b, c)?;
-                store.lock().map_err(|_| Failure::Closed)?.record(
-                    worker.gate.as_ref(),
-                    b,
-                    c,
-                    &op,
-                )?;
-                worker.infer(b, c).map(|(reply, _)| reply)
-            },
-        )?;
+        let lane =
+            spawn(projection, providers, journal.0.clone(), limits, gate)?;
         Ok(Self { lane, journal })
     }
 
