@@ -7,6 +7,7 @@
 #![deny(unsafe_code)]
 
 pub mod admission;
+pub mod multimodal;
 pub mod provider;
 
 pub use provider::{
