@@ -36,8 +36,24 @@ fn pin(kind: Kind, key: &str, rev: &str) -> Result<Ref, ScopeError> {
     )
 }
 fn input(rev: &str) -> Result<Projection, Error> {
+    scoped_input("one", "1", rev)
+}
+fn scoped_input(
+    tenant: &str,
+    scope: &str,
+    rev: &str,
+) -> Result<Projection, Error> {
+    let pin = |kind: Kind, key: &str, revision: &str| {
+        Ref::new(
+            tenant,
+            Issuer::new("owner", "local", "view", "caller")?,
+            kind,
+            key,
+            revision,
+        )
+    };
     let generation = Generation::new(
-        pin(Kind::Scope, "s", "1")?,
+        pin(Kind::Scope, "s", scope)?,
         pin(Kind::Generation, "g", rev)?,
     )?;
     let left = pin(Kind::Observation, "a", "1")?;
@@ -81,6 +97,7 @@ fn artifact() -> ProviderArtifact {
 #[derive(Default)]
 struct Pair {
     unsupported: bool,
+    first_candidate: Option<mpsc::SyncSender<std::time::Instant>>,
     block: Option<(mpsc::Sender<()>, std::sync::Mutex<mpsc::Receiver<()>>)>,
 }
 impl FactorProvider for Pair {
@@ -118,9 +135,15 @@ impl ScopedProvider for Pair {
     fn candidates(
         &self,
         _: &Generation,
-        _: &Ref,
+        key: &Ref,
         _: usize,
     ) -> Result<Vec<Ref>, AdmissionError> {
+        if key.key() == "a"
+            && let Some(tx) = &self.first_candidate
+        {
+            tx.try_send(std::time::Instant::now())
+                .map_err(|_| AdmissionError::Provider)?;
+        }
         Ok(vec![])
     }
     fn plan(
@@ -132,7 +155,7 @@ impl ScopedProvider for Pair {
         Ok(Plan {
             generation: g.clone(),
             factor: f.clone(),
-            axes: domains.to_vec(),
+            axes: domains.iter().take(2).cloned().collect(),
         })
     }
     fn emit(&self, plan: &Plan) -> Result<Emission, AdmissionError> {
