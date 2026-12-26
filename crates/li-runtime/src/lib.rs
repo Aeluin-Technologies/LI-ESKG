@@ -5,6 +5,7 @@
 
 #![deny(unsafe_code, missing_docs)]
 
+pub mod identity;
 pub mod pipeline;
 pub mod sealed;
 

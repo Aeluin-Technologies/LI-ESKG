@@ -1,0 +1,225 @@
+//! Test the actual adapter boundary, including refusal before extraction.
+
+use std::cell::Cell;
+use std::collections::BTreeMap;
+
+use li_core::scoped::{
+    DefinitionFields, DefinitionPin, Generation, Issuer, Kind, Ref,
+};
+use li_core::{ProviderArtifact, ProviderId, SchemaId};
+use li_factors::admission::{Declaration, Gate, Occurrence, Projection, Term};
+use li_inference::partitions::{Problem, Search};
+use li_runtime::identity::{Batch, Link, Policy, Question, resolve};
+use li_storage::MemoryKvBackend;
+use li_storage::ledger::proposals::{
+    Access, Authority, Decision, ProposalJournal, Right,
+};
+
+type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn pin(kind: Kind, key: &str) -> Test<Ref> {
+    Ok(Ref::new(
+        "one",
+        Issuer::new("owner", "host", "view", "buyers")?,
+        kind,
+        key,
+        "r1",
+    )?)
+}
+
+fn request(size: usize) -> Test<Question> {
+    let definition = DefinitionPin::new(DefinitionFields {
+        source: pin(Kind::Definition, "commit")?,
+        namespace: "private",
+        ontology: "example.identity",
+        version: "2.0.0",
+        symbol_kind: "type",
+        symbol_key: "Proposal",
+        generation: "7",
+        deployment: "active",
+        profile: "verified",
+        archive: [1; 32],
+        compiled: [2; 32],
+        required: 1,
+        evidence: pin(Kind::Payload, "verification")?,
+    })?;
+    let generation = Generation::new(
+        pin(Kind::Scope, "scope")?,
+        pin(Kind::Generation, "bundle")?,
+    )?
+    .with_definition(definition, "verified", 1)?;
+    let root = pin(Kind::Root, "measurements")?;
+    let model = pin(Kind::Model, "approved")?;
+    let mut parents = BTreeMap::from([
+        (root.clone(), vec![]),
+        (model.clone(), vec![]),
+        (generation.bundle().clone(), vec![root.clone()]),
+    ]);
+    let mut observations = Vec::new();
+    for i in 0..size {
+        let observation = pin(Kind::Observation, &i.to_string())?;
+        parents.insert(observation.clone(), vec![root.clone()]);
+        observations.push(Occurrence {
+            observation,
+            aliases: BTreeMap::new(),
+            gate: Gate::Complete,
+            birth: true,
+            noise: false,
+        });
+    }
+    let provider = ProviderId(1);
+    let factor = Declaration {
+        provider,
+        axes: observations.iter().map(|o| o.observation.clone()).collect(),
+        term: Term::Energy,
+        model,
+        roots: vec![root.clone()],
+    };
+    let projection = Projection {
+        generation,
+        observations,
+        relations: vec![],
+        providers: BTreeMap::from([(
+            provider,
+            ProviderArtifact {
+                provider,
+                schema: SchemaId(2),
+                model_version: 1,
+                calibration_id: 2,
+            },
+        )]),
+        origins: BTreeMap::from([(root.clone(), root)]),
+        declarations: BTreeMap::from([(pin(Kind::Factor, "pool")?, factor)]),
+    };
+    Ok(Question {
+        projection,
+        parents,
+        question: pin(Kind::Identity, "q")?,
+        operation: pin(Kind::Operation, "run")?,
+        previous: None,
+        valid: (1, 50),
+        population: "buyers".into(),
+        refutation: "Verify an independent registry identifier".into(),
+        constraints: Problem {
+            size,
+            ..Problem::default()
+        },
+        search: Search::Exact { work: 500_000 },
+        policy: Policy::Propose,
+    })
+}
+
+fn batch(prior: f64, ratio: f64) -> Batch<'static> {
+    let odds = ratio * prior / (1.0 - prior);
+    Batch {
+        provider: ProviderId(1),
+        prior,
+        links: vec![Link {
+            left: 0,
+            right: 1,
+            log2_odds: odds.log2(),
+            probability: odds / (1.0 + odds),
+            rule: "name".into(),
+        }],
+        additional: vec![],
+    }
+}
+
+struct Gatekeeper<'a>(&'a Cell<Option<Right>>);
+impl Authority for Gatekeeper<'_> {
+    fn with_access<T>(
+        &self,
+        access: Access<'_>,
+        action: impl FnOnce() -> T,
+    ) -> Option<T> {
+        if self.0.get().is_some_and(|r| access.required().contains(&r)) {
+            return None;
+        }
+        Some(action())
+    }
+}
+
+#[test]
+fn remove_the_source_prior_then_marginalize_over_joint_alternatives() -> Test {
+    for prior in [0.01, 0.2, 0.5, 0.9] {
+        for (size, ratio, expected) in
+            [(2, 3.0, 0.75), (3, 3.0, 2.0 / 3.0), (3, 1.0, 0.4)]
+        {
+            let denied = Cell::new(None);
+            let mut journal = ProposalJournal::open(
+                MemoryKvBackend::new(),
+                pin(Kind::Scope, "scope")?,
+                Gatekeeper(&denied),
+            )?;
+            let result = resolve(
+                &mut journal,
+                request(size)?,
+                || Ok(batch(prior, ratio)),
+                || true,
+            )?;
+            let proposal = journal
+                .as_of(&pin(Kind::Identity, "q")?, 2, result.version)?
+                .ok_or("missing")?;
+            assert_eq!(proposal.decision, Decision::Hypothesis);
+            assert_eq!(
+                proposal.partitions.len(),
+                if size == 2 { 2 } else { 5 }
+            );
+            assert!(
+                (proposal.marginals.first().ok_or("pair")?.2 - expected).abs() <
+                    1e-12
+            );
+            assert!(
+                (proposal.basis.scores.first().ok_or("score")?.log_potential -
+                    ratio.ln())
+                .abs() <
+                    1e-12
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn refuse_feedback_before_extraction_and_recheck_before_commit() -> Test {
+    let denied = Cell::new(None);
+    let mut journal = ProposalJournal::open(
+        MemoryKvBackend::new(),
+        pin(Kind::Scope, "scope")?,
+        Gatekeeper(&denied),
+    )?;
+    let before = journal.version()?;
+    let mut feedback = request(2)?;
+    feedback.parents.insert(
+        pin(Kind::Model, "approved")?,
+        vec![pin(Kind::Identity, "feedback")?],
+    );
+    let called = Cell::new(false);
+    let extract = || {
+        called.set(true);
+        Ok(batch(0.1, 10.0))
+    };
+    assert!(resolve(&mut journal, feedback, extract, || true).is_err());
+    for right in [Right::Read, Right::Contribute, Right::Influence] {
+        denied.set(Some(right));
+        assert!(resolve(&mut journal, request(2)?, extract, || true).is_err());
+    }
+    assert!(!called.get());
+    denied.set(None);
+    assert!(
+        resolve(
+            &mut journal,
+            request(2)?,
+            || {
+                denied.set(Some(Right::Influence));
+                extract()
+            },
+            || true
+        )
+        .is_err()
+    );
+    assert!(called.get());
+    denied.set(None);
+    assert_eq!(before, journal.version()?);
+    Ok(())
+}

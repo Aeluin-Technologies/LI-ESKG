@@ -1,0 +1,330 @@
+//! Joint structured resolution for a closed, host-authorized cohort.
+//!
+//! The single energy declaration binds every input, including retrieval-only
+//! strategies and losing candidates. Its model pin commits the full Splink
+//! configuration, TF population, training ancestry and constraint set.
+//! Cross-channel independence is never inferred from separate provider IDs.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use li_core::ProviderId;
+use li_core::scoped::Ref;
+use li_factors::admission::{AdmissionError, Gate, Projection, Term};
+use li_factors::candidates::{CandidateLimits, Channel, Signal, collect};
+use li_inference::finite::SolveError;
+use li_inference::partitions::{self, Problem, Search};
+use li_storage::ledger::proposals::{
+    self, Authority, Basis, Decision, PairScore, Partition, Proposal,
+    ProposalJournal, Status,
+};
+use li_storage::{CommitResult, KvBackend};
+
+/// Refusals are intentionally independent of private row identifiers.
+#[derive(Debug, thiserror::Error)]
+pub enum Failure {
+    /// An input, model, ancestry or retrieval strategy was unavailable.
+    #[error(transparent)]
+    Admission(#[from] AdmissionError),
+    /// The solver could not establish a supported distribution.
+    #[error(transparent)]
+    Solve(#[from] SolveError),
+    /// The live grant or the durable operation failed.
+    #[error(transparent)]
+    Journal(#[from] proposals::Error),
+}
+
+/// An authenticated request. Scope and bundle are resolved independently
+/// by the authority. Never construct these from raw caller-supplied grants.
+pub struct Question {
+    /// Closed birth-only axes, one joint energy and all authorized providers.
+    pub projection: Projection,
+    /// Host-attested complete predecessor lists, checked before extraction.
+    pub parents: BTreeMap<Ref, Vec<Ref>>,
+    /// Stable question for bitemporal lookup.
+    pub question: Ref,
+    /// Stable operation key for exactly this request.
+    pub operation: Ref,
+    /// Required previous operation on correction.
+    pub previous: Option<Ref>,
+    /// Half-open UTC microsecond interval.
+    pub valid: (i64, i64),
+    /// Authorized target population.
+    pub population: String,
+    /// Discriminating observation or explicit falsification condition.
+    pub refutation: String,
+    /// Scoped hard constraints, temporal patterns and block prior.
+    /// Pair energies must be empty before scoring.
+    pub constraints: Problem,
+    /// Work and approximation policy.
+    pub search: Search,
+    /// Independent review, never derived from one pair score.
+    pub policy: Policy,
+}
+
+/// A reviewed assignment must name the complete partition in roster order.
+/// The authority authenticates both the review and the specific generation.
+pub enum Policy {
+    /// Preserve uncertainty for later review.
+    Propose,
+    /// Accept this complete assignment only on exact support.
+    Reviewed(Vec<usize>),
+    /// Invalidate a previous action and retain the evidence for review.
+    Contest,
+}
+
+/// One unthresholded Splink prediction, ordered by observation position.
+pub struct Link {
+    /// First endpoint.
+    pub left: usize,
+    /// Second endpoint.
+    pub right: usize,
+    /// First admitting blocking rule.
+    pub rule: String,
+    /// Conditional pair estimate.
+    pub probability: f64,
+    /// Base two log posterior odds, including the model's match prior.
+    pub log2_odds: f64,
+}
+
+/// Complete predictions for one frozen roster and frequency population.
+pub struct Batch<'a> {
+    /// Provider authorized for the joint declaration.
+    pub provider: ProviderId,
+    /// Model probability for a random pair before comparison.
+    pub prior: f64,
+    /// Unique unordered predictions, including negative evidence.
+    pub links: Vec<Link>,
+    /// Other authorized retrieval strategies with explicit provenance.
+    pub additional: Vec<Channel<'a>>,
+}
+
+impl Question {
+    fn validate(&self, rows: &[Ref]) -> Result<(), AdmissionError> {
+        let p = &self.projection;
+        if self.constraints.size != rows.len() ||
+            !self.constraints.pairs.is_empty() ||
+            p.declarations.len() != 1 ||
+            !p.relations.is_empty() ||
+            p.providers.len() > 64 ||
+            self.parents.len() > 4096 ||
+            p.origins.len() > 4096 ||
+            p.observations.iter().any(|o| {
+                !o.birth ||
+                    o.noise ||
+                    !o.aliases.is_empty() ||
+                    o.gate != Gate::Complete
+            })
+        {
+            return Err(AdmissionError::Projection);
+        }
+        let declaration = p
+            .declarations
+            .values()
+            .next()
+            .ok_or(AdmissionError::Projection)?;
+        if declaration.term != Term::Energy ||
+            declaration.axes != rows ||
+            declaration.roots.iter().collect::<BTreeSet<_>>() !=
+                p.origins.values().collect::<BTreeSet<_>>()
+        {
+            return Err(AdmissionError::Lineage);
+        }
+        p.validate_ancestry(&self.parents, 100_000)
+    }
+}
+
+fn transform(batch: &Batch<'_>) -> Result<Vec<PairScore>, AdmissionError> {
+    if batch.links.len() > 32640 || !(0.0 < batch.prior && batch.prior < 1.0) {
+        return Err(AdmissionError::Provider);
+    }
+    let prior = batch.prior.ln() - (-batch.prior).ln_1p();
+    let count = u32::try_from(batch.links.len())
+        .map_err(|_| AdmissionError::Budget)?;
+    // A single log opinion pool over all rows sharing the model and TF
+    // population. Normalization is over worlds, never over the edges.
+    batch
+        .links
+        .iter()
+        .map(|link| {
+            let score = PairScore {
+                left: link.left,
+                right: link.right,
+                provider: batch.provider,
+                rule: link.rule.clone(),
+                prior: batch.prior,
+                probability: link.probability,
+                log2_odds: link.log2_odds,
+                log_potential: (link.log2_odds * std::f64::consts::LN_2 -
+                    prior) /
+                    f64::from(count),
+            };
+            if link.left >= link.right || !score.consistent() {
+                return Err(AdmissionError::Provider);
+            }
+            Ok(score)
+        })
+        .collect()
+}
+
+fn select(
+    policy: &Policy,
+    status: Status,
+    partitions: &[Partition],
+) -> Result<Decision, AdmissionError> {
+    if matches!(policy, Policy::Contest) {
+        return Ok(Decision::Contest);
+    }
+    if matches!(
+        status,
+        Status::NonConverged | Status::Truncated | Status::Abstained
+    ) {
+        return Ok(Decision::Abstain);
+    }
+    match policy {
+        Policy::Reviewed(labels) if status == Status::Exact => partitions
+            .iter()
+            .position(|p| &p.labels == labels)
+            .map(Decision::Accept)
+            .ok_or(AdmissionError::Projection),
+        Policy::Reviewed(_) => Ok(Decision::Abstain),
+        _ => Ok(Decision::Hypothesis),
+    }
+}
+
+fn stage(
+    mut q: Question,
+    rows: Vec<Ref>,
+    batch: Batch<'_>,
+    live: &impl Fn() -> bool,
+) -> Result<Proposal, Failure> {
+    let p = &q.projection;
+    let (factor, declaration) = p
+        .declarations
+        .first_key_value()
+        .ok_or(AdmissionError::Projection)?;
+    if batch.provider != declaration.provider ||
+        batch.additional.len() + 1 != p.providers.len() ||
+        batch.additional.iter().any(|ch| {
+            p.providers.get(&ch.artifact.provider) != Some(&ch.artifact)
+        })
+    {
+        return Err(AdmissionError::Provider.into());
+    }
+    let scores = transform(&batch)?;
+    let edges = scores.iter().map(|s| (s.left, s.right)).collect::<Vec<_>>();
+    let mut channels = Vec::with_capacity(p.providers.len());
+    channels.push(Channel {
+        generation: &p.generation,
+        observations: &rows,
+        artifact: p
+            .providers
+            .get(&batch.provider)
+            .ok_or(AdmissionError::Provider)?
+            .clone(),
+        signal: Signal::Structured(&edges),
+    });
+    channels.extend(batch.additional);
+    let graph = collect(
+        &p.generation,
+        &rows,
+        &channels,
+        CandidateLimits::default(),
+        live,
+    )?;
+    let candidates = graph.pairs().keys().copied().collect();
+    q.constraints.pairs = scores
+        .iter()
+        .map(|s| (s.left, s.right, s.log_potential))
+        .collect();
+    let law = partitions::solve(&q.constraints, q.search, live)?;
+    let status = match law.status {
+        partitions::Status::Exact => Status::Exact,
+        partitions::Status::ApproximateConverged => Status::Converged,
+        partitions::Status::ApproximateUnconverged => Status::NonConverged,
+        partitions::Status::Truncated => Status::Truncated,
+        partitions::Status::Abstained => Status::Abstained,
+    };
+    let partitions: Vec<_> = law
+        .partitions
+        .into_iter()
+        .map(|p| Partition {
+            labels: p.labels,
+            probability: p.probability,
+        })
+        .collect();
+    let decision = select(&q.policy, status, &partitions)?;
+    let policy = match q.policy {
+        Policy::Propose => "proposal/v1",
+        Policy::Reviewed(_) => "reviewed-exact/v1",
+        Policy::Contest => "contest/v1",
+    };
+    let mut dependencies = vec![
+        p.generation.bundle().clone(),
+        declaration.model.clone(),
+        factor.clone(),
+    ];
+    dependencies.extend(
+        q.parents
+            .into_keys()
+            .filter(|r| r.kind() == li_core::scoped::Kind::Payload),
+    );
+    let basis=Basis{
+        assumptions:format!("closed births, log pool 1/max(1,{}), log block weight {}, {} required, {} excluded, {} patterns, {:?}. Full constraints bound by model.",scores.len(),q.constraints.log_block_weight,q.constraints.must_link.len(),q.constraints.cannot_link.len(),q.constraints.patterns.len(),q.search),
+        population:q.population,providers:p.providers.values().cloned().collect(),scores,
+        evidence:p.origins.keys().cloned().collect(),dependencies,
+        calibration_limits:"Within the pinned projection only. Shared observations and frequencies yield composite energies. Missing pairs are neutral. Approximation conditions on retained support.".into(),
+        refutation:q.refutation,policy:policy.into(),
+    };
+    Ok(Proposal {
+        generation: q.projection.generation,
+        operation: q.operation,
+        question: q.question,
+        previous: q.previous,
+        valid_from: q.valid.0,
+        valid_until: q.valid.1,
+        observations: rows,
+        candidates,
+        partitions,
+        marginals: law.marginals,
+        omitted_mass_bound: law.omitted_mass_bound,
+        status,
+        decision,
+        basis,
+    })
+}
+
+/// Authorize before extraction, admit all strategies, infer jointly and
+/// commit a private revision under freshly checked publication authority.
+/// Use the journal's fenced export and reconciliation APIs separately.
+///
+/// # Errors
+/// A refused request never returns a staged result. Reopen after an unknown
+/// storage outcome. Retrying an identical operation cannot append it twice.
+pub fn resolve<'a, B: KvBackend, A: Authority>(
+    journal: &mut ProposalJournal<B, A>,
+    q: Question,
+    extract: impl FnOnce() -> Result<Batch<'a>, AdmissionError>,
+    live: impl Fn() -> bool,
+) -> Result<CommitResult, Failure> {
+    if !live() || q.projection.observations.len() > 256 {
+        return Err(AdmissionError::Projection.into());
+    }
+    let rows = q
+        .projection
+        .observations
+        .iter()
+        .map(|o| o.observation.clone())
+        .collect::<Vec<_>>();
+    let generation = q.projection.generation.clone();
+    let proposal = journal.with_projection(&generation, &rows, || {
+        q.validate(&rows)?;
+        if !live() {
+            return Err(Failure::Admission(AdmissionError::Cancelled));
+        }
+        stage(q, rows.clone(), extract()?, &live)
+    })??;
+    if !live() {
+        return Err(AdmissionError::Cancelled.into());
+    }
+    Ok(journal.commit(proposal)?)
+}

@@ -145,7 +145,8 @@ fn probability(value: f64) -> bool {
 }
 
 impl PairScore {
-    fn valid(&self) -> bool {
+    /// Check the raw model odds, probability and finite transformed energy.
+    pub fn consistent(&self) -> bool {
         if !text(&self.rule) ||
             !(0.0 < self.prior && self.prior < 1.0) ||
             !self.log_potential.is_finite() ||
@@ -224,7 +225,7 @@ impl Basis {
             providers.contains(&s.provider) &&
                 candidates.contains(&(s.left, s.right)) &&
                 predictions.insert((s.provider, s.left, s.right)) &&
-                s.valid()
+                s.consistent()
         })
     }
 }
