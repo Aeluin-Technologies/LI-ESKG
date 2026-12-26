@@ -160,7 +160,8 @@ jobs:
   benchmark:
     name: Run benchmarks
     needs: [clippy]
-    runs-on: ubuntu-latest
+    # Keep the simulator on a distribution with a matching Valgrind build.
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       id-token: write
@@ -181,7 +182,7 @@ jobs:
         run: cargo codspeed build
 
       - name: Run benchmarks with CodSpeed
-        uses: CodSpeedHQ/action@v4
+        uses: CodSpeedHQ/action@f22792bfac16f3e14eb9fbea76f4a48e9cc22b93
         with:
           run: cargo codspeed run
           mode: simulation
