@@ -195,3 +195,91 @@ fn stale_cancelled_or_mismatched_tail_cannot_advance() -> TestResult {
     }
     Ok(())
 }
+
+struct UncertainRetention(Owner);
+
+impl AnchorStore for UncertainRetention {
+    fn load(&self, scope: &Ref) -> Result<Anchor, FrameError> {
+        self.0.load(scope)
+    }
+
+    fn retain_proposal(
+        &mut self,
+        current: &Anchor,
+        proposed: &Anchor,
+        frame: &[u8],
+    ) -> Result<(), FrameError> {
+        assert_eq!(&self.load(&current.scope)?, current);
+        assert_eq!(current.sequence + 1, proposed.sequence);
+        assert!(frame.ends_with(&proposed.digest));
+        Err(FrameError::File)
+    }
+
+    fn advance(
+        &mut self,
+        current: &Anchor,
+        next: &Anchor,
+    ) -> Result<(), FrameError> {
+        self.0.advance(current, next)
+    }
+}
+
+#[test]
+fn uncertain_retention_fences_without_writing() -> TestResult {
+    let (path, generation, owner) = store()?;
+    let mut log = ResolutionJournal::open(
+        path.reopen()?,
+        generation.clone(),
+        UncertainRetention(owner.clone()),
+        limits(),
+    )?;
+    let prior = owner.load(generation.scope())?;
+    let expected = log.head()?;
+    let op = operation("1")?;
+    assert!(matches!(
+        log.accept(&expected, &op, &generation, &members()?),
+        Err(FrameError::File)
+    ));
+    assert!(log.head().is_err());
+    assert!(
+        log.accept(&expected, &op, &generation, &members()?)
+            .is_err()
+    );
+    assert_eq!(owner.load(generation.scope())?, prior);
+    assert_eq!(path.as_file().metadata()?.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn default_retention_creates_no_claim_and_import_refuses_older_profiles()
+-> TestResult {
+    let (path, generation, mut owner) = store()?;
+    let initial = owner.load(generation.scope())?;
+    let proposed = Anchor {
+        sequence: 1,
+        epoch: 1,
+        digest: [1; 32],
+        ..initial.clone()
+    };
+    owner.retain_proposal(&initial, &proposed, &[])?;
+    assert_eq!(owner.load(generation.scope())?, initial);
+    let inspect = || -> TestResult<_> {
+        Ok(inspect_import(
+            File::open(path.path())?,
+            &generation,
+            &owner,
+            limits(),
+        )?)
+    };
+    assert_eq!(inspect()?.accepted, 0);
+    for legacy in [
+        Anchor::initial_bound(generation.clone(), NonZeroU64::MIN)?,
+        Anchor::initial(scope()?, NonZeroU64::MIN)?,
+        Anchor::initial_resolutions(bound("changed")?, NonZeroU64::MIN)?,
+    ] {
+        *owner.0.borrow_mut() = Some(legacy.clone());
+        assert!(inspect().is_err());
+        assert_eq!(owner.load(generation.scope())?, legacy);
+    }
+    Ok(())
+}

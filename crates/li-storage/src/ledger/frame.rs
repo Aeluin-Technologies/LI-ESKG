@@ -151,6 +151,24 @@ pub trait AnchorStore {
     /// Refuse a missing or unverifiable anchor.
     fn load(&self, scope: &Ref) -> Result<Anchor, FrameError>;
 
+    /// Optional L/2.2 intent retention under the same private owner fence.
+    /// The default retains nothing. Retention never authorizes recovery.
+    /// Opting in requires durable binding of both complete heads, canonical
+    /// bytes and current request context. A writer claim or advancement
+    /// invalidates every earlier proposal. Keep frame data private.
+    ///
+    /// # Errors
+    /// Reject conflicting or expired intent and uncertain retention. The
+    /// journal remains untouched and the handle stays fenced on error.
+    fn retain_proposal(
+        &mut self,
+        _current: &Anchor,
+        _proposed: &Anchor,
+        _frame: &[u8],
+    ) -> Result<(), FrameError> {
+        Ok(())
+    }
+
     /// Atomically compare every field, then durably install the successor.
     ///
     /// # Errors
@@ -322,6 +340,9 @@ impl<A: AnchorStore> FileJournal<A> {
             ..self.anchor.clone()
         };
         self.fenced = true;
+        if self.anchor.resolutions {
+            self.owner.retain_proposal(&self.anchor, &next, &frame)?;
+        }
         #[cfg(test)]
         interruption::visit(0);
         self.file.write_all(&frame)?;
