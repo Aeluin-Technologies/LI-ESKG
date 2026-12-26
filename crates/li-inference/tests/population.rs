@@ -124,6 +124,11 @@ fn sparse_budget_replay_and_query_independence() -> Test {
     let r = run(&[], b)?;
     let q = run(&[(0, 503)], b)?;
     assert_eq!(r.worlds, q.worlds);
+    assert!(q.valid(504, 1, b));
+    let mut forged = q.clone();
+    forged.probabilities.fill(0.);
+    forged.complements.fill(1.);
+    assert!(!forged.valid(504, 1, b));
     assert_eq!(q.probabilities, run(&[(0, 503)], b)?.probabilities);
     assert!(r.worlds.iter().all(|z| z.len() == 504));
     assert!(q.probabilities.first().is_some_and(|p| *p > 0.));

@@ -86,6 +86,42 @@ pub struct Budget {
 }
 
 impl Budget {
+    /// Compute one deterministic solver reservation for both planning and
+    /// recovery. Edges and requested marginal pairs need not coincide.
+    pub fn reservation(
+        self,
+        n: usize,
+        m: usize,
+        q: usize,
+    ) -> Option<(u64, u64)> {
+        if !self.valid() ||
+            !(2..=4096).contains(&n) ||
+            m > 1_000_000 ||
+            q > 1_000_000 ||
+            m > n * (n - 1) / 2 ||
+            q > n * (n - 1) / 2
+        {
+            return None;
+        }
+        let b = self;
+        // n and controls have already passed bounded population admission.
+        // Charge a full slot scan per site (including empty slots), incidence
+        // visits for updates and scores, order, labels and occupancy
+        // summaries.
+        let (n, m, q) = (n as u64, m as u64, q as u64);
+        let draws = b.draws as u64 * b.chains as u64;
+        let sweeps = draws + b.burn as u64 * b.chains as u64;
+        let work = sweeps * (n * n + 8 * n + 4 * m + 2 * q);
+        // Upper envelope of vector payloads including inputs, scratch, and
+        // return values on 64-bit targets. Excludes allocator overhead, stack
+        // and any host copies, codecs, or downstream processing.
+        let bytes = 4096 + 224 * n + 96 * m + 128 * q + (8 * n + 32) * draws;
+        if work > b.work || bytes > b.bytes {
+            return None;
+        }
+        Some((work, bytes))
+    }
+
     /// Protocol ceilings, independent of the tighter per-run preflight.
     pub fn valid(self) -> bool {
         (2..=8).contains(&self.chains) &&
@@ -132,11 +168,14 @@ impl Report {
             self.log_weights.len() == self.worlds.len() &&
             self.log_weights.iter().all(|x| x.is_finite()) &&
             (0.0..=1.0).contains(&self.max_gap) &&
+            (queries != 0 || self.max_gap == 0.) &&
             self.probabilities.len() == queries &&
             self.complements.len() == queries &&
             self.probabilities.iter().zip(&self.complements).all(
                 |(&p, &q)| {
-                    (0.0..=1.0).contains(&p) &&
+                    p.is_normal() &&
+                        q.is_normal() &&
+                        (0.0..=1.0).contains(&p) &&
                         (0.0..=1.0).contains(&q) &&
                         (p + q - 1.).abs() <= 1e-12
                 },

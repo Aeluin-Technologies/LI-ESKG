@@ -55,32 +55,6 @@ fn incident<T: Copy>(
     Ok(rows)
 }
 
-fn reserve(
-    n: usize,
-    m: usize,
-    q: usize,
-    b: Budget,
-) -> Result<(u64, u64), SolveError> {
-    if !b.valid() || m > 1_000_000 || q > 1_000_000 {
-        return Err(SolveError::Budget);
-    }
-    // n and controls have already passed bounded population admission.
-    // Charge a full slot scan per site (including empty slots), incidence
-    // visits for updates and scores, order, labels and occupancy summaries.
-    let (n, m, q) = (n as u64, m as u64, q as u64);
-    let draws = b.draws as u64 * b.chains as u64;
-    let sweeps = draws + b.burn as u64 * b.chains as u64;
-    let work = sweeps * (n * n + 8 * n + 4 * m + 2 * q);
-    // Upper envelope of vector payloads including inputs, scratch, and
-    // return values on 64-bit targets. Excludes allocator overhead, stack
-    // and any host copies, codecs, or downstream processing.
-    let bytes = 4096 + 224 * n + 96 * m + 128 * q + (8 * n + 32) * draws;
-    if work > b.work || bytes > b.bytes {
-        return Err(SolveError::Budget);
-    }
-    Ok((work, bytes))
-}
-
 struct Marginals {
     chain: Vec<(f64, f64)>,
     total: Vec<(f64, f64)>,
@@ -146,7 +120,9 @@ pub fn sample(
         return Err(SolveError::Cancelled);
     }
     PopulationPin::new(selection, n).map_err(|_| Invalid)?;
-    let (work, bytes) = reserve(n, edges.len(), queries.len(), budget)?;
+    let (work, bytes) = budget
+        .reservation(n, edges.len(), queries.len())
+        .ok_or(SolveError::Budget)?;
     if !background.is_finite() ||
         background.abs() > 256. ||
         edges.iter().any(|e| !e.2.is_finite() || e.2.abs() > 256.)
