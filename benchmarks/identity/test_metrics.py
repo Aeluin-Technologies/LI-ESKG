@@ -30,3 +30,32 @@ class Measures(unittest.TestCase):
                     for p in permutations(range(size))
                 )
                 self.assertAlmostEqual(align(weights), expected)
+
+
+class Cohorts(unittest.TestCase):
+    def test_schedule_preserves_roster_and_requires_direct_evidence(self) -> None:
+        from cohorts import schedule
+        from retrieval import Row
+
+        rows = (Row("abc def", "", ()),) * 8 + (Row("", "", ()),)
+        edges = [(i, i + 1) for i in range(7)] + [(7, 8)]
+        result = schedule(rows, edges)
+        self.assertEqual(result, schedule(rows, reversed(edges)))
+        self.assertEqual(sorted(i for group in result for i in group), list(range(9)))
+        self.assertIn((8,), result)
+        self.assertTrue(all(1 <= len(group) <= 5 for group in result))
+        self.assertEqual(len(schedule(rows, [])), 9)
+        self.assertIn((0, 7), schedule(rows, [(0, 7)]))
+
+    def test_diffuse_sensitivity_is_a_mixture_of_partition_laws(self) -> None:
+        from itertools import product
+
+        from cohorts import diffuse
+
+        for n in range(2, 6):
+            assignments = tuple(product(range(n), repeat=n))
+            for same in (0, 1):
+                expected = 0.95 * same + 0.05 * sum(
+                    a[0] == a[1] for a in assignments
+                ) / len(assignments)
+                self.assertAlmostEqual(diffuse(n, same), expected)

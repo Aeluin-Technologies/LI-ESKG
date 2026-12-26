@@ -101,3 +101,16 @@ qualification_test(
     runner = "build/qualify.sh",
     timeout = "long",
 )
+
+qualification_test(
+    name = "cohorts",
+    args = ["cohorts"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/integration/**/*.py",
+        "providers/splink/uv.lock",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)

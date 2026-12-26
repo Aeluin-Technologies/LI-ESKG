@@ -4,6 +4,7 @@ import json
 import math
 import resource
 import sqlite3
+import sys
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import replace
@@ -11,10 +12,13 @@ from hashlib import sha256
 from itertools import batched, combinations
 from time import perf_counter_ns
 
+from cohorts import diffuse, profile, schedule, words
 from li_splink import Field, Record, Reference, Scope
 from li_splink.bridge import Plan, Session, Strategy, resolve
 from metrics import quality
 from retrieval import Population, Row, encode, procurement, synthetic
+from retrieval_v2 import FieldSchema, retrieve, synthetic_holdout
+from retrieval_v3 import restaurant
 from test_bridge import example
 
 
@@ -96,7 +100,9 @@ def labels(data: Population) -> list[int]:
     return group
 
 
-def evaluate(data: Population) -> dict[str, object]:
+def evaluate(data: Population, *, packed: bool = False) -> dict[str, object]:
+    """Compare complete panels under one named scheduling and scoring policy."""
+    started = perf_counter_ns()
     n = len(data.rows)
     proposed = [-1] * n
     truth = labels(data)
@@ -104,10 +110,26 @@ def evaluate(data: Population) -> dict[str, object]:
     actions: list[tuple[float, bool]] = []
     sq = loss = 0.0
     retained = local = 0
-    for g, ids in enumerate(
-        batched(sorted(range(n), key=lambda i: (data.rows[i].name, i)), 6)
-    ):
-        study = Study(tuple(data.rows[i] for i in ids), data.name)
+    mixed_loss = mixed_sq = 0.0
+    if packed:
+        union = retrieve(data.name, data.rows, FieldSchema.NAME)
+        groups = schedule(data.rows, union.support)
+    else:
+        groups = tuple(
+            batched(sorted(range(n), key=lambda i: (data.rows[i].name, i)), 6)
+        )
+    if sorted(i for group in groups for i in group) != list(range(n)):
+        raise ValueError("incomplete partition")
+    singletons = 0
+    for g, ids in enumerate(groups):
+        if len(ids) == 1:
+            singletons += 1
+            proposed[ids[0]] = g * 6
+            continue
+        source = tuple(data.rows[i] for i in ids)
+        study = Study(tuple(map(words, source)) if packed else source, data.name)
+        if packed:
+            study.plan = profile(study.plan)
         start = perf_counter_ns()
         with closing(sqlite3.connect(":memory:")) as db:
             result = resolve(db, study, study.plan, study.records)
@@ -129,11 +151,20 @@ def evaluate(data: Population) -> dict[str, object]:
             local += 1
             retained += int(same)
             sq += (p - same) ** 2
+            q = diffuse(n, p)
+            mixed_loss -= math.log(q if same else 1 - q)
+            mixed_sq += (q - same) ** 2
             correct = p if same else 1 - p
             loss += -math.log(correct) if correct else math.inf
         actions.append((mass, error))
     blocked = len(data.truth) - retained
     possible = math.comb(n, 2)
+    outside_negative = possible - local - blocked
+    q0 = diffuse(n, 0)
+    mixed_loss -= blocked * math.log(q0) + outside_negative * math.log1p(-q0)
+    mixed_sq += blocked * (1 - q0) ** 2 + outside_negative * q0**2
+    if min(proposed) < 0 or not local:
+        raise ValueError("missing evaluation")
     curve = []
     for threshold in (0.0, 0.5, 0.8, 0.95):
         selected = [wrong for mass, wrong in actions if mass >= threshold]
@@ -149,6 +180,11 @@ def evaluate(data: Population) -> dict[str, object]:
         "population": data.name,
         "observations": n,
         "cohorts": len(actions),
+        "singletons_outside_solver": singletons,
+        "schedule": "evidence-v1" if packed else "sorted-six",
+        "sensitivity_brier": mixed_sq / possible,
+        "sensitivity_logloss": mixed_loss / possible,
+        "elapsed_ms": (perf_counter_ns() - started) / 1e6,
         "cohort_pairs": local,
         "all_pairs": possible,
         "outside_positive": blocked,
@@ -169,5 +205,12 @@ def evaluate(data: Population) -> dict[str, object]:
 
 
 if __name__ == "__main__":
-    for load in (synthetic, procurement):
-        print(json.dumps(evaluate(load()), allow_nan=False, sort_keys=True), flush=True)
+    packed = sys.argv[1:] == ["cohorts"]
+    loaders = (
+        (synthetic, procurement, restaurant, lambda: synthetic_holdout(seed=295081))
+        if packed
+        else (synthetic, procurement)
+    )
+    for load in loaders:
+        result = evaluate(load(), packed=packed)
+        print(json.dumps(result, allow_nan=False, sort_keys=True), flush=True)

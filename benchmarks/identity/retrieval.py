@@ -149,10 +149,10 @@ def cora() -> Population:
     rows: list[Row] = []
     for key in sample:
         title = panel.normalize(
-            " ".join(re.findall(r"<title>(.*?)</title>", refs[key], re.S))
+            " ".join(re.findall(r"<title>(.*?)</title>", refs[key], re.DOTALL))
         )
         authors = panel.normalize(
-            " ".join(re.findall(r"<author>(.*?)</author>", refs[key], re.S))
+            " ".join(re.findall(r"<author>(.*?)</author>", refs[key], re.DOTALL))
         )
         rows.append(
             Row(title, "", tuple(word for word in authors.split() if len(word) >= 4))
