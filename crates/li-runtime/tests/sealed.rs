@@ -256,3 +256,53 @@ fn credit_conservation_under_seeded_submission_and_consumption() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn same_source_with_changed_deployment_or_downgrade_never_calls_provider()
+-> Test {
+    use li_core::scoped::{DefinitionFields, DefinitionPin};
+    let g = generation("t", "1")?;
+    let make = |deployment, profile| {
+        DefinitionPin::new(DefinitionFields {
+            source: pin("t", "approved", Kind::Definition, "src")?,
+            namespace: "n",
+            ontology: "o",
+            version: "3",
+            symbol_kind: "type",
+            symbol_key: "s",
+            generation: "g",
+            deployment,
+            profile,
+            archive: [1; 32],
+            compiled: [2; 32],
+            required: 1,
+            evidence: pin("t", "approved", Kind::Payload, "evidence")?,
+        })
+    };
+    let approved = make("d", "strict")?;
+    assert!(
+        g.clone()
+            .with_definition(make("d", "weak")?, "strict", 1)
+            .is_err()
+    );
+    assert!(
+        g.clone()
+            .with_definition(approved.clone(), "strict", 0)
+            .is_err()
+    );
+    let trusted = g.clone().with_definition(approved, "strict", 1)?;
+    let alternate =
+        g.with_definition(make("other", "strict")?, "strict", 1)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let lane = Lane::start(trusted, 1, Gate::default(), move |b, c| {
+        tx.send(()).map_err(|_| Failure::Provider)?;
+        paired(b, c)
+    })?;
+    assert!(matches!(
+        lane.submit_batch(batch(&alternate, 1)?),
+        Err(Failure::Stale)
+    ));
+    drop(lane);
+    assert!(rx.try_recv().is_err());
+    Ok(())
+}
