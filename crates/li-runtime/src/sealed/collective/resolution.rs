@@ -243,6 +243,46 @@ impl<A: AnchorStore + Send + 'static, G: ResolutionFence>
         self.lane.await_result(op, timeout)
     }
 
+    /// Administratively supersede one active answer under a fresh review
+    /// basis while preserving the original numerical answer and influences.
+    /// This synchronous action shares a whole-history fence with release.
+    /// If interrupted after acceptance, retry this exact correction.
+    pub fn correct(
+        &self,
+        batch: &SealedBatch,
+        correction: &Correction,
+    ) -> Result<CommitVersion, Failure> {
+        self.history
+            .transaction(Access::Correct(batch, correction), |j| {
+                if batch.generation() != &self.history.generation {
+                    return Err(Failure::Denied);
+                }
+                let op = operation_ref(batch)?;
+                j.accept_correction(
+                    &j.head().map_err(failure)?,
+                    &op,
+                    batch.generation(),
+                    batch.members(),
+                    correction.clone(),
+                )
+                .map_err(failure)?;
+                if let Some(revision) = j.current(&op).map_err(failure)? {
+                    return Ok(revision.version);
+                }
+                let mut outcome = j
+                    .current(&correction.predecessor)
+                    .map_err(failure)?
+                    .ok_or(Failure::Stale)?
+                    .outcome
+                    .clone();
+                outcome.correction = Some(correction.clone());
+                let receipt = j
+                    .resolve(&j.head().map_err(failure)?, &op, outcome)
+                    .map_err(failure)?;
+                Ok(receipt.version)
+            })
+    }
+
     /// Read the authorized historical answer at an exact recording cut.
     pub fn as_of(
         &self,
