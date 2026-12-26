@@ -49,6 +49,26 @@ impl KvBackend for &Host<'_, '_> {
             .map_err(|_| StorageError::TransactionFailed)
     }
 
+    fn has_key_in_range(
+        &self,
+        _: ColumnFamily,
+        first: &[u8],
+        end: &[u8],
+    ) -> Result<bool, StorageError> {
+        let py = self.0.py();
+        let reply = self
+            .0
+            .call_method1(
+                "has_key_in_range",
+                (PyBytes::new(py, first), PyBytes::new(py, end)),
+            )
+            .map_err(|_| StorageError::TransactionFailed)?;
+        reply
+            .cast_exact::<PyBool>()
+            .map(|value| value.is_true())
+            .map_err(|_| StorageError::TransactionFailed)
+    }
+
     fn prefix_scan(
         &self,
         _: ColumnFamily,

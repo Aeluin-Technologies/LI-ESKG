@@ -47,6 +47,19 @@ fn key(prefix: &[u8], version: CommitVersion) -> Vec<u8> {
     key
 }
 
+// Shortest exclusive end of the scope's bytewise prefix, carrying over
+// trailing 0xff bytes without ever probing the adjacent scope.
+fn prefix_end(prefix: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut end = prefix.to_vec();
+    while let Some(last) = end.pop() {
+        if let Some(next) = last.checked_add(1) {
+            end.push(next);
+            return Ok(end);
+        }
+    }
+    Err(Error::Storage)
+}
+
 fn decode<T: serde::de::DeserializeOwned + Serialize>(
     bytes: &[u8],
 ) -> Result<T, Error> {
@@ -113,8 +126,16 @@ impl<B: KvBackend> Store<B> {
             store.head = head;
             store.bytes = size;
         }
-        let next = expected.version.checked_next().ok_or(Error::Storage)?;
-        if store.head != expected || store.read(next)?.is_some() {
+        // A missing next slot alone cannot exclude a later orphan. Appending
+        // a zero byte gives the immediate bytewise successor of the last key.
+        let mut first = key(&store.prefix, expected.version);
+        first.push(0);
+        if store.head != expected ||
+            store
+                .backend
+                .has_key_in_range(COLUMN, &first, &prefix_end(&store.prefix)?)
+                .map_err(|_| Error::Storage)?
+        {
             return Err(Error::Storage);
         }
         Ok(store)
@@ -247,6 +268,14 @@ fn reserve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scope_end_carries_past_maximal_digest_bytes() -> Result<(), Error> {
+        assert_eq!(prefix_end(&[3, 255, 255])?, vec![4]);
+        assert_eq!(prefix_end(&[3, 254])?, vec![3, 255]);
+        assert_eq!(prefix_end(&[255]), Err(Error::Storage));
+        Ok(())
+    }
 
     #[test]
     fn unrelated_appends_cannot_strand_a_receipt() -> Result<(), Error> {

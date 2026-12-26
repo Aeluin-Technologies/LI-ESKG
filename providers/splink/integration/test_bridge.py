@@ -84,6 +84,42 @@ class Bridge(unittest.TestCase):
                 )
             self.assertEqual(owner.calls, 0)
 
+    def test_row_transformation_cannot_mask_prior_entries(self) -> None:
+        """A customized result mapper must never hide an existing row."""
+        owner, plan = Authority(), example()
+        with closing(sqlite3.connect(":memory:")) as db:
+            resolve(db, owner, plan, owner.extract)
+            db.row_factory = lambda *_: None
+            with self.assertRaises(Refused):
+                resolve(db, owner, plan, owner.extract)
+            self.assertEqual(owner.calls, 1)
+
+    def test_sparse_receipt_is_not_an_empty_journal(self) -> None:
+        owner = Authority()
+        plan = replace(example(), accepted=(0, 0, 1))
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home) / "private.db"
+            with closing(sqlite3.connect(path)) as db:
+                resolve(db, owner, plan, owner.extract, deliver=True)
+                rows = db.execute(
+                    "SELECT k,v FROM li_proposals ORDER BY k"
+                ).fetchall()
+                self.assertEqual(len(rows), 3)
+                with db:
+                    db.execute(
+                        "DELETE FROM li_proposals WHERE k < ?", (rows[-1][0],)
+                    )
+            before = owner.calls
+            with closing(sqlite3.connect(path)) as db:
+                with self.assertRaises(Refused):
+                    resolve(db, owner, plan, owner.extract, deliver=True)
+                self.assertEqual(owner.calls, before)
+                self.assertEqual(owner.effects, ["first"])
+                self.assertEqual(
+                    db.execute("SELECT k,v FROM li_proposals").fetchall(),
+                    rows[-1:],
+                )
+
     def test_reopen_and_recheck(self) -> None:
         owner, plan = Authority(), example()
         with tempfile.TemporaryDirectory() as home:

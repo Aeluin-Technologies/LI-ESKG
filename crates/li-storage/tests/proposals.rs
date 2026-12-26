@@ -359,6 +359,15 @@ impl li_storage::KvBackend for Fault {
         self.backend.get(cf, key)
     }
 
+    fn has_key_in_range(
+        &self,
+        cf: li_storage::keys::ColumnFamily,
+        first: &[u8],
+        end: &[u8],
+    ) -> Result<bool, StorageError> {
+        self.backend.has_key_in_range(cf, first, end)
+    }
+
     fn prefix_scan(
         &self,
         cf: li_storage::keys::ColumnFamily,
@@ -568,6 +577,103 @@ fn timeline_sweep_matches_discrete_last_update_oracle() -> Test {
             true
         })?;
         previous = Some(p.operation);
+    }
+    Ok(())
+}
+
+fn orphaned_receipt_must_block_recovery<B: li_storage::KvBackend>(
+    backend: B,
+) -> Test {
+    use li_storage::keys::ColumnFamily;
+    use li_storage::traits::KvOp;
+
+    let mut p = proposal("merge", None)?;
+    p.decision = Decision::Accept(0);
+    let scope = p.generation.scope().clone();
+    let mut log =
+        ProposalJournal::open(backend, scope.clone(), Gate::default())?;
+    log.commit(p.clone())?;
+    log.deliver(&p.operation, |_| true)?;
+    let mut backend = log.into_backend();
+    let cf = ColumnFamily::ResolutionLedger;
+    let rows = backend.prefix_scan(cf, b"li/proposal/v1/")?;
+    let [(head, _), (revision, _), (receipt, _)] = rows.as_slice() else {
+        return Err("expected one head, one revision and one receipt".into());
+    };
+    backend.apply_transaction(&[
+        KvOp::Delete {
+            cf,
+            key: head.clone(),
+        },
+        KvOp::Delete {
+            cf,
+            key: revision.clone(),
+        },
+    ])?;
+    assert!(backend.get(cf, receipt)?.is_some());
+    assert!(matches!(
+        ProposalJournal::open(backend, scope, Gate::default()),
+        Err(Error::Storage)
+    ));
+    Ok(())
+}
+
+#[test]
+fn sparse_receipt_is_not_an_empty_journal() -> Test {
+    orphaned_receipt_must_block_recovery(MemoryKvBackend::new())
+}
+
+#[cfg(feature = "rocksdb")]
+#[test]
+fn rocksdb_sparse_receipt_is_not_an_empty_journal() -> Test {
+    let dir = tempfile::tempdir()?;
+    orphaned_receipt_must_block_recovery(li_storage::RocksDbBackend::open(
+        dir.path(),
+    )?)
+}
+
+#[test]
+fn distant_tail_blocks_only_its_own_scope() -> Test {
+    use li_storage::KvBackend;
+    use li_storage::keys::ColumnFamily;
+    use li_storage::traits::KvOp;
+
+    let mut log = journal(Gate::default())?;
+    let p = proposal("merge", None)?;
+    let scope = p.generation.scope().clone();
+    log.commit(p)?;
+    let pristine = log.into_backend();
+    let cf = ColumnFamily::ResolutionLedger;
+    let rows = pristine.prefix_scan(cf, b"li/proposal/v1/")?;
+    let (last, _) = rows.last().ok_or("missing event")?;
+    let prefix = last.strip_suffix(&1_u64.to_be_bytes()).ok_or("bad event")?;
+    let mut extended = last.clone();
+    extended.push(0);
+    for key in [
+        extended,
+        [prefix, &u64::MAX.to_be_bytes()].concat(),
+        [prefix, &[255; 9]].concat(),
+    ] {
+        let mut backend = pristine.clone();
+        backend.apply_transaction(&[KvOp::Put {
+            cf,
+            key,
+            value: vec![0],
+        }])?;
+        let other = ProposalJournal::open(
+            backend,
+            pin(Kind::Scope, "other")?,
+            Gate::default(),
+        )?;
+        assert_eq!(other.version()?, CommitVersion::ZERO);
+        assert!(matches!(
+            ProposalJournal::open(
+                other.into_backend(),
+                scope.clone(),
+                Gate::default()
+            ),
+            Err(Error::Storage)
+        ));
     }
     Ok(())
 }

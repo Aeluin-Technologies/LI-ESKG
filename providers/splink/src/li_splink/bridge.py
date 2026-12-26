@@ -263,6 +263,14 @@ class _Host:
             raise Refused("storage")
         return value
 
+    def has_key_in_range(self, first: bytes, end: bytes) -> bool:
+        """Probe one scoped primary-key interval without reading payloads."""
+        row = self.db.execute(
+            "SELECT 1 FROM li_proposals WHERE k >= ? AND k < ? LIMIT 1",
+            (first, end),
+        ).fetchone()
+        return row is not None
+
     def write(self, records: list[tuple[bytes, bytes]]) -> None:
         if self.db.in_transaction:
             raise Refused("transaction")
@@ -343,7 +351,11 @@ def _run(
     Reuse an operation only for a byte-equivalent frozen plan and projection.
     """
     try:
-        if db.in_transaction or not 1 <= len(plan.roster) <= 256:
+        # A custom row factory may translate an existing row into None,
+        # hiding an event or its head during recovery.
+        if db.row_factory is not None or db.in_transaction:
+            raise Refused("storage")
+        if not 1 <= len(plan.roster) <= 256:
             raise Refused("admission")
         with authority.hold(plan) as lease:
             host = _Host(db, lease, plan, extract)

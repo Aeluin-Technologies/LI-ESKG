@@ -27,6 +27,22 @@ pub trait KvBackend {
         key: &[u8],
     ) -> Result<Option<Vec<u8>>, StorageError>;
 
+    /// Probe the bytewise interval `[first, end)` without collecting values.
+    /// Proposal recovery requires an indexed seek. Other users of the port
+    /// need not implement this optional capability.
+    ///
+    /// # Errors
+    /// Refuse unsupported probes or an uncertain result. Never fall back to
+    /// an unbounded prefix scan.
+    fn has_key_in_range(
+        &self,
+        _cf: ColumnFamily,
+        _first: &[u8],
+        _end: &[u8],
+    ) -> Result<bool, StorageError> {
+        Err(StorageError::BackendError("unsupported key range probe"))
+    }
+
     /// Scans a Column Family for keys sharing a specific byte prefix.
     fn prefix_scan(
         &self,
