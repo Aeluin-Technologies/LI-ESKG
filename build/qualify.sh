@@ -68,14 +68,14 @@ if [[ "$1" == spicedb || "$1" == publication ]]; then
     fi
     sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
     apt-get update -qq
-    DEBIAN_FRONTEND=noninteractive apt-get install -qq --no-install-recommends postgresql-15
+    DEBIAN_FRONTEND=noninteractive apt-get install -qq --no-install-recommends postgresql-15 util-linux
     uv pip install --python "$PYO3_PYTHON" --no-build 'psycopg[binary]==3.2.10'
     export PGUSER=postgres PGDATABASE=postgres
     PGHOST=$(mktemp -d /tmp/li-pg.XXXXXXXX)
     export PGHOST
     chown postgres "$PGHOST"
-    runuser -u postgres -- /usr/lib/postgresql/15/bin/initdb -D "$PGHOST/data" --auth-local=trust --auth-host=reject --encoding=UTF8 --locale=C
-    control=(runuser -u postgres -- /usr/lib/postgresql/15/bin/pg_ctl -D "$PGHOST/data")
+    /usr/sbin/runuser -u postgres -- /usr/lib/postgresql/15/bin/initdb -D "$PGHOST/data" --auth-local=trust --auth-host=reject --encoding=UTF8 --locale=C
+    control=(/usr/sbin/runuser -u postgres -- /usr/lib/postgresql/15/bin/pg_ctl -D "$PGHOST/data")
     "${control[@]}" -o "-k $PGHOST -c listen_addresses=''" -l "$PGHOST/server.log" -w start
     trap '"${control[@]}" -m fast -w stop' EXIT
     export PYTHONPATH="$PWD/providers/postgres:$PYTHONPATH"
