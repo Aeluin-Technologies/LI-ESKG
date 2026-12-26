@@ -166,6 +166,7 @@ pub struct Projection {
     /// Optional binary relation variables.
     pub relations: Vec<Relation>,
     /// Required provider artifacts, including candidate-only providers.
+    /// All four provenance fields must be nonzero for ledger acceptance.
     pub providers: BTreeMap<ProviderId, ProviderArtifact>,
     /// All required factors and their trusted lineage.
     pub declarations: BTreeMap<Ref, Declaration>,
@@ -279,6 +280,16 @@ impl Projection {
         if self.observations.is_empty() || self.providers.is_empty() {
             return Err(AdmissionError::Projection);
         }
+        for (&id, artifact) in &self.providers {
+            if id != artifact.provider ||
+                id.0 == 0 ||
+                artifact.schema.0 == 0 ||
+                artifact.model_version == 0 ||
+                artifact.calibration_id == 0
+            {
+                return Err(AdmissionError::Projection);
+            }
+        }
         for item in &self.observations {
             let r = &item.observation;
             if !scoped(r, Kind::Observation) ||
@@ -373,9 +384,7 @@ pub fn admit(
     for (&id, provider) in providers {
         live(&check)?;
         let artifact = provider.artifact();
-        if artifact.provider != id ||
-            projection.providers.get(&id) != Some(&artifact)
-        {
+        if projection.providers.get(&id) != Some(&artifact) {
             return Err(AdmissionError::Projection);
         }
         scoped

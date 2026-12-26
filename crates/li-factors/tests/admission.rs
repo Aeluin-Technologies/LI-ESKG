@@ -35,6 +35,7 @@ use smallvec::smallvec;
 
 #[derive(Default)]
 struct Fixture {
+    supplied: Option<ProviderArtifact>,
     reverse: bool,
     unsupported: bool,
     calls: AtomicUsize,
@@ -45,12 +46,12 @@ const ID: ProviderId = ProviderId(1);
 
 impl FactorProvider for Fixture {
     fn artifact(&self) -> ProviderArtifact {
-        ProviderArtifact {
+        self.supplied.clone().unwrap_or(ProviderArtifact {
             provider: ID,
             schema: SchemaId(1),
             model_version: 1,
             calibration_id: 1,
-        }
+        })
     }
 
     fn scoped(&self) -> Option<&dyn ScopedProvider> {
@@ -252,5 +253,44 @@ fn layout_support_and_aggregate_budget_are_mandatory()
         Some(AdmissionError::Unsupported)
     );
     assert_eq!(run(batch()?, &provider)?.factors().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn matching_incomplete_roster_is_refused_before_candidates()
+-> Result<(), Box<dyn std::error::Error>> {
+    for (provider, schema, model_version, calibration_id) in [
+        (0, 0, 0, 0),
+        (0, 1, 1, 1),
+        (1, 0, 1, 1),
+        (1, 1, 0, 1),
+        (1, 1, 1, 0),
+    ] {
+        let id = ProviderId(provider);
+        let artifact = ProviderArtifact {
+            provider: id,
+            schema: SchemaId(schema),
+            model_version,
+            calibration_id,
+        };
+        let fixture = Fixture {
+            supplied: Some(artifact.clone()),
+            ..Fixture::default()
+        };
+        let mut projection = batch()?;
+        projection.providers = BTreeMap::from([(id, artifact)]);
+        for factor in projection.declarations.values_mut() {
+            factor.provider = id;
+        }
+        let callback: &dyn FactorProvider = &fixture;
+        let result = admit(
+            projection,
+            &BTreeMap::from([(id, callback)]),
+            LIMIT,
+            || true,
+        );
+        assert_eq!(result.err(), Some(AdmissionError::Projection));
+        assert_eq!(fixture.calls.load(Ordering::Relaxed), 0);
+    }
     Ok(())
 }
