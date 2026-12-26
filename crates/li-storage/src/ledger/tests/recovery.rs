@@ -619,3 +619,86 @@ fn cascade_restart_preserves_historical_receipts_and_unrelated_branches()
     }
     Ok(())
 }
+
+fn merge_with_support(id: u64) -> TestResult<Vec<ResolutionCommand>> {
+    Ok(vec![
+        ResolutionCommand::CreateIdentity {
+            identity: IdentityId(9),
+            created_at: Timestamp::UNIX_EPOCH,
+        },
+        ResolutionCommand::merge(
+            DecisionId(10),
+            IdentityId(7),
+            IdentityId(9),
+            vec![DecisionId(id)],
+            1,
+            1,
+        )?,
+    ])
+}
+
+#[test]
+fn merge_cannot_support_itself_or_use_retracted_associations_on_restart()
+-> TestResult {
+    for close in [None, Some(revert_decision()), Some(successor()?)] {
+        let mut ledger = resolved()?;
+        let (transaction, support) = if let Some(close) = close {
+            ledger.commit_envelope(envelope(3, 2, vec![close])?)?;
+            (4, 2)
+        } else {
+            (3, 10)
+        };
+        let mut reopened = Ledger::open(ledger.into_backend())?;
+        let command = envelope(
+            transaction,
+            transaction - 1,
+            merge_with_support(support)?,
+        )?;
+        assert_eq!(
+            reopened.commit_envelope(command.clone()),
+            Err(LedgerError::InvalidMerge)
+        );
+        assert!(reopened.memory().canonical(IdentityId(9)).is_none());
+        let mut backend = reopened.into_backend();
+        backend.apply_transaction(&[KvOp::Put {
+            cf: ColumnFamily::ResolutionLedger,
+            key: durable_key(CommitVersion::new(transaction)).to_vec(),
+            value: serialize(&command)?,
+        }])?;
+        assert!(matches!(
+            Ledger::open(backend),
+            Err(LedgerError::InvalidMerge)
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn merge_requires_support_to_survive_the_entire_commit() -> TestResult {
+    for close in [revert_decision(), successor()?] {
+        for close_first in [false, true] {
+            let mut commands = merge_with_support(2)?;
+            if close_first {
+                commands =
+                    std::iter::once(close.clone()).chain(commands).collect();
+            } else {
+                commands.push(close.clone());
+            }
+            let mut ledger = resolved()?;
+            assert_eq!(
+                ledger.commit_envelope(envelope(3, 2, commands)?),
+                Err(LedgerError::InvalidMerge)
+            );
+            assert_eq!(ledger.current_version(), CommitVersion::new(2));
+        }
+    }
+    let mut ledger = resolved()?;
+    ledger.commit_envelope(envelope(3, 2, merge_with_support(2)?)?)?;
+    assert_eq!(
+        Ledger::open(ledger.into_backend())?
+            .memory()
+            .canonical(IdentityId(9)),
+        Some(IdentityId(7))
+    );
+    Ok(())
+}
