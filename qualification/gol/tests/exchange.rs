@@ -328,17 +328,19 @@ fn global_hypotheses_require_exact_bytes_and_live_scientific_release() -> Test
         .export(&p.manifest.question, 1, v, |view| -> Test {
             let sealed = Archive::seal(view)?;
             let bytes = li_storage::postcard_adapter::serialize(&view)?;
-            assert!(bytes.len() > 32600);
+            assert!(bytes.len() > BLOCK_BYTES);
             let chunks = || bytes.chunks(BLOCK_BYTES);
             let r =
                 support::consume_population(&owner, &sealed, chunks(), None)?;
             assert_eq!(r.proposal(), p);
             assert_eq!(r.revision(), v);
             let samples = r.draws().collect::<Vec<_>>();
-            assert_eq!(samples.len(), 32);
+            assert_eq!(samples.len(), 128);
             assert_eq!(samples.iter().map(|(_, mass)| mass).sum::<f64>(), 1.);
             assert!(samples.iter().all(|(z, _)| z.len() == 504));
             assert!(sealed.recover(chunks().skip(1)).is_err());
+            assert!(sealed.recover(chunks().rev()).is_err());
+            assert!(sealed.recover(chunks().chain(chunks().take(1))).is_err());
             let mut bad = bytes.clone();
             *bad.last_mut().ok_or("bytes")? ^= 1;
             assert!(

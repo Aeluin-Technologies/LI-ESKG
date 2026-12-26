@@ -32,9 +32,9 @@ impl PopulationOwner {
         let budget = Budget {
             chains: 2,
             burn: 4,
-            draws: 16,
+            draws: 64,
             seed: 857,
-            work: 50_000_000,
+            work: 100_000_000,
             bytes: 8 << 20,
         };
         let basis = p.basis;
