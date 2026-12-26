@@ -56,8 +56,10 @@ pub enum Access<'a> {
     Extract(&'a Generation, &'a [Ref]),
     /// Verify the proposed revision, dependencies and current generation.
     Publish(&'a Proposal),
+    /// Recheck the selected scientific result and consumer before transfer.
+    Transfer(&'a Exchange<'a>),
     /// Reauthorize every effective slice, withdrawal and destination.
-    Materialize(&'a Proposal),
+    Materialize(&'a Proposal, &'a [Slice<'a>]),
 }
 
 impl Access<'_> {
@@ -65,10 +67,10 @@ impl Access<'_> {
     pub fn required(&self) -> &'static [Right] {
         match self {
             Self::Recover(_) | Self::History(_) => &[Right::Read],
-            Self::Extract(..) | Self::Publish(_) => {
+            Self::Extract(..) | Self::Publish(_) | Self::Transfer(_) => {
                 &[Right::Read, Right::Contribute, Right::Influence]
             },
-            Self::Materialize(_) => &[
+            Self::Materialize(..) => &[
                 Right::Read,
                 Right::Contribute,
                 Right::Influence,
@@ -129,6 +131,7 @@ pub enum Error {
 }
 
 /// Accepted part of the desired host timeline. Gaps must be withdrawn.
+#[derive(serde::Serialize)]
 pub struct Slice<'a> {
     /// Inclusive event time.
     pub from: i64,
@@ -140,7 +143,7 @@ pub struct Slice<'a> {
 
 /// A unidirectional consumer view. This is not a source of independent
 /// evidence. Never feed consumer results back into this projection.
-#[derive(serde::Serialize)]
+#[derive(Clone, Copy, serde::Serialize)]
 pub struct Exchange<'a> {
     /// Exact profile discriminator.
     pub profile: &'static str,
@@ -223,10 +226,12 @@ impl<B: KvBackend, A: Authority> ProposalJournal<B, A> {
         &mut self,
         proposal: Proposal,
     ) -> Result<CommitResult, Error> {
-        proposal.validate(&self.scope)?;
+        let proposal = std::sync::Arc::new(proposal);
+        let published = std::sync::Arc::clone(&proposal);
         self.authority
             .with_access(Access::Publish(&proposal), || {
-                self.store.commit(&proposal)
+                published.validate(&self.scope)?;
+                self.store.commit(published)
             })
             .ok_or(Error::Denied)?
     }
@@ -259,17 +264,28 @@ impl<B: KvBackend, A: Authority> ProposalJournal<B, A> {
         known_at: CommitVersion,
         consume: impl FnOnce(Exchange<'_>) -> T,
     ) -> Result<Option<T>, Error> {
-        self.history(|h| {
-            Ok(h.at(&self.scope, question, valid_at, known_at)?.map(
-                |(revision, proposal)| {
-                    consume(Exchange {
-                        profile: PROFILE,
-                        revision,
-                        proposal,
-                    })
-                },
-            ))
-        })
+        let selected = self
+            .authority
+            .with_access(Access::History(&self.scope), || {
+                self.store.history()?.at(
+                    &self.scope,
+                    question,
+                    valid_at,
+                    known_at,
+                )
+            })
+            .ok_or(Error::Denied)??;
+        let Some((revision, proposal)) = selected else {
+            return Ok(None);
+        };
+        let view = Exchange {
+            profile: PROFILE,
+            revision,
+            proposal,
+        };
+        self.authority
+            .with_access(Access::Transfer(&view), || Some(consume(view)))
+            .ok_or(Error::Denied)
     }
 
     /// Select only current questions affected by a changed immutable pin at
@@ -321,12 +337,20 @@ impl<B: KvBackend, A: Authority> ProposalJournal<B, A> {
         operation: &Ref,
         apply: impl FnOnce(&Proposal, &[Slice<'_>]) -> bool,
     ) -> Result<CommitResult, Error> {
-        let version = self.history(|h| h.lookup(operation))?;
-        let proposal =
-            std::sync::Arc::clone(self.store.history()?.get(version)?);
+        let (version, proposal, windows) = self.history(|h| {
+            let version = h.lookup(operation)?;
+            h.delivery(version)?;
+            let proposal = std::sync::Arc::clone(h.get(version)?);
+            let windows = h.slices(&proposal.question)?;
+            Ok((version, proposal, windows))
+        })?;
+        let slices = windows
+            .iter()
+            .map(timeline::Window::borrow)
+            .collect::<Vec<_>>();
         self.authority
-            .with_access(Access::Materialize(&proposal), || {
-                self.store.deliver(version, apply)
+            .with_access(Access::Materialize(&proposal, &slices), || {
+                self.store.deliver(version, || apply(&proposal, &slices))
             })
             .ok_or(Error::Denied)?
     }

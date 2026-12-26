@@ -242,7 +242,7 @@ pub(super) fn projection(
         inputs.iter().all(|r| {
             r.kind() == Kind::Observation &&
                 r.tenant() == scope.tenant() &&
-                seen.insert(r)
+                seen.insert((r.issuer(), r.key()))
         })
 }
 

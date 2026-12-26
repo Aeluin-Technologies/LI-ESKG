@@ -451,3 +451,122 @@ fn durable_pending_intent_survives_database_reopen() -> Test {
     assert!(open()?.pending()?.is_empty());
     Ok(())
 }
+
+#[test]
+fn same_observation_key_cannot_supply_two_votes_at_different_revisions() -> Test
+{
+    let mut log = journal(Gate::default())?;
+    let mut p = proposal("one", None)?;
+    let first = p.observations.first().ok_or("row")?;
+    let updated = Ref::new(
+        first.tenant(),
+        first.issuer().clone(),
+        Kind::Observation,
+        first.key(),
+        "later",
+    )?;
+    *p.observations.last_mut().ok_or("row")? = updated;
+    assert_eq!(
+        log.with_projection(&p.generation, &p.observations, || true),
+        Err(Error::Invalid)
+    );
+    assert_eq!(log.commit(p), Err(Error::Invalid));
+    Ok(())
+}
+
+#[test]
+fn authority_sees_every_effective_slice_and_export() -> Test {
+    struct RejectOld;
+    impl Authority for RejectOld {
+        fn with_access<T>(
+            &self,
+            access: Access<'_>,
+            action: impl FnOnce() -> T,
+        ) -> Option<T> {
+            match access {
+                Access::Transfer(view)
+                    if view.proposal.operation.key() == "old" =>
+                {
+                    None
+                },
+                Access::Materialize(_, slices)
+                    if slices.iter().any(|slice| {
+                        slice.proposal.operation.key() == "old"
+                    }) =>
+                {
+                    None
+                },
+                _ => Some(action()),
+            }
+        }
+    }
+    let mut log = ProposalJournal::open(
+        MemoryKvBackend::new(),
+        pin(Kind::Scope, "owner-view")?,
+        RejectOld,
+    )?;
+    let mut p = proposal("old", None)?;
+    p.decision = Decision::Accept(0);
+    let at = log.commit(p.clone())?.version;
+    let mut corrected = proposal("new", Some(&p.operation))?;
+    corrected.decision = Decision::Accept(1);
+    corrected.valid_from = 50;
+    let now = log.commit(corrected.clone())?.version;
+    let called = Cell::new(false);
+    assert_eq!(
+        log.reconcile(&corrected.operation, |_, _| {
+            called.set(true);
+            true
+        }),
+        Err(Error::Denied)
+    );
+    assert_eq!(
+        log.export(&p.question, 55, at, |_| called.set(true)),
+        Err(Error::Denied)
+    );
+    assert!(!called.get());
+    assert_eq!(
+        log.export(&p.question, 55, now, |view| view.revision)?,
+        Some(now)
+    );
+    assert_eq!(log.pending()?, vec![&corrected.operation]);
+    Ok(())
+}
+
+#[test]
+fn timeline_sweep_matches_discrete_last_update_oracle() -> Test {
+    let mut log = journal(Gate::default())?;
+    let mut oracle = [None; 32];
+    let mut previous = None;
+    for step in 0..40 {
+        let mut p = proposal(&format!("v{step}"), previous.as_ref())?;
+        p.valid_from = (step * 7) % 29;
+        p.valid_until = (p.valid_from + 1 + (step * 13) % 24).min(32);
+        p.decision = match step % 3 {
+            0 => Decision::Accept(0),
+            1 => Decision::Accept(1),
+            _ => Decision::Contest,
+        };
+        log.commit(p.clone())?;
+        for (i, item) in oracle.iter_mut().enumerate() {
+            if (p.valid_from..p.valid_until).contains(&i64::try_from(i)?) {
+                *item = matches!(p.decision, Decision::Accept(_))
+                    .then_some(p.decision);
+            }
+        }
+        log.reconcile(&p.operation, |_, slices| {
+            for (i, expected) in (0_i64..32).zip(oracle) {
+                let mut matches =
+                    slices.iter().filter(|s| (s.from..s.until).contains(&i));
+                if matches.next().map(|s| s.proposal.decision) != expected ||
+                    matches.next().is_some()
+                {
+                    return false;
+                }
+            }
+            true
+        })?;
+        previous = Some(p.operation);
+    }
+    Ok(())
+}

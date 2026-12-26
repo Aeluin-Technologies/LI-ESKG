@@ -181,8 +181,14 @@ impl Authority for &Owner {
                 *g == &self.approved.generation &&
                     *rows == self.approved.observations.as_slice()
             },
-            Access::Materialize(p) | Access::Publish(p) => {
-                *p == &self.approved
+            Access::Publish(p) => *p == &self.approved,
+            Access::Transfer(view) => {
+                view.proposal == &self.approved && view.revision.get() == 1
+            },
+            Access::Materialize(p, slices) => {
+                *p == &self.approved &&
+                    matches!(*slices,[only]
+                if only.proposal==&self.approved && only.from==p.valid_from && only.until==p.valid_until)
             },
         };
         if !exact {

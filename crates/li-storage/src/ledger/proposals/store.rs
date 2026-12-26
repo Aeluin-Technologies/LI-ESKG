@@ -2,12 +2,14 @@
 //! resolution ledger backend. The head and next event commit atomically.
 //! A digest chain detects accidental edits, not rollback by a hostile owner.
 
+use std::sync::Arc;
+
 use li_core::CommitVersion;
 use li_core::scoped::Ref;
 use serde::{Deserialize, Serialize};
 
 use super::timeline::History;
-use super::{CommitResult, Error, Proposal, Slice};
+use super::{CommitResult, Error, Proposal};
 use crate::KvBackend;
 use crate::keys::ColumnFamily;
 use crate::postcard_adapter::serialize;
@@ -97,7 +99,8 @@ impl<B: KvBackend> Store<B> {
                     if prepared.replayed || prepared.version != version {
                         return Err(Error::Storage);
                     }
-                    store.history.publish(version, *p);
+                    reserve(version, size, store.history.reserved_after(&p))?;
+                    store.history.publish(version, Arc::from(p));
                 },
                 Event::Receipt(revision) => {
                     let prepared = store.history.delivery(revision)?;
@@ -133,14 +136,21 @@ impl<B: KvBackend> Store<B> {
 
     pub(super) fn commit(
         &mut self,
-        proposal: &Proposal,
+        proposal: Arc<Proposal>,
     ) -> Result<CommitResult, Error> {
-        let result = self.history()?.prepare(proposal)?;
+        let result = self.history()?.prepare(&proposal)?;
         if !result.replayed {
-            let event = serialize(&Event::Revision(proposal))
+            let event = serialize(&Event::Revision(proposal.as_ref()))
                 .map_err(|_| Error::Storage)?;
+            let size =
+                self.bytes.checked_add(event.len()).ok_or(Error::Limit)?;
+            reserve(
+                result.version,
+                size,
+                self.history.reserved_after(&proposal),
+            )?;
             self.append(result.version, event)?;
-            self.history.publish(result.version, proposal.clone());
+            self.history.publish(result.version, proposal);
             self.fenced = false;
         }
         Ok(result)
@@ -149,7 +159,7 @@ impl<B: KvBackend> Store<B> {
     pub(super) fn deliver(
         &mut self,
         revision: CommitVersion,
-        apply: impl FnOnce(&Proposal, &[Slice<'_>]) -> bool,
+        apply: impl FnOnce() -> bool,
     ) -> Result<CommitResult, Error> {
         let result = self.history()?.delivery(revision)?;
         if !result.replayed {
@@ -157,9 +167,7 @@ impl<B: KvBackend> Store<B> {
                 .map_err(|_| Error::Storage)?;
             // Refuse capacity exhaustion before invoking the external sink.
             self.advance(result.version, &event)?;
-            let proposal = self.history.get(revision)?;
-            let slices = self.history.slices(&proposal.question)?;
-            if !apply(proposal, &slices) {
+            if !apply() {
                 return Err(Error::Delivery);
             }
             self.append(result.version, event)?;
@@ -216,5 +224,44 @@ impl<B: KvBackend> Store<B> {
         self.head = head;
         self.bytes = size;
         Ok(())
+    }
+}
+
+// One sequence slot and at most one postcard variant tag plus a u64
+// varint per outstanding receipt. A full history can still drain its outbox.
+fn reserve(
+    version: CommitVersion,
+    size: usize,
+    receipts: usize,
+) -> Result<(), Error> {
+    let bytes = receipts.checked_mul(11).ok_or(Error::Limit)?;
+    let count = u64::try_from(receipts).map_err(|_| Error::Limit)?;
+    if size > MAX_BYTES.saturating_sub(bytes) ||
+        version.get() > MAX_EVENTS.saturating_sub(count)
+    {
+        return Err(Error::Limit);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unrelated_appends_cannot_strand_a_receipt() -> Result<(), Error> {
+        let penultimate = CommitVersion::new(MAX_EVENTS - 1);
+        let maximum = serialize(&Event::<&Proposal>::Receipt(
+            CommitVersion::new(u64::MAX),
+        ))
+        .map_err(|_| Error::Storage)?
+        .len();
+        reserve(penultimate, MAX_BYTES - maximum, 1)?;
+        assert_eq!(
+            reserve(penultimate, MAX_BYTES - maximum + 1, 1),
+            Err(Error::Limit)
+        );
+        assert_eq!(reserve(penultimate, 0, 2), Err(Error::Limit));
+        reserve(CommitVersion::new(MAX_EVENTS), MAX_BYTES, 0)
     }
 }

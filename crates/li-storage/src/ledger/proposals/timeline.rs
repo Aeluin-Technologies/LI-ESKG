@@ -8,6 +8,24 @@ use li_core::scoped::{Kind, Ref};
 
 use super::{CommitResult, Decision, Error, Proposal, Slice};
 
+// Own the exact revisions across the private lookup and external fence.
+// Borrow them only while rechecking all slices and replacing the host state.
+pub(super) struct Window {
+    from: i64,
+    until: i64,
+    proposal: Arc<Proposal>,
+}
+
+impl Window {
+    pub(super) fn borrow(&self) -> Slice<'_> {
+        Slice {
+            from: self.from,
+            until: self.until,
+            proposal: &self.proposal,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Question {
     revisions: Vec<CommitVersion>,
@@ -23,6 +41,7 @@ pub(super) struct History {
     records: BTreeMap<CommitVersion, Arc<Proposal>>,
     keys: BTreeMap<String, CommitVersion>,
     questions: BTreeMap<Ref, Question>,
+    outstanding: BTreeSet<CommitVersion>,
     postings: BTreeMap<Ref, BTreeSet<CommitVersion>>,
 }
 
@@ -71,10 +90,29 @@ impl History {
         })
     }
 
-    pub(super) fn publish(&mut self, version: CommitVersion, p: Proposal) {
+    pub(super) fn reserved_after(&self, p: &Proposal) -> usize {
+        let q = self.questions.get(&p.question);
+        let already_pending =
+            q.is_some_and(|q| q.requires_replacement && q.receipt.is_none());
+        let required = q.is_some_and(|q| q.requires_replacement) ||
+            matches!(p.decision, Decision::Accept(_));
+        self.outstanding.len() + usize::from(required && !already_pending)
+    }
+
+    pub(super) fn publish(
+        &mut self,
+        version: CommitVersion,
+        p: Arc<Proposal>,
+    ) {
         let q = self.questions.entry(p.question.clone()).or_default();
+        if let Some(old) = q.revisions.last() {
+            self.outstanding.remove(old);
+        }
         q.revisions.push(version);
         q.requires_replacement |= matches!(p.decision, Decision::Accept(_));
+        if q.requires_replacement {
+            self.outstanding.insert(version);
+        }
         q.receipt = None;
         self.keys.insert(p.operation.key().to_owned(), version);
         for r in p
@@ -92,7 +130,7 @@ impl History {
                 self.postings.entry(r).or_default().insert(version);
             }
         }
-        self.records.insert(version, Arc::new(p));
+        self.records.insert(version, p);
         self.version = version;
     }
 
@@ -123,6 +161,7 @@ impl History {
         version: CommitVersion,
     ) -> Result<(), Error> {
         let p = self.records.get(&revision).ok_or(Error::Storage)?;
+        self.outstanding.remove(&revision);
         self.questions
             .get_mut(&p.question)
             .ok_or(Error::Storage)?
@@ -132,12 +171,9 @@ impl History {
     }
 
     pub(super) fn pending(&self) -> impl Iterator<Item = &Ref> {
-        self.questions
-            .values()
-            .filter(|q| q.requires_replacement && q.receipt.is_none())
-            .filter_map(|q| {
-                q.revisions.last().and_then(|v| self.records.get(v))
-            })
+        self.outstanding
+            .iter()
+            .filter_map(|v| self.records.get(v))
             .map(|p| &p.operation)
     }
 
@@ -192,10 +228,7 @@ impl History {
 
     // Sweep effective endpoints. At each event time the greatest still
     // valid commit wins. O(r log r) over revisions of just one question.
-    pub(super) fn slices(
-        &self,
-        question: &Ref,
-    ) -> Result<Vec<Slice<'_>>, Error> {
+    pub(super) fn slices(&self, question: &Ref) -> Result<Vec<Window>, Error> {
         let q = self.questions.get(question).ok_or(Error::Storage)?;
         let mut changes = BTreeMap::<i64, Vec<(CommitVersion, bool)>>::new();
         for &v in &q.revisions {
@@ -203,7 +236,7 @@ impl History {
             changes.entry(p.valid_from).or_default().push((v, true));
             changes.entry(p.valid_until).or_default().push((v, false));
         }
-        let mut slices = Vec::<Slice<'_>>::new();
+        let mut slices = Vec::<Window>::new();
         let mut active = BTreeSet::new();
         let mut iter = changes.into_iter().peekable();
         while let Some((from, edits)) = iter.next() {
@@ -225,10 +258,10 @@ impl History {
                     {
                         last.until = *until;
                     } else {
-                        slices.push(Slice {
+                        slices.push(Window {
                             from,
                             until: *until,
-                            proposal,
+                            proposal: Arc::clone(proposal),
                         });
                     }
                 }
