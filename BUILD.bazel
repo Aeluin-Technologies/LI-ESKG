@@ -1,0 +1,47 @@
+load("//:qualification.bzl", "qualification_test")
+
+platform(
+    name = "linux",
+    constraint_values = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+    exec_properties = {
+        "Arch": "amd64",
+        "OSFamily": "Linux",
+        "container-image": "docker://docker.io/library/rust:1.98.1-bookworm",
+        "network": "external",
+    },
+)
+
+filegroup(
+    name = "workspace",
+    srcs = glob([
+        "Cargo.*",
+        "benchmarks/**",
+        "crates/**",
+        "python/Cargo.toml",
+        "python/src/**",
+    ]),
+)
+
+qualification_test(
+    name = "native",
+    args = ["native"],
+    inputs = [":workspace"],
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+qualification_test(
+    name = "splink",
+    args = ["splink"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/tests/**/*.py",
+        "providers/splink/uv.lock",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
