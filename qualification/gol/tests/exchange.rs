@@ -200,3 +200,54 @@ fn archive_read_requires_the_complete_preapproved_sequence() -> Test {
     .ok_or("missing exchange")??;
     Ok(())
 }
+
+#[test]
+fn registered_prior_is_scoped_and_transferred_with_the_seal() -> Test {
+    use li_core::partition::{ModelPin, Prior, Profile, Selection};
+    let mut p = fixture()?;
+    let selection = Selection {
+        profile: Profile::default(),
+        prior: Prior::MicroEp {
+            lambda_ppm: 500_000,
+            discount_ppm: 0,
+        },
+    };
+    let pin = ModelPin::new(selection, p.observations.len())?;
+    p.bind_partition_model(pin)?;
+    let owner = Owner::new(&p)?;
+    let mut journal = ProposalJournal::open(
+        MemoryKvBackend::new(),
+        p.generation.scope().clone(),
+        &owner,
+    )?;
+    let version = journal.commit(p.clone())?.version;
+    let producer = contract("IdentityHypothesis")?;
+    journal
+        .export(&p.question, 1, version, |view| -> Test {
+            assert_eq!(view.proposal.partition_model()?, Some(pin));
+            let bytes = consume(
+                &view,
+                &owner,
+                &producer,
+                Classification::Restricted,
+                None,
+            )?;
+            assert_eq!(bytes, li_storage::postcard_adapter::serialize(&view)?);
+            Ok(())
+        })?
+        .ok_or("missing exchange")??;
+    let old = p.basis.dependencies.pop().ok_or("model")?;
+    assert!(p.partition_model().is_err());
+    let forged = li_core::scoped::Ref::new(
+        old.tenant(),
+        old.issuer().clone(),
+        Kind::Model,
+        old.key(),
+        &old.revision()
+            .replace("non_projective_roster_update", "projective_append"),
+    )?;
+    p.basis.dependencies.push(forged);
+    assert!(p.partition_model().is_err());
+    assert_eq!(journal.commit(p), Err(Error::Denied));
+    Ok(())
+}

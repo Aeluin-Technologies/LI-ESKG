@@ -8,11 +8,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use li_core::ProviderId;
+use li_core::partition::{ModelPin, Selection};
 use li_core::scoped::{Kind, Ref};
 use li_factors::admission::{AdmissionError, Gate, Projection, Term};
 use li_factors::candidates::{CandidateLimits, Channel, Signal, collect};
 use li_inference::finite::SolveError;
 use li_inference::partitions::{self, Problem, Search};
+use li_inference::registry::{self, Registered};
 use li_storage::ledger::proposals::{
     self, Authority, Basis, Decision, PairScore, Partition, Proposal,
     ProposalJournal, Status,
@@ -259,11 +261,17 @@ fn measurement(
     .map_err(|_| AdmissionError::Projection)
 }
 
+struct Execution {
+    pool: Pool,
+    prior: Option<Registered>,
+    pin: Option<ModelPin>,
+}
+
 fn stage(
     mut q: Question,
     rows: Vec<Ref>,
     mut batch: Batch<'_>,
-    pool: Pool,
+    execution: Execution,
     complete: impl FnOnce(&[(usize, usize)]) -> Result<Vec<Link>, AdmissionError>,
     live: &impl Fn() -> bool,
 ) -> Result<Proposal, Failure> {
@@ -327,7 +335,7 @@ fn stage(
         }
         batch.links = all;
     }
-    let (pool_name, pairs) = match pool {
+    let (pool_name, pairs) = match execution.pool {
         Pool::Shared => ("shared", batch.links.len()),
         Pool::Roster(count) => (ROSTER_FACTOR, count),
     };
@@ -343,7 +351,10 @@ fn stage(
         .iter()
         .map(|s| (s.left, s.right, s.log_potential))
         .collect();
-    let law = partitions::solve(&q.constraints, q.search, live)?;
+    let law = match &execution.prior {
+        Some(prior) => registry::infer(&q.constraints, prior, q.search, live)?,
+        None => partitions::solve(&q.constraints, q.search, live)?,
+    };
     let status = match law.status {
         partitions::Status::Exact => Status::Exact,
         partitions::Status::ApproximateConverged => Status::Converged,
@@ -410,7 +421,7 @@ fn stage(
         refutation: q.refutation,
         policy: policy.into(),
     };
-    Ok(Proposal {
+    let mut proposal = Proposal {
         generation: q.projection.generation,
         operation: q.operation,
         question: q.question,
@@ -425,7 +436,11 @@ fn stage(
         status,
         decision,
         basis,
-    })
+    };
+    if let Some(model) = execution.pin {
+        proposal.bind_partition_model(model)?;
+    }
+    Ok(proposal)
 }
 
 /// Authorize before extraction, admit all strategies, infer jointly and
@@ -465,6 +480,32 @@ pub fn resolve_union<'a, B: KvBackend, A: Authority>(
     complete: impl FnOnce(&[(usize, usize)]) -> Result<Vec<Link>, AdmissionError>,
     live: impl Fn() -> bool,
 ) -> Result<CommitResult, Failure> {
+    execute(journal, q, None, extract, complete, live)
+}
+
+/// Resolve using one explicitly authorized partition prior. Evidence
+/// generation and review are identical to the compatibility route.
+/// Changing family or hyperparameters requires a new operation and review.
+/// No experimental prior can be selected by omission.
+pub fn resolve_profiled<'a, B: KvBackend, A: Authority>(
+    journal: &mut ProposalJournal<B, A>,
+    q: Question,
+    model: Selection,
+    extract: impl FnOnce() -> Result<Batch<'a>, AdmissionError>,
+    complete: impl FnOnce(&[(usize, usize)]) -> Result<Vec<Link>, AdmissionError>,
+    live: impl Fn() -> bool,
+) -> Result<CommitResult, Failure> {
+    execute(journal, q, Some(model), extract, complete, live)
+}
+
+fn execute<'a, B: KvBackend, A: Authority>(
+    journal: &mut ProposalJournal<B, A>,
+    q: Question,
+    model: Option<Selection>,
+    extract: impl FnOnce() -> Result<Batch<'a>, AdmissionError>,
+    complete: impl FnOnce(&[(usize, usize)]) -> Result<Vec<Link>, AdmissionError>,
+    live: impl Fn() -> bool,
+) -> Result<CommitResult, Failure> {
     if !live() || q.projection.observations.len() > 256 {
         return Err(AdmissionError::Projection.into());
     }
@@ -475,12 +516,30 @@ pub fn resolve_union<'a, B: KvBackend, A: Authority>(
         .map(|o| o.observation.clone())
         .collect::<Vec<_>>();
     let generation = q.projection.generation.clone();
+    let pool = q.validate(&rows)?;
+    if model.is_some() && q.constraints.log_block_weight != 0.0 {
+        return Err(AdmissionError::Projection.into());
+    }
+    let prior = model.map(|s| Registered::new(s, rows.len())).transpose()?;
+    let selection = model
+        .unwrap_or_else(|| Selection::legacy(q.constraints.log_block_weight));
+    let expected = ModelPin::new(selection, rows.len())
+        .map_err(|_| AdmissionError::Projection)?;
+    let pin = match journal.operation(&q.operation) {
+        Ok((_, stored)) => match stored.partition_model()? {
+            Some(original) if original == expected => Some(original),
+            None if model.is_none() => None,
+            _ => return Err(proposals::Error::Conflict.into()),
+        },
+        Err(proposals::Error::Stale) => Some(expected),
+        Err(e) => return Err(e.into()),
+    };
+    let execution = Execution { pool, prior, pin };
     let proposal = journal.with_projection(&generation, &rows, || {
-        let pool = q.validate(&rows)?;
         if !live() {
             return Err(Failure::Admission(AdmissionError::Cancelled));
         }
-        stage(q, rows.clone(), extract()?, pool, complete, &live)
+        stage(q, rows.clone(), extract()?, execution, complete, &live)
     })??;
     if !live() {
         return Err(AdmissionError::Cancelled.into());

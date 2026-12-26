@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use li_core::partition::ModelPin;
 use li_core::scoped::{Generation, Kind, Ref};
 use li_core::{ProviderArtifact, ProviderId};
 use serde::{Deserialize, Serialize};
@@ -256,6 +257,56 @@ pub(super) fn projection(
 }
 
 impl Proposal {
+    /// Return the immutable family and parameters, or None for historical
+    /// v1 entries. Never fill a missing pin from the current default.
+    pub fn partition_model(&self) -> Result<Option<ModelPin>, Error> {
+        let mut models = self.basis.dependencies.iter().filter(|r| {
+            r.kind() == Kind::Model &&
+                r.key().starts_with("li/partition-model/")
+        });
+        let model = models
+            .next()
+            .map(|r| {
+                ModelPin::read(
+                    r,
+                    self.generation.scope(),
+                    self.observations.len(),
+                )
+                .map_err(|_| Error::Invalid)
+            })
+            .transpose()?;
+        if models.next().is_some() ||
+            self.basis
+                .assumptions
+                .starts_with("Registered partition v1. ") !=
+                model.is_some()
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(model)
+    }
+
+    /// Bind the model once before publication without changing the existing
+    /// v1 serialization layout or rewriting previously sealed revisions.
+    pub fn bind_partition_model(
+        &mut self,
+        model: ModelPin,
+    ) -> Result<(), Error> {
+        if self.partition_model()?.is_some() ||
+            model.n != self.observations.len()
+        {
+            return Err(Error::Invalid);
+        }
+        let reference = model
+            .reference(self.generation.scope())
+            .map_err(|_| Error::Invalid)?;
+        self.basis
+            .assumptions
+            .insert_str(0, "Registered partition v1. ");
+        self.basis.dependencies.push(reference);
+        Ok(())
+    }
+
     pub(super) fn validate(&self, scope: &Ref) -> Result<(), Error> {
         if !projection(scope, &self.generation, &self.observations) ||
             self.operation.kind() != Kind::Operation ||
@@ -268,6 +319,7 @@ impl Proposal {
         {
             return Err(Error::Invalid);
         }
+        self.partition_model()?;
         let n = self.observations.len();
         let mut pairs = BTreeSet::new();
         if self.candidates.len() > 32768 ||

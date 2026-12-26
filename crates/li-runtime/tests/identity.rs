@@ -525,3 +525,95 @@ fn full_eight_record_exchange_survives_manifest_transport() -> Test {
         .ok_or("missing")??;
     Ok(())
 }
+
+#[test]
+fn model_changes_require_a_new_authorized_revision() -> Test {
+    use li_core::partition::{Prior, Profile, Selection};
+    use li_runtime::identity::resolve_profiled;
+    let denied = Cell::new(None);
+    let scope = pin(Kind::Scope, "scope")?;
+    let mut journal = ProposalJournal::open(
+        MemoryKvBackend::new(),
+        scope.clone(),
+        Gatekeeper(&denied),
+    )?;
+    let mep = Selection {
+        profile: Profile::default(),
+        prior: Prior::MicroEp {
+            lambda_ppm: 1_000_000,
+            discount_ppm: 0,
+        },
+    };
+    let esc = Selection {
+        prior: Prior::Esc {
+            success_ppm: 500_000,
+        },
+        ..mep
+    };
+    let op = pin(Kind::Operation, "run")?;
+    let first = resolve_profiled(
+        &mut journal,
+        request(2)?,
+        mep,
+        || Ok(batch(0.1, 1.)),
+        |_| Err(li_factors::admission::AdmissionError::Unsupported),
+        || true,
+    )?;
+    let calls = Cell::new(0);
+    for changed in [
+        esc,
+        Selection {
+            profile: Profile::LongitudinalIdentity,
+            ..mep
+        },
+    ] {
+        assert!(
+            resolve_profiled(
+                &mut journal,
+                request(2)?,
+                changed,
+                || {
+                    calls.set(1);
+                    Ok(batch(0.1, 1.))
+                },
+                |_| Err(li_factors::admission::AdmissionError::Unsupported),
+                || true
+            )
+            .is_err()
+        );
+    }
+    assert_eq!(calls.get(), 0);
+    let mut next = request(2)?;
+    next.previous = Some(op.clone());
+    next.operation = pin(Kind::Operation, "second")?;
+    let second = resolve_profiled(
+        &mut journal,
+        next,
+        esc,
+        || Ok(batch(0.1, 1.)),
+        |_| Err(li_factors::admission::AdmissionError::Unsupported),
+        || true,
+    )?;
+    let journal = ProposalJournal::open(
+        journal.into_backend(),
+        scope,
+        Gatekeeper(&denied),
+    )?;
+    for (version, model, expected) in
+        [(first.version, mep, 1. / 3.), (second.version, esc, 0.5)]
+    {
+        let proposal = journal
+            .as_of(&pin(Kind::Identity, "q")?, 2, version)?
+            .ok_or("missing")?;
+        assert_eq!(
+            proposal.partition_model()?.ok_or("missing pin")?.selection,
+            model
+        );
+        assert!(
+            (proposal.marginals.first().ok_or("pair")?.2 - expected).abs() <
+                1e-12
+        );
+        assert_eq!(proposal.decision, Decision::Hypothesis);
+    }
+    Ok(())
+}
