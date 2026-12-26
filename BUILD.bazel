@@ -194,3 +194,16 @@ qualification_test(
     },
     timeout = "long",
 )
+
+qualification_test(
+    name = "compare_priors",
+    args = ["compare_priors"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/uv.lock",
+        "providers/splink/integration/**/*.py",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "eternal",
+)
