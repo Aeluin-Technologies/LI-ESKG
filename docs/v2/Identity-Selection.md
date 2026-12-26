@@ -1,5 +1,9 @@
 # Choosing a partition model and a review policy
 
+For the subsequent matched experiment see the [partition registry](Partition-Registry.md).
+It keeps the projection fixed across priors. The external references below
+compare complete systems with different observation models.
+
 ## Recommendation
 
 Keep the bounded constrained solver as the general proposal path. Only

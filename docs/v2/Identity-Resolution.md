@@ -1,6 +1,6 @@
 # Operating the LI identity proposal profile
 
-[Partition model selection](Identity-Selection.md) · [Scientific results](Identity-Qualification.md) · [Technology decisions](research/LI-Identity-Decisions.md) · [Source profiles](../../providers/splink/PROFILES.md)
+[Partition registry](Partition-Registry.md) · [Partition model selection](Identity-Selection.md) · [Scientific results](Identity-Qualification.md) · [Technology decisions](research/LI-Identity-Decisions.md) · [Source profiles](../../providers/splink/PROFILES.md)
 
 This guide describes the implemented interfaces. The architecture and
 roadmap documents also discuss designs beyond these interfaces. Keep the
@@ -115,7 +115,10 @@ pair prior r, set e = (ln(2) w − logit(r)) / max(1,m). The private law is
 
     log q(π) = b number_of_blocks(π) + Σ_same e + Σ_pattern energy − log Z
 
-on feasible canonical partitions. Every invalid world has zero mass.
+on feasible canonical partitions for the historical block law. A registered
+family replaces the b term with its log prior weight. The pool divisor,
+scored support, constraints and publication rights remain independent of
+that choice. Every invalid world has zero mass.
 Removing log prior odds avoids charging the Splink prior again. Averaging
 is a geometric pool of comparisons sharing rows and frequency estimates.
 It is a conservative modeling choice, with sensitivity to graph density.
