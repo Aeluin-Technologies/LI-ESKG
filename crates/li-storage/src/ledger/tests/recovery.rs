@@ -540,3 +540,82 @@ fn cascade_fences_intents_of_transitive_dependents_in_same_envelope()
     assert!(ledger.materialization(MaterializationId(3)).is_some());
     Ok(())
 }
+
+#[test]
+fn cascade_restart_preserves_historical_receipts_and_unrelated_branches()
+-> TestResult {
+    let mut ledger = resolved()?;
+    let effect = MaterializationId(8);
+    ledger.commit_envelope(CommandEnvelope::new(
+        TransactionId(3),
+        CommitVersion::new(2),
+        key(3)?,
+        Timestamp::UNIX_EPOCH,
+        vec![TransactionId(2)],
+        vec![enqueue(effect.0)],
+    )?)?;
+    ledger.commit_envelope(CommandEnvelope::new(
+        TransactionId(4),
+        CommitVersion::new(3),
+        key(4)?,
+        Timestamp::UNIX_EPOCH,
+        vec![TransactionId(3)],
+        vec![ResolutionCommand::Materialized {
+            materialization: effect,
+            decision: DecisionId(2),
+        }],
+    )?)?;
+    ledger.commit_envelope(envelope(
+        5,
+        4,
+        vec![ResolutionCommand::PersistObservation(observation(2, None)?)],
+    )?)?;
+    let mut ledger = Ledger::open(ledger.into_backend())?;
+    assert_eq!(
+        ledger.commit_envelope(envelope(6, 5, vec![revert_decision()])?),
+        Err(LedgerError::ActiveDependents)
+    );
+    assert_eq!(
+        ledger.materialization(effect).map(|row| row.completed),
+        Some(true)
+    );
+
+    let cascade = envelope(
+        6,
+        5,
+        vec![ResolutionCommand::Revert {
+            transaction: TransactionId(2),
+            mode: RevertMode::Cascade,
+        }],
+    )?;
+    ledger.commit_envelope(cascade.clone())?;
+    let mut reopened = Ledger::open(ledger.into_backend())?;
+    assert!(reopened.commit_envelope(cascade)?.replayed);
+    assert_eq!(reopened.current_version(), CommitVersion::new(6));
+    let memory = reopened.memory();
+    assert_eq!(
+        memory
+            .transactions()
+            .iter()
+            .map(|record| record.active)
+            .collect::<Vec<_>>(),
+        [true, false, false, false, true, true]
+    );
+    assert!(memory.observation(ObservationId(2)).is_some());
+    assert_eq!(memory.receipts.len(), 1);
+    assert_eq!(
+        memory.receipts.first().map(|row| row.materialization),
+        Some(effect)
+    );
+    assert!(memory.outbox(effect).is_none());
+    assert_eq!(memory.high_watermarks().materialization, 8);
+    for cut in 0..=6 {
+        assert_eq!(
+            memory
+                .decision_as_of(ObservationId(1), CommitVersion::new(cut))
+                .map(|record| record.id),
+            (2..6).contains(&cut).then_some(DecisionId(2))
+        );
+    }
+    Ok(())
+}

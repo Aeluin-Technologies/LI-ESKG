@@ -171,6 +171,10 @@ fn golden() -> TestResult<Vec<u8>> {
         "00016f00016900017700016300017300013100016f000169000177000163000167000131",
         "0000000100016f000169000177000163000161000131"
     );
+    finish_fixture(hex)
+}
+
+fn finish_fixture(hex: &str) -> TestResult<Vec<u8>> {
     let mut bytes = Vec::new();
     for pair in hex.as_bytes().as_chunks::<2>().0 {
         bytes.push(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?);
@@ -410,5 +414,251 @@ fn reject_oversized_body_before_reading_past_file_budget() -> TestResult {
         open(path.reopen()?, owner),
         Err(FrameError::Limit)
     ));
+    Ok(())
+}
+
+#[test]
+fn every_torn_tail_is_refused_without_rewriting_the_file() -> TestResult {
+    let path = tempfile::NamedTempFile::new()?;
+    let owner = owner()?;
+    let mut log = open(path.reopen()?, owner.clone())?;
+    log.accept(
+        &log.head(),
+        &pin(Kind::Operation, "p")?,
+        &generation()?,
+        &[pin(Kind::Observation, "a")?],
+    )?;
+    drop(log);
+    let frame = golden()?;
+    let head = owner.load(&scope()?)?;
+    for end in 0..frame.len() {
+        let prefix = frame.get(..end).ok_or("offset")?;
+        std::fs::write(path.path(), prefix)?;
+        assert!(open(path.reopen()?, owner.clone()).is_err());
+        assert_eq!(owner.load(&scope()?)?, head);
+        assert_eq!(std::fs::read(path.path())?, prefix);
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_write_fences_the_handle_and_preserves_the_claimed_head() -> TestResult
+{
+    let path = tempfile::NamedTempFile::new()?;
+    let owner = owner()?;
+    let mut log = open(File::open(path.path())?, owner.clone())?;
+    let claim = owner.load(&scope()?)?;
+    let op = pin(Kind::Operation, "p")?;
+    let members = [pin(Kind::Observation, "a")?];
+    assert!(matches!(
+        log.accept(&log.head(), &op, &generation()?, &members),
+        Err(FrameError::File)
+    ));
+    assert!(matches!(
+        log.accept(&log.head(), &op, &generation()?, &members),
+        Err(FrameError::Untrusted)
+    ));
+    assert_eq!(owner.load(&scope()?)?, claim);
+    drop(log);
+    let mut recovered = open(path.reopen()?, owner)?;
+    assert!(
+        !recovered
+            .accept(&recovered.head(), &op, &generation()?, &members)?
+            .replayed
+    );
+    Ok(())
+}
+
+fn bound(deployment: &str) -> TestResult<Generation> {
+    use li_core::scoped::{DefinitionFields, DefinitionPin};
+    let definition = DefinitionPin::new(DefinitionFields {
+        source: pin(Kind::Definition, "rule")?,
+        namespace: "ns",
+        ontology: "identity",
+        version: "3.1",
+        symbol_kind: "type",
+        symbol_key: "object",
+        generation: "g1",
+        deployment,
+        profile: "verified",
+        archive: [1; 32],
+        compiled: [2; 32],
+        required: 1,
+        evidence: pin(Kind::Payload, "verification")?,
+    })?;
+    Ok(generation()?.with_definition(definition, "verified", 1)?)
+}
+
+#[test]
+fn legacy_acceptance_profile_never_drops_definition_bindings() -> TestResult {
+    let path = tempfile::NamedTempFile::new()?;
+    let owner = owner()?;
+    let mut log = open(path.reopen()?, owner.clone())?;
+    let claim = owner.load(&scope()?)?;
+    assert!(matches!(
+        log.accept(
+            &log.head(),
+            &pin(Kind::Operation, "p")?,
+            &bound("approved")?,
+            &[pin(Kind::Observation, "a")?]
+        ),
+        Err(FrameError::Invalid)
+    ));
+    assert_eq!(owner.load(&scope()?)?, claim);
+    assert_eq!(path.as_file().metadata()?.len(), 0);
+    Ok(())
+}
+
+fn pinned_owner(trusted: Generation) -> TestResult<Owner> {
+    let owner = Owner::default();
+    *owner.0.borrow_mut() =
+        Some(Anchor::initial_bound(trusted, NonZeroU64::MIN)?);
+    Ok(owner)
+}
+
+#[test]
+fn bound_store_requires_the_same_approved_generation_even_at_genesis()
+-> TestResult {
+    let path = tempfile::NamedTempFile::new()?;
+    let trusted = bound("approved")?;
+    let owner = pinned_owner(trusted.clone())?;
+    assert!(Anchor::initial_bound(generation()?, NonZeroU64::MIN).is_err());
+    assert!(open(path.reopen()?, owner.clone()).is_err());
+    assert!(
+        FileJournal::open_bound(
+            path.reopen()?,
+            trusted.clone(),
+            self::owner()?,
+            limits()
+        )
+        .is_err()
+    );
+    assert!(
+        FileJournal::open_bound(
+            path.reopen()?,
+            bound("different")?,
+            owner.clone(),
+            limits()
+        )
+        .is_err()
+    );
+    let mut log = FileJournal::open_bound(
+        path.reopen()?,
+        trusted.clone(),
+        owner.clone(),
+        limits(),
+    )?;
+    let operation = pin(Kind::Operation, "p")?;
+    let members = [pin(Kind::Observation, "a")?];
+    assert!(
+        log.accept(&log.head(), &operation, &generation()?, &members)
+            .is_err()
+    );
+    assert!(
+        log.accept(&log.head(), &operation, &bound("different")?, &members)
+            .is_err()
+    );
+    assert_eq!(path.as_file().metadata()?.len(), 0);
+    log.accept(&log.head(), &operation, &trusted, &members)?;
+    drop(log);
+    assert!(open(path.reopen()?, owner.clone()).is_err());
+    let mut log = FileJournal::open_bound(
+        path.reopen()?,
+        trusted.clone(),
+        owner.clone(),
+        limits(),
+    )?;
+    assert!(
+        log.accept(&log.head(), &operation, &trusted, &members)?
+            .replayed
+    );
+    assert!(
+        log.accept(&log.head(), &operation, &generation()?, &members)
+            .is_err()
+    );
+    assert_eq!(owner.load(&scope()?)?.sequence, 1);
+    Ok(())
+}
+
+#[test]
+fn changed_definition_rejected_with_matching_frame_and_head_digest()
+-> TestResult {
+    let trusted = bound("approved")?;
+    let operation = pin(Kind::Operation, "p")?;
+    let members = [pin(Kind::Observation, "a")?];
+    for variant in ["deployment", "evidence", "mask", "compiled", "archive"] {
+        let mut fields = trusted.definition().ok_or("missing pin")?.fields();
+        match variant {
+            "deployment" => fields.deployment = "changed",
+            "evidence" => fields.evidence = pin(Kind::Payload, "other")?,
+            "mask" => fields.required = 0,
+            "compiled" => fields.compiled = [8; 32],
+            "archive" => fields.archive = [9; 32],
+            _ => return Err("invalid case".into()),
+        }
+        let changed = generation()?.with_definition(
+            li_core::scoped::DefinitionPin::new(fields)?,
+            "verified",
+            1,
+        )?;
+        let path = tempfile::NamedTempFile::new()?;
+        let owner = pinned_owner(changed.clone())?;
+        let mut log = FileJournal::open_bound(
+            path.reopen()?,
+            changed.clone(),
+            owner.clone(),
+            limits(),
+        )?;
+        log.accept(&log.head(), &operation, &changed, &members)?;
+        drop(log);
+        let mut anchor = owner.load(&scope()?)?;
+        anchor.generation = Some(trusted.clone());
+        *owner.0.borrow_mut() = Some(anchor);
+        assert!(
+            FileJournal::open_bound(
+                path.reopen()?,
+                trusted.clone(),
+                owner,
+                limits()
+            )
+            .is_err(),
+            "{variant}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn bound_golden_vector_includes_the_complete_definition() -> TestResult {
+    let fixture = finish_fixture(concat!(
+        "000001454c494146020100017400000000000000010000000000000001000000",
+        "0000000001000000000000000000000000000000000000000000000000000000",
+        "0000000000000001000100016f00016900017700016300017000013100016f00",
+        "016900017700016300017300013100016f000169000177000163000167000131",
+        "00016f000169000177000163000472756c6500013100026e7300086964656e74",
+        "6974790003332e3100047479706500066f626a65637400026731000861707072",
+        "6f76656400087665726966696564010101010101010101010101010101010101",
+        "0101010101010101010101010101020202020202020202020202020202020202",
+        "0202020202020202020202020202000000000000000100016f00016900017700",
+        "0163000c766572696669636174696f6e0001310000000100016f000169000177",
+        "000163000161000131",
+    ))?;
+    let path = tempfile::NamedTempFile::new()?;
+    let trusted = bound("approved")?;
+    let owner = pinned_owner(trusted.clone())?;
+    let mut log = FileJournal::open_bound(
+        path.reopen()?,
+        trusted.clone(),
+        owner,
+        limits(),
+    )?;
+    log.accept(
+        &log.head(),
+        &pin(Kind::Operation, "p")?,
+        &trusted,
+        &[pin(Kind::Observation, "a")?],
+    )?;
+    drop(log);
+    assert_eq!(std::fs::read(path.path())?, fixture);
     Ok(())
 }
