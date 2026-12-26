@@ -191,7 +191,11 @@ class Bridge(unittest.TestCase):
         owner, plan = Authority(), example()
         with closing(sqlite3.connect(":memory:")) as db:
             resolve(db, owner, plan, owner.extract)
-            db.row_factory = lambda *_: None
+
+            def hide_row(_cursor: sqlite3.Cursor, _row: object) -> None:
+                return None
+
+            db.row_factory = hide_row
             with self.assertRaises(Refused):
                 resolve(db, owner, plan, owner.extract)
             self.assertEqual(owner.calls, 1)
