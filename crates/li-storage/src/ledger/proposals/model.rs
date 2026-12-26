@@ -55,6 +55,9 @@ pub struct PairScore {
     pub right: usize,
     /// Provider with an artifact in the basis.
     pub provider: ProviderId,
+    /// Retrieval strategies that independently admitted this edge.
+    /// These are provenance identifiers, never additional numerical votes.
+    pub selectors: Vec<ProviderId>,
     /// First admitting blocking rule.
     pub rule: String,
     /// Model match prior before seeing this pair.
@@ -223,6 +226,12 @@ impl Basis {
                 )
         }) && self.scores.iter().all(|s| {
             providers.contains(&s.provider) &&
+                !s.selectors.is_empty() &&
+                s.selectors.len() <= providers.len() &&
+                s.selectors.iter().all(|id| providers.contains(id)) &&
+                s.selectors
+                    .windows(2)
+                    .all(|pair| matches!(pair,[a,b] if a<b)) &&
                 candidates.contains(&(s.left, s.right)) &&
                 predictions.insert((s.provider, s.left, s.right)) &&
                 s.consistent()

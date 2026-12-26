@@ -73,6 +73,7 @@ pub enum Policy {
 }
 
 /// One unthresholded Splink prediction, ordered by observation position.
+#[derive(PartialEq)]
 pub struct Link {
     /// First endpoint.
     pub left: usize,
@@ -94,6 +95,8 @@ pub struct Batch<'a> {
     pub prior: f64,
     /// Realized normalized projection commitment, including missing rows.
     pub projection_digest: [u8; 32],
+    /// Digest of additional projected measurements when present.
+    pub features_digest: Option<[u8; 32]>,
     /// Unique unordered predictions, including negative evidence.
     pub links: Vec<Link>,
     /// Other authorized retrieval strategies with explicit provenance.
@@ -167,6 +170,7 @@ fn transform(batch: &Batch<'_>) -> Result<Vec<PairScore>, AdmissionError> {
                 left: link.left,
                 right: link.right,
                 provider: batch.provider,
+                selectors: vec![],
                 rule: link.rule.clone(),
                 prior: batch.prior,
                 probability: link.probability,
@@ -208,10 +212,35 @@ fn select(
     }
 }
 
+fn measurement(
+    scope: &Ref,
+    key: &str,
+    digest: [u8; 32],
+) -> Result<Ref, AdmissionError> {
+    let revision =
+        digest
+            .iter()
+            .try_fold(String::with_capacity(64), |mut s, b| {
+                use std::fmt::Write;
+                write!(&mut s, "{b:02x}")
+                    .map_err(|_| AdmissionError::Projection)?;
+                Ok::<_, AdmissionError>(s)
+            })?;
+    Ref::new(
+        scope.tenant(),
+        scope.issuer().clone(),
+        Kind::Payload,
+        key,
+        &revision,
+    )
+    .map_err(|_| AdmissionError::Projection)
+}
+
 fn stage(
     mut q: Question,
     rows: Vec<Ref>,
-    batch: Batch<'_>,
+    mut batch: Batch<'_>,
+    complete: impl FnOnce(&[(usize, usize)]) -> Result<Vec<Link>, AdmissionError>,
     live: &impl Fn() -> bool,
 ) -> Result<Proposal, Failure> {
     let p = &q.projection;
@@ -219,7 +248,9 @@ fn stage(
         .declarations
         .first_key_value()
         .ok_or(AdmissionError::Projection)?;
-    if batch.provider != declaration.provider ||
+    if batch.features_digest.is_some() == batch.additional.is_empty() ||
+        batch.features_digest == Some([0; 32]) ||
+        batch.provider != declaration.provider ||
         batch.additional.len() + 1 != p.providers.len() ||
         batch.additional.iter().any(|ch| {
             p.providers.get(&ch.artifact.provider) != Some(&ch.artifact)
@@ -227,8 +258,14 @@ fn stage(
     {
         return Err(AdmissionError::Provider.into());
     }
-    let scores = transform(&batch)?;
-    let edges = scores.iter().map(|s| (s.left, s.right)).collect::<Vec<_>>();
+    if batch.links.len() > 32640 {
+        return Err(AdmissionError::Budget.into());
+    }
+    let edges = batch
+        .links
+        .iter()
+        .map(|s| (s.left, s.right))
+        .collect::<Vec<_>>();
     let mut channels = Vec::with_capacity(p.providers.len());
     channels.push(Channel {
         generation: &p.generation,
@@ -240,7 +277,7 @@ fn stage(
             .clone(),
         signal: Signal::Structured(&edges),
     });
-    channels.extend(batch.additional);
+    channels.extend(std::mem::take(&mut batch.additional));
     let graph = collect(
         &p.generation,
         &rows,
@@ -248,7 +285,32 @@ fn stage(
         CandidateLimits::default(),
         live,
     )?;
-    let candidates = graph.pairs().keys().copied().collect();
+    let candidates: Vec<_> = graph.pairs().keys().copied().collect();
+    if candidates.len() != batch.links.len() {
+        let all = complete(&candidates)?;
+        let previous = batch
+            .links
+            .iter()
+            .map(|s| ((s.left, s.right), s))
+            .collect::<BTreeMap<_, _>>();
+        if all.len() != candidates.len() ||
+            all.iter().zip(&candidates).any(|(s, pair)| {
+                (s.left, s.right) != *pair ||
+                    previous.get(pair).is_some_and(|old| *old != s)
+            })
+        {
+            return Err(AdmissionError::Provider.into());
+        }
+        batch.links = all;
+    }
+    let mut scores = transform(&batch)?;
+    for score in &mut scores {
+        let selectors = graph
+            .pairs()
+            .get(&(score.left, score.right))
+            .ok_or(AdmissionError::Provider)?;
+        score.selectors = selectors.iter().copied().collect();
+    }
     q.constraints.pairs = scores
         .iter()
         .map(|s| (s.left, s.right, s.log_potential))
@@ -275,29 +337,24 @@ fn stage(
         Policy::Reviewed(_) => "reviewed-exact/v1",
         Policy::Contest => "contest/v1",
     };
-    let digest = batch.projection_digest.iter().try_fold(
-        String::with_capacity(64),
-        |mut s, b| {
-            use std::fmt::Write;
-            write!(&mut s, "{b:02x}")
-                .map_err(|_| AdmissionError::Projection)?;
-            Ok::<_, AdmissionError>(s)
-        },
-    )?;
-    let projection = Ref::new(
-        p.generation.scope().tenant(),
-        p.generation.scope().issuer().clone(),
-        Kind::Payload,
+    let projection = measurement(
+        p.generation.scope(),
         "structured-projection/sha256",
-        &digest,
-    )
-    .map_err(|_| AdmissionError::Projection)?;
+        batch.projection_digest,
+    )?;
     let mut dependencies = vec![
         projection,
         p.generation.bundle().clone(),
         declaration.model.clone(),
         factor.clone(),
     ];
+    if let Some(digest) = batch.features_digest {
+        dependencies.push(measurement(
+            p.generation.scope(),
+            "features/blake3",
+            digest,
+        )?);
+    }
     dependencies.extend(
         q.parents
             .into_keys()
@@ -357,6 +414,28 @@ pub fn resolve<'a, B: KvBackend, A: Authority>(
     extract: impl FnOnce() -> Result<Batch<'a>, AdmissionError>,
     live: impl Fn() -> bool,
 ) -> Result<CommitResult, Failure> {
+    resolve_union(
+        journal,
+        q,
+        extract,
+        |_| Err(AdmissionError::Unsupported),
+        live,
+    )
+}
+
+/// As [resolve], with an explicit rescoring port for edges discovered by
+/// other strategies. The second pass must return the entire ordered union
+/// and preserve every first-pass score. No partial scoring is admissible.
+///
+/// # Errors
+/// Returns the same refusals as [resolve], plus incomplete union errors.
+pub fn resolve_union<'a, B: KvBackend, A: Authority>(
+    journal: &mut ProposalJournal<B, A>,
+    q: Question,
+    extract: impl FnOnce() -> Result<Batch<'a>, AdmissionError>,
+    complete: impl FnOnce(&[(usize, usize)]) -> Result<Vec<Link>, AdmissionError>,
+    live: impl Fn() -> bool,
+) -> Result<CommitResult, Failure> {
     if !live() || q.projection.observations.len() > 256 {
         return Err(AdmissionError::Projection.into());
     }
@@ -372,7 +451,7 @@ pub fn resolve<'a, B: KvBackend, A: Authority>(
         if !live() {
             return Err(Failure::Admission(AdmissionError::Cancelled));
         }
-        stage(q, rows.clone(), extract()?, &live)
+        stage(q, rows.clone(), extract()?, complete, &live)
     })??;
     if !live() {
         return Err(AdmissionError::Cancelled.into());

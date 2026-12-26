@@ -87,6 +87,7 @@ pub(crate) fn fixture() -> Test<Proposal> {
                 calibration_id: 1,
             }],
             scores: vec![PairScore {
+                selectors: vec![ProviderId(1)],
                 left: 0,
                 right: 1,
                 provider: ProviderId(1),

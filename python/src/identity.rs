@@ -2,9 +2,12 @@
 
 mod host;
 mod manifest;
+mod signals;
+
+use std::cell::OnceCell;
 
 use li_factors::admission::AdmissionError;
-use li_runtime::identity::{Batch, Link, resolve};
+use li_runtime::identity::{Batch, Link, resolve_union};
 use li_storage::ledger::proposals::{Decision, ProposalJournal};
 use pyo3::prelude::*;
 use pyo3::types::PyBool;
@@ -13,7 +16,20 @@ use self::host::Host;
 use self::manifest::Manifest;
 use crate::errors::ResolutionError;
 
-type Predictions = (f64, [u8; 32], Vec<(usize, usize, String, f64, f64)>);
+type WirePairs = Vec<(usize, usize, String, f64, f64)>;
+type Predictions = (f64, [u8; 32], WirePairs);
+fn decode(pairs: WirePairs) -> Vec<Link> {
+    pairs
+        .into_iter()
+        .map(|(left, right, rule, probability, log2_odds)| Link {
+            left,
+            right,
+            rule,
+            probability,
+            log2_odds,
+        })
+        .collect()
+}
 type Joint = Vec<(Vec<usize>, f64)>;
 type Marginals = Vec<(usize, usize, f64)>;
 type Answer = (u64, bool, String, String, Joint, Marginals);
@@ -34,9 +50,11 @@ pub(crate) fn resolve_identity(
     if spec.len() > 262_144 {
         return Err(refused());
     }
-    let q = serde_json::from_str::<Manifest>(spec)
-        .map_err(|_| refused())?
-        .admit(blake3::hash(spec.as_bytes()).to_hex().as_str())
+    let mut manifest =
+        serde_json::from_str::<Manifest>(spec).map_err(|_| refused())?;
+    let strategies = std::mem::take(&mut manifest.strategies);
+    let q = manifest
+        .admit(blake3::hash(spec.as_bytes()).to_hex().as_str(), &strategies)
         .map_err(|_| refused())?;
     let host = Host(owner);
     let mut journal = ProposalJournal::open(
@@ -45,8 +63,21 @@ pub(crate) fn resolve_identity(
         &host,
     )
     .map_err(|_| refused())?;
-    let provider =
-        *q.projection.providers.keys().next().ok_or_else(refused)?;
+    let provider = q
+        .projection
+        .declarations
+        .values()
+        .next()
+        .ok_or_else(refused)?
+        .provider;
+    let generation = q.projection.generation.clone();
+    let roster = q
+        .projection
+        .observations
+        .iter()
+        .map(|o| o.observation.clone())
+        .collect::<Vec<_>>();
+    let views = OnceCell::<Vec<signals::View>>::new();
     let question = q.question.clone();
     let operation = q.operation.clone();
     let at = q.valid.0;
@@ -55,22 +86,33 @@ pub(crate) fn resolve_identity(
             .call_method0("predict")
             .and_then(|v| v.extract())
             .map_err(|_| AdmissionError::Provider)?;
-        let links = pairs
-            .into_iter()
-            .map(|(left, right, rule, probability, log2_odds)| Link {
-                left,
-                right,
-                rule,
-                probability,
-                log2_odds,
-            })
-            .collect();
+        let links = decode(pairs);
+        let wire: String = owner
+            .call_method0("features")
+            .and_then(|v| v.extract())
+            .map_err(|_| AdmissionError::Provider)?;
+        if wire.len() > 4 << 20 {
+            return Err(AdmissionError::Budget);
+        }
+        let data = serde_json::from_str::<Vec<signals::View>>(&wire)
+            .map_err(|_| AdmissionError::Provider)?;
+        if data.len() != strategies.len() {
+            return Err(AdmissionError::Projection);
+        }
+        let inputs = views.get_or_init(|| data);
+        let additional = strategies
+            .iter()
+            .zip(inputs)
+            .map(|(s, v)| s.channel(&generation, &roster, v))
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(Batch {
             provider,
             prior,
             projection_digest,
+            features_digest: (!strategies.is_empty())
+                .then(|| *blake3::hash(wire.as_bytes()).as_bytes()),
             links,
-            additional: vec![],
+            additional,
         })
     };
     let result = if resume {
@@ -92,7 +134,20 @@ pub(crate) fn resolve_identity(
             replayed: true,
         }
     } else {
-        resolve(&mut journal, q, extract, || true).map_err(|_| refused())?
+        resolve_union(
+            &mut journal,
+            q,
+            extract,
+            |pairs| {
+                owner
+                    .call_method1("rescore", (pairs.to_vec(),))
+                    .and_then(|v| v.extract())
+                    .map(decode)
+                    .map_err(|_| AdmissionError::Provider)
+            },
+            || true,
+        )
+        .map_err(|_| refused())?
     };
     let answer = journal
         .export(&question, at, result.version, |exchange| {

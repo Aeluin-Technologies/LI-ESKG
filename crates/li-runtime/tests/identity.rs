@@ -115,6 +115,7 @@ fn batch(prior: f64, ratio: f64) -> Batch<'static> {
         provider: ProviderId(1),
         prior,
         projection_digest: [7; 32],
+        features_digest: None,
         links: vec![Link {
             left: 0,
             right: 1,

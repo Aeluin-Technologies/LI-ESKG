@@ -25,6 +25,7 @@ struct Definition {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Manifest {
+    pub strategies: Vec<super::signals::Strategy>,
     tenant: String,
     issuer: (String, String, String, String),
     view: String,
@@ -60,7 +61,11 @@ fn digest(input: &str) -> Result<[u8; 32], ScopeError> {
 }
 
 impl Manifest {
-    pub(super) fn admit(self, request: &str) -> Result<Question, ScopeError> {
+    pub(super) fn admit(
+        self,
+        request: &str,
+        strategies: &[super::signals::Strategy],
+    ) -> Result<Question, ScopeError> {
         let (owner, installation, workspace, collection) = self.issuer;
         let issuer =
             Issuer::new(&owner, &installation, &workspace, &collection)?;
@@ -150,11 +155,18 @@ impl Manifest {
             log_block_weight: self.block_weight,
             ..Problem::default()
         };
+        let mut providers = BTreeMap::from([(provider, artifact)]);
+        for strategy in strategies {
+            let item = strategy.artifact();
+            if providers.insert(item.provider, item).is_some() {
+                return Err(ScopeError);
+            }
+        }
         let projection = Projection {
             generation,
             observations,
             relations: vec![],
-            providers: BTreeMap::from([(provider, artifact)]),
+            providers,
             origins,
             declarations: BTreeMap::from([(factor, declaration)]),
         };

@@ -13,13 +13,14 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass
 from hashlib import sha256
-from typing import Protocol
+from typing import Literal, Protocol
 
 import licorne
 
 from .adapter import project
 from .contracts import FuzzyCalibration, Record, Reference, Refused, Scope
 from .fuzzy import predict_batch
+from .union import predict_union
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -32,6 +33,31 @@ class Definition:
     archive: str
     compiled: str
     verification: str
+
+
+type Keys = tuple[tuple[int, ...], ...]
+type Positions = tuple[tuple[tuple[float, float] | None, ...], float]
+type Times = tuple[tuple[int | None, ...], int]
+type Visual = tuple[tuple[tuple[float, ...] | None, ...], float]
+type Features = tuple[Keys | Positions | Times | Visual, ...]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Strategy:
+    """Host-approved, row-aligned modality. Payloads arrive under lease."""
+
+    kind: Literal[
+        "Document",
+        "Contextual",
+        "Spatial",
+        "SpatialCells",
+        "Temporal",
+        "Visual",
+    ]
+    provider: int
+    schema: int
+    model_version: int
+    calibration_id: int
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -57,6 +83,7 @@ class Plan:
     contest: bool = False
     beam: int | None = None
     block_weight: float = 0.0
+    strategies: tuple[Strategy, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -71,6 +98,7 @@ class Session:
     check: Callable[[str, str], bool]
     active: Callable[[Scope], bool]
     replace: Callable[[str, str], bool]
+    features: Callable[[], Features] = tuple
 
 
 class Authority(Protocol):
@@ -96,7 +124,9 @@ def _wire(plan: Plan) -> str:
     train = model.training
     params = (
         "splink-5.0.0/duckdb-2.0.0",
-        "li-splink/jw88-postcode/full/v2",
+        "li-splink/jw88-postcode/union/v2"
+        if plan.strategies
+        else "li-splink/jw88-postcode/full/v2",
         plan.scope.host_snapshot,
         plan.scope.candidate_snapshot,
         plan.must_link,
@@ -139,6 +169,7 @@ def _wire(plan: Plan) -> str:
             "previous": plan.previous,
             "valid": plan.valid,
             "roster": roster,
+            "strategies": [asdict(s) for s in plan.strategies],
             "provider": model.provider_id,
             "model_version": model.model_version,
             "calibration_id": model.calibration_id,
@@ -163,6 +194,47 @@ class _Host:
     session: Session
     plan: Plan
     extract: Callable[[Plan], tuple[Record, ...]]
+
+    rows: tuple[Record, ...] = ()
+
+    def features(self) -> str:
+        if not self.plan.strategies:
+            return "[]"
+        data = self.session.features()
+        wire = json.dumps(
+            [
+                {s.kind: values}
+                for s, values in zip(self.plan.strategies, data, strict=True)
+            ],
+            allow_nan=False,
+            separators=(",", ":"),
+        )
+        if len(wire) > 4 << 20 or not self.check(
+            "extract", sha256(wire.encode()).hexdigest()
+        ):
+            raise Refused("features")
+        return wire
+
+    def rescore(
+        self, pairs: list[tuple[int, int]]
+    ) -> list[tuple[int, int, str, float, float]]:
+        p = self.plan
+        evidence = predict_union(
+            p.scope, self.rows, p.model, self.session.active, tuple(pairs)
+        )
+        if evidence.inputs != p.roster or evidence.incoming_ids:
+            raise Refused("projection")
+        idx = {r: i for i, r in enumerate(p.roster)}
+        return [
+            (
+                idx[pair.left],
+                idx[pair.right],
+                pair.rule,
+                pair.probability,
+                pair.weight,
+            )
+            for pair in evidence.pairs
+        ]
 
     def check(self, phase: str, payload: str) -> bool:
         training = self.plan.model.training
@@ -216,7 +288,8 @@ class _Host:
             if Reference(obs.id, obs.source, obs.content_hash) != ref:
                 raise Refused("roster")
             frozen.append(Record(ref, record.name, record.postcode))
-        _, _, digest = project(tuple(frozen))
+        self.rows = tuple(frozen)
+        _, _, digest = project(self.rows)
         if not self.check("extract", digest.hex()):
             raise Refused("projection")
         evidence = predict_batch(

@@ -157,3 +157,38 @@ class Bridge(unittest.TestCase):
                 resume(
                     db, owner, replace(plan, accepted=(0, 1, 1)), deliver=True
                 )
+
+    def test_only_document_support_requires_a_real_supplemental_score(
+        self,
+    ) -> None:
+        from li_splink.bridge import Strategy
+
+        class Documents(Authority):
+            @contextmanager
+            def hold(self, plan: Plan) -> Iterator[Session]:
+                yield Session(
+                    self.check,
+                    lambda scope: scope == plan.scope,
+                    self.replace,
+                    lambda: (((11,), (11,), ()),),
+                )
+
+        plan = replace(
+            example(), strategies=(Strategy("Document", 21, 17, 1, 1),)
+        )
+        owner = Documents()
+
+        def extract(p: Plan) -> tuple[Record, ...]:
+            return tuple(
+                Record(r, name, None)
+                for r, name in zip(
+                    p.roster, ("aaaaaaa", "bbbbbbb", "ccccccc"), strict=True
+                )
+            )
+
+        with closing(sqlite3.connect(":memory:")) as db:
+            result = resolve(db, owner, plan, extract)
+            self.assertIn('"selectors":[21]', result.exchange)
+            self.assertIn('"rule":"supplemental"', result.exchange)
+            self.assertLess(result.marginals[0][2], 0.4)
+            self.assertEqual(result.decision, "Hypothesis")
