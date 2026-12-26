@@ -52,6 +52,8 @@ fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyInteroperabilityProjector>()?;
     module.add_class::<PyBatchResult>()?;
     module.add_class::<PyAsyncResolver>()?;
+    module.add_class::<sealed::collective::LocalEvidence>()?;
+    module.add_class::<sealed::collective::LocalCollective>()?;
     module.add_class::<sealed::LocalLane>()?;
     module.add_class::<sealed::LocalOccurrence>()?;
     module.add_class::<sealed::LocalOperation>()?;

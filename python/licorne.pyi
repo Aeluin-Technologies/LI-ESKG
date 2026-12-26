@@ -391,3 +391,38 @@ class LocalLane:
         self, op: LocalOperation, timeout_ms: int
     ) -> list[float]: ...
     def close(self) -> None: ...
+
+class LocalEvidence:
+    """An original record, its independent origin and immutable private pins."""
+
+    def __init__(
+        self,
+        tenant: str,
+        scope: str,
+        generation: str,
+        installation: str,
+        key: str,
+        revision: str,
+        origin: str,
+    ) -> None: ...
+
+class LocalCollective:
+    """Private, memory-only native inference over a pinned joint log energy."""
+
+    def __init__(
+        self,
+        rows: tuple[LocalEvidence, ...],
+        model_revision: str,
+        log_weights: tuple[float, ...],
+        capacity: int,
+    ) -> None: ...
+    def submit_batch(
+        self, operation: int, rows: tuple[LocalEvidence, ...]
+    ) -> LocalOperation: ...
+    def status(self, op: LocalOperation) -> str: ...
+    def cancel(self, op: LocalOperation) -> None: ...
+    def await_result(
+        self, op: LocalOperation, timeout_ms: int
+    ) -> list[float]: ...
+    def invalidate(self) -> None: ...
+    def close(self) -> None: ...
