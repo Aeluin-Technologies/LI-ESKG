@@ -141,7 +141,11 @@ qualification_test(
 
 qualification_test(
     name = "references",
-    inputs = ["qualification/references/compare.R"],
+    inputs = [
+        "benchmarks/li-d1/panel.py",
+        "qualification/references/compare.R",
+        "qualification/references/holdout.py",
+    ],
     runner = "qualification/references/run.sh",
     exec_properties = {
         "container-image": "docker://docker.io/rocker/r-ver:4.5.2",
