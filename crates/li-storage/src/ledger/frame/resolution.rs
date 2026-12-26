@@ -199,8 +199,11 @@ impl<A: AnchorStore> ResolutionJournal<A> {
             return Err(FrameError::Invalid);
         }
         Ok(self.history.revisions.get(op).filter(|r| {
-            r.version <= cut &&
-                self.history.closed.get(op).is_none_or(|end| cut < *end)
+            crate::ledger::checks::visible(
+                r.version.get(),
+                self.history.closed.get(op).copied().map(CommitVersion::get),
+                cut.get(),
+            )
         }))
     }
 
