@@ -78,7 +78,8 @@ pub fn draft<B: KvBackend, A: Authority>(
             {
                 return Err(Error::Conflict.into());
             }
-            return journal.with_projection(&m, || {
+            journal.with_projection(&m, || ())?;
+            return journal.with_evidence(&m, &old.basis, || {
                 if !live() {
                     return Err(SolveError::Cancelled.into());
                 }
@@ -168,7 +169,7 @@ pub struct Lineage {
     pub splits: BTreeMap<usize, Vec<usize>>,
     /// Previously unassigned occurrence to all existing identities sharing
     /// its block.
-    pub attachments: BTreeMap<usize, Vec<usize>>,
+    pub attachments: BTreeMap<usize, std::sync::Arc<[usize]>>,
     /// New blocks with no existing anchor, including possible duplicate
     /// records.
     pub births: BTreeMap<usize, Vec<usize>>,
@@ -196,11 +197,20 @@ pub fn lineage(revision: &Revision, draw: usize) -> Result<Lineage, Error> {
             pending.push((i, block));
         }
     }
+    let memberships = anchors
+        .iter()
+        .map(|(&block, ids)| {
+            (
+                block,
+                std::sync::Arc::<[usize]>::from_iter(ids.iter().copied()),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
     let mut attachments = BTreeMap::new();
     let mut births = BTreeMap::<usize, Vec<usize>>::new();
     for (i, block) in pending {
-        if let Some(ids) = anchors.get(&block) {
-            attachments.insert(i, ids.iter().copied().collect());
+        if let Some(ids) = memberships.get(&block) {
+            attachments.insert(i, std::sync::Arc::clone(ids));
         } else {
             births.entry(block).or_default().push(i);
         }

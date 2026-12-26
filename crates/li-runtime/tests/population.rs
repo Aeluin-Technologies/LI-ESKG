@@ -181,12 +181,20 @@ fn joins_splits_late_evidence_and_assignment_only_updates() -> Test {
     let first = lineage(&a, 0)?;
     assert_eq!(first.merges.len(), 1);
     assert!(first.splits.contains_key(&0));
-    assert_eq!(first.attachments.get(&3), Some(&vec![0, 1]));
+    assert_eq!(
+        first.attachments.get(&3).map(AsRef::as_ref),
+        Some([0, 1].as_slice())
+    );
     assert!(!first.attachments.contains_key(&4));
     assert!(!first.attachments.contains_key(&5));
     assert!(j.commit(a.clone()).is_err());
     owner.approvals.borrow_mut().insert(a.digest()?);
     let v = j.commit(a.clone())?.version;
+    owner.influence.set(false);
+    let count = invocations.get();
+    assert!(draft(&j, m.clone(), extraction, || true).is_err());
+    assert_eq!(invocations.get(), count);
+    owner.influence.set(true);
     let (retry, route) =
         draft(&j, m.clone(), || Err(Error::Invalid), || true)?;
     assert_eq!(route, Update::Replay);
@@ -227,7 +235,10 @@ fn joins_splits_late_evidence_and_assignment_only_updates() -> Test {
     assert_eq!(route, Update::Global);
     let last = lineage(&c, 0)?;
     assert!(last.merges.is_empty() && last.splits.is_empty());
-    assert_eq!(last.attachments.get(&504), Some(&vec![1]));
+    assert_eq!(
+        last.attachments.get(&504).map(AsRef::as_ref),
+        Some([1].as_slice())
+    );
     owner.approvals.borrow_mut().insert(c.digest()?);
     let now = j.commit(c.clone())?.version;
     let j = Journal::open(j.into_backend(), scope, &owner)?;

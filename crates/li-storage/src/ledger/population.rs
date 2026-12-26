@@ -197,6 +197,12 @@ impl<B: KvBackend, A: Authority> Journal<B, A> {
         let entry = self
             .authority
             .with_access(Access::History(&self.scope), || {
+                if key.kind() != Kind::Operation ||
+                    key.tenant() != self.scope.tenant() ||
+                    key.issuer() != self.scope.issuer()
+                {
+                    return Err(Error::Invalid);
+                }
                 let e = self
                     .store
                     .history()?

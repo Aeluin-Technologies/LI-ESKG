@@ -148,6 +148,16 @@ fn same_operation_rejects_substituted_uncertainty_and_cross_tenant_records()
     let original = fixture("alpha")?;
     gate.approved.borrow_mut().insert(original.digest()?);
     store.commit(original.clone())?;
+    for key in ["alpha", "missing"] {
+        let foreign_key = Ref::new(
+            "other",
+            scope()?.issuer().clone(),
+            Kind::Operation,
+            key,
+            "r1",
+        )?;
+        assert!(matches!(store.operation(&foreign_key), Err(Error::Invalid)));
+    }
     let mut edited = original.clone();
     edited.report.worlds.reverse();
     *edited
