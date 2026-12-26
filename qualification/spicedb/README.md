@@ -35,3 +35,29 @@ Changes are injected only at synchronous boundaries. Fully consistent reads
 alone cannot serialize external permission changes with production effects.
 The check does not qualify a distributed lease, deployed resources, live
 customer policy, or a production ESKG sink.
+
+## Outcome-blind exchange
+
+The second case uses a separate synthetic tenant and two cuts of one
+question at event time 10. Records 1 and 2 represent distinct anchors.
+Record 3 may match either or neither. Only its name changes in the second
+cut. No outcome, effect estimate, decision or accepted partition enters
+the plan. The BLAKE3 pins in `anchor.py` cover the original files
+`qualification/gol/contract.json` and `qualification/gol/identity.golt`.
+The consumer must verify the contract and source independently.
+
+Run `//:spicedb` with the staged schema. After each commit close and
+reopen SQLite with the same in-memory policy owner. Revoke the row read,
+influence and export grants separately at transfer. Restore each grant
+and check exact replay, no extra extraction and zero materializations.
+Only the two synthetic UTF-8 journal exports matching the independent
+SHA-256 pins are written to the test outputs as `anchor-{1,2}.json`.
+Never use this artifact path for customer records. A digest is neither
+an access grant nor proof of authorship. Reopening SQLite tests the
+journal boundary, not recovery of a lost authority process.
+
+The selectors in each pair score require the multimodal revision
+`1e8d1439d44f5cf9761755df051533c9179213fd` or its reviewed successor.
+The profile string alone does not distinguish earlier layouts.
+The composite energies are synthetic. Retain all three partitions in
+each cut, even when the most likely one changes. Do not combine cuts.

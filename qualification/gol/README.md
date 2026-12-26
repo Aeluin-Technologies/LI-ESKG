@@ -41,3 +41,34 @@ exchange. Production session authentication, policy distribution,
 multi-writer coordination, registry publication, permanent storage and
 network relationship checks require separate qualification. The consumer
 has no callback for adding evidence to the resolving question.
+
+## Ordered blocks for a complete private export
+
+The optional transport `li/identity-blocks/v1` uses the independent
+[li.archive@1.0.0.ProposalBlocks](archive.golt) record. Its payload is
+a manifest. Its subject is still the LI resolution question and its
+only permissible scientific kind is IdentityHypothesis, including when
+the source journal contains an approved local decision. The original
+definition and the new transport profile keep separate pins.
+
+Under the authorized export, serialize the **entire** original exchange.
+Seal its byte length, whole BLAKE3 digest and ordered sequence of BLAKE3
+references. Each reference occupies 64 lower-case hexadecimal characters.
+Use consecutive 16 KiB blocks, with only the final block possibly shorter.
+The event budget plus bounded framing permits at most 513 references.
+The GOL byte budget has not changed. The host must authorize the original
+manifest independently. A caller cannot substitute both blocks and hashes.
+Check every block under read authority and retain the result privately
+until release. Reject partial data, excess blocks, position changes,
+tampering and revocation without returning a prefix. A remote adapter must
+separately authenticate end-of-stream and fail on transport errors.
+
+The runtime differential uses all 4,140 partitions and 28 marginals of
+eight observations. The separate GOL/Cedar test uses 703 occurrences
+under one preauthorized resource. The three guard obligations cover the
+query, complete source view and seal. There is no per-row policy test here.
+The test gate rejects a changed root even at the same byte length and
+cardinality. It does not qualify a deployed profile, shared block store,
+streaming encoder or distributed revocation. Private memory still includes
+the original encoding and bounded reassembly buffer. The original journal,
+GOL root-count limits and JSON materialization limits remain in force.

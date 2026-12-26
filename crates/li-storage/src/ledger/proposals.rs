@@ -14,6 +14,7 @@
 
 #![deny(missing_docs)]
 
+pub mod blocks;
 mod codec;
 mod model;
 mod store;
@@ -164,6 +165,12 @@ pub struct ProposalJournal<B, A> {
 
 impl<B: KvBackend, A: Authority> ProposalJournal<B, A> {
     /// Recover only an authorized, contiguous private prefix.
+    ///
+    /// Requires [KvBackend::has_key_in_range] to exclude sparse events beyond
+    /// the head. This cannot detect a rollback of the complete namespace.
+    ///
+    /// # Errors
+    /// Refuse denied recovery, invalid history or an unavailable range probe.
     pub fn open(backend: B, scope: Ref, authority: A) -> Result<Self, Error> {
         if scope.kind() != Kind::Scope {
             return Err(Error::Invalid);

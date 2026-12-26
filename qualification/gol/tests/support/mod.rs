@@ -4,4 +4,4 @@ mod owner;
 mod science;
 
 pub(super) use owner::{Owner, Test, fixture, reference};
-pub(super) use science::{consume, contract};
+pub(super) use science::{consume, consume_blocks, contract};

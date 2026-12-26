@@ -57,6 +57,11 @@ pub(crate) fn resolve_identity(
         .admit(blake3::hash(spec.as_bytes()).to_hex().as_str(), &strategies)
         .map_err(|_| refused())?;
     let host = Host(owner);
+    let approval = if resume {
+        Some(host.approved_publication().ok_or_else(refused)?)
+    } else {
+        None
+    };
     let mut journal = ProposalJournal::open(
         &host,
         q.projection.generation.scope().clone(),
@@ -115,18 +120,25 @@ pub(crate) fn resolve_identity(
             additional,
         })
     };
-    let result = if resume {
+    let result = if let Some(expected) = approval {
         let (version, stored) =
             journal.operation(&operation).map_err(|_| refused())?;
-        let (factor, _) = q
+        let (factor, declaration) = q
             .projection
             .declarations
             .first_key_value()
             .ok_or_else(refused)?;
         if stored.question != q.question ||
             stored.generation != q.projection.generation ||
-            !stored.basis.dependencies.contains(factor)
+            !stored.basis.dependencies.contains(factor) ||
+            !stored.basis.dependencies.contains(&declaration.model)
         {
+            return Err(refused());
+        }
+        // The plan fixes the requested inputs. The publication also binds
+        // their realized projections, all alternatives and exact lineage.
+        let body = host::encode(stored).ok_or_else(refused)?;
+        if blake3::hash(body.as_bytes()) != expected {
             return Err(refused());
         }
         li_storage::CommitResult {

@@ -84,6 +84,7 @@ class Plan:
     beam: int | None = None
     block_weight: float = 0.0
     strategies: tuple[Strategy, ...] = ()
+    pool: Literal["pooled-llr/v1", "roster-llr/v2"] = "pooled-llr/v1"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -93,12 +94,15 @@ class Session:
     The host must authorize the closed history on recover/history, all
     dependencies for extract/publish/transfer, and the complete replacement
     at materialize. The replacement key includes tenant, view and operation.
+    For resume, supply the exact UTF-8 bytes approved at publish, selected
+    independently of the journal under this operation's current lease.
     """
 
     check: Callable[[str, str], bool]
     active: Callable[[Scope], bool]
     replace: Callable[[str, str], bool]
     features: Callable[[], Features] = tuple
+    publication: bytes | None = None
 
 
 class Authority(Protocol):
@@ -152,8 +156,12 @@ def _wire(plan: Plan) -> str:
         if train
         else None,
     )
+    # Preserve the historical request and model digest byte for byte.
+    legacy = plan.pool == "pooled-llr/v1"
+    pool_fields: dict[str, str] = {} if legacy else {"pool": plan.pool}
+    model_params = params if legacy else (*params, plan.pool)
     params_digest = sha256(
-        json.dumps(params, allow_nan=False).encode()
+        json.dumps(model_params, allow_nan=False).encode()
     ).hexdigest()
     roster = [(r.id, r.source, r.content_hash.hex()) for r in plan.roster]
     return json.dumps(
@@ -183,6 +191,7 @@ def _wire(plan: Plan) -> str:
             "contest": plan.contest,
             "beam": plan.beam,
             "block_weight": plan.block_weight,
+            **pool_fields,
         },
         allow_nan=False,
     )
@@ -196,6 +205,10 @@ class _Host:
     extract: Callable[[Plan], tuple[Record, ...]]
 
     rows: tuple[Record, ...] = ()
+
+    def approved_publication(self) -> bytes | None:
+        """Provide the immutable host decision without reading SQLite."""
+        return self.session.publication
 
     def features(self) -> str:
         if not self.plan.strategies:
@@ -256,6 +269,14 @@ class _Host:
         if not isinstance(value, bytes):
             raise Refused("storage")
         return value
+
+    def has_key_in_range(self, first: bytes, end: bytes) -> bool:
+        """Probe one scoped primary-key interval without reading payloads."""
+        row = self.db.execute(
+            "SELECT 1 FROM li_proposals WHERE k >= ? AND k < ? LIMIT 1",
+            (first, end),
+        ).fetchone()
+        return row is not None
 
     def write(self, records: list[tuple[bytes, bytes]]) -> None:
         if self.db.in_transaction:
@@ -337,7 +358,11 @@ def _run(
     Reuse an operation only for a byte-equivalent frozen plan and projection.
     """
     try:
-        if db.in_transaction or not 1 <= len(plan.roster) <= 256:
+        # A custom row factory may translate an existing row into None,
+        # hiding an event or its head during recovery.
+        if db.row_factory is not None or db.in_transaction:
+            raise Refused("storage")
+        if not 1 <= len(plan.roster) <= 256:
             raise Refused("admission")
         with authority.hold(plan) as lease:
             host = _Host(db, lease, plan, extract)

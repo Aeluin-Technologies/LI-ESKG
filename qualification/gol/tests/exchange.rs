@@ -131,3 +131,72 @@ fn scientific_read_preserves_exchange_and_refuses_promotion_or_write_down()
     .ok_or("missing exchange")??;
     Ok(())
 }
+
+#[test]
+fn archive_read_requires_the_complete_preapproved_sequence() -> Test {
+    use li_storage::ledger::proposals::blocks::{BLOCK_BYTES, Manifest};
+    use support::consume_blocks;
+    let owner = Owner::broad()?;
+    let p = owner.proposal();
+    let mut log = ProposalJournal::open(
+        MemoryKvBackend::new(),
+        p.generation.scope().clone(),
+        &owner,
+    )?;
+    let version = log.commit(p.clone())?.version;
+    log.export(&p.question, 1, version, |view| -> Test {
+        let bytes = li_storage::postcard_adapter::serialize(&view)?;
+        assert!(bytes.len() > 32_600);
+        let kind = contract("IdentityHypothesis")?;
+        assert!(
+            consume(&view, &owner, &kind, Classification::Restricted, None)
+                .is_err()
+        );
+        let approved = Manifest::seal(&bytes)?;
+        let parts = || bytes.chunks(BLOCK_BYTES);
+        assert_eq!(consume_blocks(&owner, &approved, parts(), None)?, bytes);
+        let denied = Cell::new(false);
+        let unread = parts().inspect(|_| denied.set(true));
+        assert!(
+            consume_blocks(&owner, &approved, unread, Some(Stage::Read))
+                .is_err()
+        );
+        assert!(!denied.get());
+        assert!(
+            consume_blocks(&owner, &approved, parts(), Some(Stage::Release))
+                .is_err()
+        );
+        assert!(
+            consume_blocks(&owner, &approved, parts().skip(1), None).is_err()
+        );
+        assert!(
+            consume_blocks(&owner, &approved, parts().rev(), None).is_err()
+        );
+        let mut substituted = p.clone();
+        *substituted
+            .basis
+            .evidence
+            .last_mut()
+            .ok_or("missing root")? =
+            reference("tenantA", Kind::Root, "independent-source-700")?;
+        let altered = li_storage::postcard_adapter::serialize(
+            &li_storage::ledger::proposals::Exchange {
+                proposal: &substituted,
+                ..view
+            },
+        )?;
+        assert_eq!(altered.len(), bytes.len());
+        assert!(
+            consume_blocks(
+                &owner,
+                &Manifest::seal(&altered)?,
+                altered.chunks(BLOCK_BYTES),
+                None
+            )
+            .is_err()
+        );
+        Ok(())
+    })?
+    .ok_or("missing exchange")??;
+    Ok(())
+}

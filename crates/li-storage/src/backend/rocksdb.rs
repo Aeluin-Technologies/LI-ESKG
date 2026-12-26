@@ -52,6 +52,29 @@ impl KvBackend for RocksDbBackend {
         })
     }
 
+    fn has_key_in_range(
+        &self,
+        cf: ColumnFamily,
+        first: &[u8],
+        end: &[u8],
+    ) -> Result<bool, StorageError> {
+        if first >= end {
+            return Ok(false);
+        }
+        let handle = self
+            .db
+            .cf_handle(cf.as_str())
+            .ok_or(StorageError::BackendError("Column family not found"))?;
+        let mut options = rocksdb::ReadOptions::default();
+        options.set_iterate_upper_bound(end.to_vec());
+        let mut probe = self.db.raw_iterator_cf_opt(&handle, options);
+        probe.seek(first);
+        probe.status().map_err(|_| {
+            StorageError::BackendError("RocksDB range probe failed")
+        })?;
+        Ok(probe.valid())
+    }
+
     fn prefix_scan(
         &self,
         cf: ColumnFamily,

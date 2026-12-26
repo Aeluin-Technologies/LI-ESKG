@@ -75,7 +75,7 @@ qualification_test(
         "providers/splink/src/**/*.py",
         "providers/splink/integration/**/*.py",
         "providers/splink/uv.lock",
-        "qualification/spicedb/check.py",
+        "qualification/spicedb/*.py",
     ]) + glob(["gol-source/schema.zed"], allow_empty = True),
     runner = "build/qualify.sh",
     timeout = "long",

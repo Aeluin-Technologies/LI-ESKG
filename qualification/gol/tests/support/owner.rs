@@ -142,6 +142,7 @@ fn allows(set: &PolicySet, right: Right) -> Test<bool> {
 
 pub(crate) struct Owner {
     pub(super) approved: Proposal,
+    pub(super) expected_roots: u32,
     current: RefCell<PolicySet>,
 }
 
@@ -152,8 +153,32 @@ impl Owner {
         }
         Ok(Self {
             approved: approved.clone(),
+            expected_roots: 4,
             current: RefCell::new(policies(None)?),
         })
+    }
+
+    /// Independently provision the broad view, never from a presented cut.
+    pub(crate) fn broad() -> Test<Self> {
+        let mut approved = fixture()?;
+        approved.basis.evidence = (0..700)
+            .map(|i| {
+                reference(
+                    "tenantA",
+                    Kind::Root,
+                    &format!("independent-source-{i}"),
+                )
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            approved,
+            expected_roots: 703,
+            current: RefCell::new(policies(None)?),
+        })
+    }
+
+    pub(crate) fn proposal(&self) -> Proposal {
+        self.approved.clone()
     }
 
     pub(crate) fn revoke(&self, deny: Option<Right>) -> Test {
