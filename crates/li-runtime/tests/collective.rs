@@ -427,3 +427,52 @@ fn malformed_lineage_and_incompatible_roster_leave_no_marker()
     }
     Ok(())
 }
+
+#[test]
+fn owned_lane_keeps_credit_through_timeout_and_running_cancel()
+-> Result<(), Error> {
+    let (tx, entered) = mpsc::sync_channel(1);
+    let (resume, rx) = mpsc::sync_channel(1);
+    let provider = Pair {
+        block: Some((tx, std::sync::Mutex::new(rx))),
+        ..Default::default()
+    };
+    let p = input("1")?;
+    let lane = li_runtime::sealed::collective::in_memory(
+        p.clone(),
+        BTreeMap::from([(ID, Box::new(provider) as Box<dyn FactorProvider>)]),
+        Limits {
+            slots: 1,
+            admission: Budget {
+                proposals: 8,
+                labels: 8,
+                cells: 4,
+                tensor_bytes: 36,
+            },
+            work: 1000,
+        },
+        Private,
+    )?;
+    let op = lane.submit_batch(batch(&p, 1)?)?;
+    entered.recv_timeout(WAIT)?;
+    assert_eq!(
+        lane.await_result(&op, Duration::ZERO),
+        Err(Failure::Timeout)
+    );
+    lane.cancel(&op)?;
+    assert!(matches!(
+        lane.submit_batch(batch(&p, 2)?),
+        Err(Failure::Capacity)
+    ));
+    resume.send(())?;
+    assert_eq!(lane.await_result(&op, WAIT), Err(Failure::Cancelled));
+    let next = lane.submit_batch(batch(&p, 2)?)?;
+    entered.recv_timeout(WAIT)?;
+    assert_eq!(
+        lane.await_result(&next, Duration::ZERO),
+        Err(Failure::Timeout)
+    );
+    resume.send(())?;
+    assert_eq!(lane.await_result(&next, WAIT)?.len(), 2);
+    Ok(())
+}

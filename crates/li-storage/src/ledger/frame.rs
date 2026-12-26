@@ -4,11 +4,17 @@
 //! an independent authenticated anchor and an exclusively owned incarnation.
 //! It authorizes the full scope and evidence before open and every retry.
 //! Only L/2.2 retains marginal results. No automatic migration,
-//! distributed writers, host dispatch or reconciliation.
+//! distributed writers or host dispatch. Tail confirmation is owner-only.
 //! The digest authenticates history only relative to the trusted anchor.
 
 mod codec;
 mod history;
+mod recovery;
+pub use recovery::{
+    Inspection, TailAuthority, inspect_import, reconcile_tail,
+};
+#[cfg(test)]
+mod interruption;
 mod resolution;
 use std::fs::File;
 use std::io::{Read, Seek, Write};
@@ -145,6 +151,24 @@ pub trait AnchorStore {
     /// Refuse a missing or unverifiable anchor.
     fn load(&self, scope: &Ref) -> Result<Anchor, FrameError>;
 
+    /// Optional L/2.2 intent retention under the same private owner fence.
+    /// The default retains nothing. Retention never authorizes recovery.
+    /// Opting in requires durable binding of both complete heads, canonical
+    /// bytes and current request context. A writer claim or advancement
+    /// invalidates every earlier proposal. Keep frame data private.
+    ///
+    /// # Errors
+    /// Reject conflicting or expired intent and uncertain retention. The
+    /// journal remains untouched and the handle stays fenced on error.
+    fn retain_proposal(
+        &mut self,
+        _current: &Anchor,
+        _proposed: &Anchor,
+        _frame: &[u8],
+    ) -> Result<(), FrameError> {
+        Ok(())
+    }
+
     /// Atomically compare every field, then durably install the successor.
     ///
     /// # Errors
@@ -157,7 +181,8 @@ pub trait AnchorStore {
 }
 
 /// Locked local acceptance log. A failed write fences the handle. Any
-/// unacknowledged tail requires owner reconciliation outside this API.
+/// unacknowledged tail requires independent owner approval via
+/// [reconcile_tail] for L/2.2. Other profiles stay quarantined.
 pub struct FileJournal<A> {
     file: File,
     owner: A,
@@ -216,17 +241,9 @@ impl<A: AnchorStore> FileJournal<A> {
         generation: Option<Generation>,
         mut owner: A,
         limits: Limits,
-        mut history: Option<&mut History>,
+        history: Option<&mut History>,
     ) -> Result<Self, FrameError> {
         file.try_lock().map_err(|_| FrameError::File)?;
-        let metadata = file.metadata()?;
-        if !metadata.is_file() ||
-            limits.bytes == 0 ||
-            metadata.len() > limits.bytes ||
-            limits.members > codec::MAX_MEMBERS
-        {
-            return Err(FrameError::Limit);
-        }
         let trusted = owner.load(&scope)?;
         if trusted.scope != scope ||
             trusted.generation != generation ||
@@ -234,54 +251,8 @@ impl<A: AnchorStore> FileJournal<A> {
         {
             return Err(FrameError::Untrusted);
         }
-        if usize::try_from(trusted.sequence).map_err(|_| FrameError::Limit)? >
-            limits.records
-        {
-            return Err(FrameError::Limit);
-        }
-        let mut cursor = Anchor::initial(scope.clone(), trusted.incarnation)?;
-        cursor.generation = generation;
-        cursor.resolutions = history.is_some();
-        let mut journal =
-            LocalJournal::new(scope, limits.records, limits.members)?;
-        file.rewind()?;
-        let mut source = Read::take(&mut file, metadata.len());
-        for _ in 0..trusted.sequence {
-            let (record, phase, next) = codec::decode(
-                &mut source,
-                &cursor,
-                trusted.epoch,
-                limits.members,
-            )?;
-            let result = if let Some(state) = history.as_deref() {
-                state.prepare(&journal, &journal.head(), &record, &phase)?
-            } else {
-                journal.prepare(
-                    &journal.head(),
-                    &record.operation,
-                    &record.generation,
-                    &record.members,
-                )?
-            };
-            if result.replayed || result.version != record.version {
-                return Err(FrameError::Invalid);
-            }
-            if let Some(state) = history.as_deref_mut() {
-                state.publish(&mut journal, record, phase);
-            } else {
-                journal.publish(record);
-            }
-            cursor = next;
-        }
-        if !super::checks::at_anchor(
-            cursor.sequence,
-            trusted.sequence,
-            source.limit(),
-            file.read(&mut [0])? != 0,
-            cursor.digest == trusted.digest,
-        ) {
-            return Err(FrameError::Untrusted);
-        }
+        let (journal, length) =
+            replay(&mut file, &trusted, limits, history, None)?;
         let anchor = Anchor {
             epoch: trusted.epoch.checked_add(1).ok_or(FrameError::Limit)?,
             ..trusted.clone()
@@ -292,7 +263,7 @@ impl<A: AnchorStore> FileJournal<A> {
             owner,
             anchor,
             journal,
-            length: metadata.len(),
+            length,
             max_bytes: limits.bytes,
             fenced: false,
         })
@@ -369,11 +340,98 @@ impl<A: AnchorStore> FileJournal<A> {
             ..self.anchor.clone()
         };
         self.fenced = true;
+        if self.anchor.resolutions {
+            self.owner.retain_proposal(&self.anchor, &next, &frame)?;
+        }
+        #[cfg(test)]
+        interruption::visit(0);
         self.file.write_all(&frame)?;
+        #[cfg(test)]
+        interruption::visit(1);
         self.file.sync_all()?;
+        #[cfg(test)]
+        interruption::visit(2);
         self.owner.advance(&self.anchor, &next)?;
+        #[cfg(test)]
+        interruption::visit(3);
         self.length = length;
         self.anchor = next;
         Ok(())
     }
+}
+
+// The caller owns the exclusive lock and binds the profile to the anchor.
+fn replay(
+    file: &mut File,
+    trusted: &Anchor,
+    limits: Limits,
+    mut history: Option<&mut History>,
+    acknowledged: Option<&Anchor>,
+) -> Result<(LocalJournal, u64), FrameError> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() ||
+        limits.bytes == 0 ||
+        metadata.len() > limits.bytes ||
+        limits.members > codec::MAX_MEMBERS
+    {
+        return Err(FrameError::Limit);
+    }
+    if usize::try_from(trusted.sequence).map_err(|_| FrameError::Limit)? >
+        limits.records
+    {
+        return Err(FrameError::Limit);
+    }
+    let scope = trusted.scope.clone();
+    let mut cursor = Anchor::initial(scope.clone(), trusted.incarnation)?;
+    cursor.generation = trusted.generation.clone();
+    cursor.resolutions = history.is_some();
+    let mut journal =
+        LocalJournal::new(scope, limits.records, limits.members)?;
+    file.rewind()?;
+    let mut source = Read::take(&mut *file, metadata.len());
+    for _ in 0..trusted.sequence {
+        let (record, phase, next) = codec::decode(
+            &mut source,
+            &cursor,
+            trusted.epoch,
+            limits.members,
+        )?;
+        if let Some(head) = acknowledged &&
+            next.sequence == trusted.sequence &&
+            (cursor.sequence != head.sequence ||
+                cursor.digest != head.digest ||
+                next.epoch != head.epoch)
+        {
+            return Err(FrameError::Untrusted);
+        }
+        let result = if let Some(state) = history.as_deref() {
+            state.prepare(&journal, &journal.head(), &record, &phase)?
+        } else {
+            journal.prepare(
+                &journal.head(),
+                &record.operation,
+                &record.generation,
+                &record.members,
+            )?
+        };
+        if result.replayed || result.version != record.version {
+            return Err(FrameError::Invalid);
+        }
+        if let Some(state) = history.as_deref_mut() {
+            state.publish(&mut journal, record, phase);
+        } else {
+            journal.publish(record);
+        }
+        cursor = next;
+    }
+    if !super::checks::at_anchor(
+        cursor.sequence,
+        trusted.sequence,
+        source.limit(),
+        file.read(&mut [0])? != 0,
+        cursor.digest == trusted.digest,
+    ) {
+        return Err(FrameError::Untrusted);
+    }
+    Ok((journal, metadata.len()))
 }

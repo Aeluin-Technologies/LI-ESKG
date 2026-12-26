@@ -15,14 +15,15 @@ verus --edition=2024 proof.rs --output-json | jq -es '
     .["func-details"] as $functions |
     .["verification-results"] |
     .success and .["is-verifying-entire-crate"] and
-    .verified == 15 and .errors == 0 and
-    all(["checks::visible", "administrative_supersession", "checks::issued", "checks::unissued", "checks::follows",
+    .verified == 17 and .errors == 0 and
+    all(["checks::reconciled_epoch", "successor_fences_old_writer",
+         "checks::visible", "administrative_supersession", "checks::issued", "checks::unissued", "checks::follows",
          "checks::supports", "checks::at_anchor", "all_time_issuance",
          "replay_frontier", "merge_cannot_support_itself",
          "reversal_is_not_fresh", "confirmed_head_is_exact",
          "replay_step_is_monotone"][]; . as $name | $functions | has("proof::" + $name))
 ' >/dev/null
-echo '15 Verus obligations verified'
+echo '17 Verus obligations verified'
 
 scratch=$(mktemp -d)
 trap 'rm -f "$scratch/proof.rs" "$scratch/checks.rs" "$scratch/result.json" "$scratch/diagnostics"; rmdir "$scratch"' EXIT
@@ -37,7 +38,7 @@ reject_mutation() {
     if ! jq -es 'if length != 1 then error("expected one report") else .[0] end |
         .["verification-results"] | .success == false and
         .["encountered-vir-error"] == false and .errors == 1 and
-        .verified == 14' "$scratch/result.json" >/dev/null ||
+        .verified == 16' "$scratch/result.json" >/dev/null ||
         ! grep -q 'postcondition not satisfied' "$scratch/diagnostics"; then
         cat "$scratch/diagnostics" >&2
         exit 1
@@ -50,3 +51,4 @@ reject_mutation self-support 's/^    merge != association && (current || staged)
 reject_mutation epoch 's/^        epoch <= ceiling$/        true/'
 reject_mutation digest 's/^    observed == trusted && remaining == 0 && !extra && digest$/    observed == trusted \&\& remaining == 0 \&\& !extra/'
 reject_mutation overlap 's/^        Some(close) => begin <= cut .*cut < close,$/        Some(close) => begin <= cut \&\& cut <= close,/'
+reject_mutation gap 's/if sequence.checked_add(1) == Some(proposed)/if sequence.checked_add(2) == Some(proposed)/'

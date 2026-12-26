@@ -1,4 +1,5 @@
 //! Single-owner in-memory fixture for the native bounded lane.
+pub(crate) mod collective;
 
 use crate::errors::{
     QueueFullError, ResolutionError, ResolverClosedError, value_error,

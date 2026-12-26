@@ -779,3 +779,31 @@ fn historical_membership_matches_independent_cut_ranges() {
         }
     }
 }
+
+#[test]
+fn reconciliation_matches_widened_successor_only_for_current_writer() {
+    let ids = [0, 1, 2, u64::MAX - 1, u64::MAX];
+    for sequence in ids {
+        for proposed in ids {
+            for epoch in ids {
+                for writer in ids {
+                    let expected = if u128::from(sequence) + 1 ==
+                        u128::from(proposed) &&
+                        writer == epoch &&
+                        writer > 0
+                    {
+                        u64::try_from(u128::from(writer) + 1).ok()
+                    } else {
+                        None
+                    };
+                    assert_eq!(
+                        checks::reconciled_epoch(
+                            sequence, proposed, epoch, writer
+                        ),
+                        expected
+                    );
+                }
+            }
+        }
+    }
+}

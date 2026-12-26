@@ -7,8 +7,11 @@
 
 #![deny(missing_docs)]
 
+mod ancestry;
+
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use ancestry::admit_with_ancestry;
 use li_core::scoped::{Generation, Kind, Ref};
 use li_core::{ProviderArtifact, ProviderId};
 use thiserror::Error;
@@ -373,7 +376,10 @@ impl Projection {
             for root in &declaration.roots {
                 let original =
                     self.origins.get(root).ok_or(AdmissionError::Lineage)?;
-                if !consumed.insert(original) {
+                if !crate::checks::independent(
+                    !consumed.insert(original),
+                    false,
+                ) {
                     return Err(AdmissionError::Lineage);
                 }
             }
@@ -392,6 +398,8 @@ fn live(check: &impl Fn() -> bool) -> Result<(), AdmissionError> {
 
 /// Validate a complete batch, collect canonical proposals, size every tensor,
 /// then emit and revalidate. No partial model escapes on failure.
+/// This flat path trusts the host to exclude feedback and verify ancestry.
+/// Use [admit_with_ancestry] to validate attested predecessor lists locally.
 /// The host must fence publication separately and confine provider execution.
 pub fn admit(
     mut projection: Projection,
