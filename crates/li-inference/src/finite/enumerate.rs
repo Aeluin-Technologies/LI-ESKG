@@ -192,8 +192,7 @@ impl<'a> Table<'a> {
             .zip(self.factor.table.cardinalities())
             .try_fold(0usize, |n, (&axis, &k)| {
                 let value = *state.get(axis).ok_or(SolveError::Invalid)?;
-                n.checked_mul(usize::from(k))
-                    .and_then(|n| n.checked_add(value))
+                li_factors::row_step(n, usize::from(k), value)
                     .ok_or(SolveError::Invalid)
             })
     }

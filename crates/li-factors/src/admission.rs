@@ -373,7 +373,10 @@ impl Projection {
             for root in &declaration.roots {
                 let original =
                     self.origins.get(root).ok_or(AdmissionError::Lineage)?;
-                if !consumed.insert(original) {
+                if !crate::checks::independent(
+                    !consumed.insert(original),
+                    false,
+                ) {
                     return Err(AdmissionError::Lineage);
                 }
             }

@@ -387,3 +387,21 @@ fn structural_validation_is_available_before_journal_acceptance()
     assert_eq!(projection.validate(), Err(AdmissionError::Lineage));
     Ok(())
 }
+
+#[test]
+fn table_offset_matches_widened_oracle_and_never_wraps() {
+    use li_factors::row_step;
+    for prefix in [0, 1, 2, usize::MAX / 2, usize::MAX - 1, usize::MAX] {
+        for width in [0, 1, 2, 3, usize::from(u16::MAX), usize::MAX] {
+            for digit in [0, 1, width.saturating_sub(1), width, usize::MAX] {
+                let exact = prefix as u128 * width as u128 + digit as u128;
+                let expected = if digit < width {
+                    usize::try_from(exact).ok()
+                } else {
+                    None
+                };
+                assert_eq!(row_step(prefix, width, digit), expected);
+            }
+        }
+    }
+}
