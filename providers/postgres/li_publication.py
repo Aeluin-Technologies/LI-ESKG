@@ -175,6 +175,7 @@ class Publisher:
 
                 def check(phase: str, payload: str) -> bool:
                     nonlocal reviewed
+                    reviewed = None
                     fence.validate(db)
                     if host.check(phase, payload) is not True:
                         return False
@@ -191,9 +192,11 @@ class Publisher:
                     return True
 
                 def apply(operation: str, timeline: str) -> bool:
-                    if operation != plan.operation or reviewed is None:
+                    nonlocal reviewed
+                    authorization, reviewed = reviewed, None
+                    if operation != plan.operation or authorization is None:
                         return False
-                    request.publish(db, fence, reviewed, timeline.encode())
+                    request.publish(db, fence, authorization, timeline.encode())
                     return True
 
                 yield Session(check, host.active, apply, host.features, prior)

@@ -41,7 +41,7 @@ class Durable(unittest.TestCase):
             spice.provision(plan)
             file = Path(home) / "journal.sqlite"
 
-            def fresh() -> Publisher:
+            def fresh(plan: Plan = plan) -> Publisher:
                 owner = Owner(spice, plan)
 
                 @contextmanager
@@ -138,6 +138,18 @@ class Durable(unittest.TestCase):
                 self.fail("stale publication")
             self.assertTrue(attempted)
             self.assertEqual(count("li_effect"), 1)
+            other = replace(plan, tenant="t2")
+            spice.provision(other)
+            with fresh(other).hold(other) as lease:
+                self.assertIsNone(lease.publication)
+            with closing(sqlite3.connect(Path(home) / "other.sqlite")) as db:
+                resolve(
+                    db, fresh(other), other, Owner(spice, other).extract, deliver=True
+                )
+                with self.assertRaises(Refused):
+                    resume(db, fresh(), plan, deliver=True)
+            self.assertEqual(count("li_visible"), 2)
+            self.assertEqual(count("li_approval"), 2)
             grant = next(g for g in Owner(spice, plan).grants if g.name == "influence")
             ctx = get_context("spawn")
             ready = ctx.Event()
@@ -154,6 +166,9 @@ class Durable(unittest.TestCase):
             self.assertFalse(spice.has(plan.tenant, grant))
             with closing(sqlite3.connect(file)) as db, self.assertRaises(Refused):
                 resume(db, fresh(), plan, deliver=True)
+            with closing(sqlite3.connect(Path(home) / "other.sqlite")) as db:
+                resume(db, fresh(other), other, deliver=True)
+            self.assertEqual(count("li_effect"), 2)
             with connect() as writer, self.assertRaises(TimeoutError):
                 revoke(writer, lambda: (_ for _ in ()).throw(TimeoutError()))
             with connect() as reader, self.assertRaises(Refused):
