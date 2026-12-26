@@ -1,0 +1,30 @@
+[build-system]
+requires = ["uv_build==0.13.10"]
+build-backend = "uv_build"
+
+[project]
+name = "li-splink"
+version = "0.1.0"
+description = "Bounded structured pair evidence for LI-ESKG"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "splink==5.0.0",
+    "duckdb==2.0.0",
+    "sqlglot==30.41.0",
+    "pyarrow==27.0.0",
+]
+
+[dependency-groups]
+dev = ["pyright==1.1.408"]
+
+[tool.ruff]
+line-length = 80
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pyright]
+include = ["src", "tests"]
+extraPaths = ["src"]
+stubPath = "../../python"
+typeCheckingMode = "strict"
