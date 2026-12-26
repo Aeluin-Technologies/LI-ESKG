@@ -80,7 +80,7 @@ pub struct Lane<G: Fence> {
     gate: Arc<G>,
     jobs: Option<Sender<Arc<Job>>>,
     worker: Option<JoinHandle<()>>,
-    reservations: Mutex<Reservations>,
+    reservations: Arc<Mutex<Reservations>>,
 }
 
 impl<G: Fence> Lane<G> {
@@ -108,6 +108,11 @@ impl<G: Fence> Lane<G> {
         let gate = Arc::new(gate);
         let auth = gate.clone();
         let (jobs, pending) = bounded::<Arc<Job>>(limit);
+        let reservations = Arc::new(Mutex::new(Reservations {
+            last: 0,
+            outstanding,
+        }));
+        let active = reservations.clone();
         let worker = thread::Builder::new()
             .spawn(move || {
                 let mut healthy = true;
@@ -136,16 +141,31 @@ impl<G: Fence> Lane<G> {
                             if job.cancel.requested() {
                                 return Err(Failure::Cancelled);
                             }
-                            reply.route(&job.batch, &mut output)
+                            reply.route(&job.batch, &mut output)?;
+                            auth.with_access(&job.batch, || ())
+                                .ok_or(Failure::Denied)
                         }),
                     )
                     .unwrap_or_else(|_| {
                         healthy = false;
                         Err(Failure::Provider)
                     });
-                    if let Ok(mut slot) = job.slot.lock() {
-                        slot.outcome = result;
-                        slot.output = output;
+                    if let Ok(mut state) = active.lock()
+                        && let Ok(mut slot) = job.slot.lock()
+                    {
+                        // A denied operation is terminal even after reauthorization.
+                        // Retain its credit until the provider has settled.
+                        if slot.outcome == Err(Failure::Denied)
+                            || result == Err(Failure::Denied)
+                        {
+                            slot.outcome = Err(Failure::Denied);
+                            state
+                                .outstanding
+                                .retain(|other| !Arc::ptr_eq(other, &job));
+                        } else {
+                            slot.outcome = result;
+                            slot.output = output;
+                        }
                         slot.status = Status::Ready;
                         job.ready.notify_all();
                     }
@@ -159,10 +179,7 @@ impl<G: Fence> Lane<G> {
             gate,
             jobs: Some(jobs),
             worker: Some(worker),
-            reservations: Mutex::new(Reservations {
-                last: 0,
-                outstanding,
-            }),
+            reservations,
         })
     }
 
@@ -184,10 +201,10 @@ impl<G: Fence> Lane<G> {
                 outcome: Ok(()),
             }),
         });
+        let mut state =
+            self.reservations.lock().map_err(|_| Failure::Closed)?;
         self.gate
             .with_access(&job.batch, || {
-                let mut state =
-                    self.reservations.lock().map_err(|_| Failure::Closed)?;
                 if job.batch.operation.get() <= state.last {
                     return Err(Failure::Stale);
                 }
@@ -227,18 +244,35 @@ impl<G: Fence> Lane<G> {
         if job.batch.generation() != &self.generation {
             return Err(Failure::Denied);
         }
-        self.gate
-            .with_access(&job.batch, || {
-                let mut state =
-                    self.reservations.lock().map_err(|_| Failure::Closed)?;
-                let index = state
-                    .outstanding
-                    .iter()
-                    .position(|j| Arc::ptr_eq(j, &job))
-                    .ok_or(Failure::Denied)?;
-                action(&mut state, index, &job)
-            })
-            .ok_or(Failure::Denied)?
+        // Serialize fence decisions and terminal disposal. A second waiter
+        // cannot win a new allow between a denial and invalidation.
+        let mut state =
+            self.reservations.lock().map_err(|_| Failure::Closed)?;
+        let index = state
+            .outstanding
+            .iter()
+            .position(|other| Arc::ptr_eq(other, &job))
+            .ok_or(Failure::Denied)?;
+        if job.slot.lock().map_err(|_| Failure::Closed)?.outcome
+            == Err(Failure::Denied)
+        {
+            return Err(Failure::Denied);
+        }
+        if let Some(result) = self
+            .gate
+            .with_access(&job.batch, || action(&mut state, index, &job))
+        {
+            return result;
+        }
+        job.cancel.request();
+        let mut slot = job.slot.lock().map_err(|_| Failure::Closed)?;
+        slot.outcome = Err(Failure::Denied);
+        slot.output = Vec::new();
+        if slot.status == Status::Ready {
+            state.outstanding.swap_remove(index);
+        }
+        job.ready.notify_all();
+        Err(Failure::Denied)
     }
 
     /// Inspect only an authorized, outstanding operation.
@@ -267,7 +301,9 @@ impl<G: Fence> Lane<G> {
         let slot = job.slot.lock().map_err(|_| Failure::Closed)?;
         let (slot, _) = job
             .ready
-            .wait_timeout_while(slot, timeout, |s| s.status != Status::Ready)
+            .wait_timeout_while(slot, timeout, |s| {
+                s.status != Status::Ready && s.outcome != Err(Failure::Denied)
+            })
             .map_err(|_| Failure::Closed)?;
         let ready = slot.status == Status::Ready;
         drop(slot);
@@ -288,7 +324,7 @@ impl<G: Fence> Lane<G> {
 
 impl<G: Fence> Drop for Lane<G> {
     fn drop(&mut self) {
-        if let Ok(state) = self.reservations.get_mut() {
+        if let Ok(state) = self.reservations.lock() {
             for job in &state.outstanding {
                 job.cancel.request();
             }
