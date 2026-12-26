@@ -84,6 +84,7 @@ class Plan:
     beam: int | None = None
     block_weight: float = 0.0
     strategies: tuple[Strategy, ...] = ()
+    pool: Literal["pooled-llr/v1", "roster-llr/v2"] = "pooled-llr/v1"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -152,8 +153,12 @@ def _wire(plan: Plan) -> str:
         if train
         else None,
     )
+    # Preserve the historical request and model digest byte for byte.
+    legacy = plan.pool == "pooled-llr/v1"
+    pool_fields: dict[str, str] = {} if legacy else {"pool": plan.pool}
+    model_params = params if legacy else (*params, plan.pool)
     params_digest = sha256(
-        json.dumps(params, allow_nan=False).encode()
+        json.dumps(model_params, allow_nan=False).encode()
     ).hexdigest()
     roster = [(r.id, r.source, r.content_hash.hex()) for r in plan.roster]
     return json.dumps(
@@ -183,6 +188,7 @@ def _wire(plan: Plan) -> str:
             "contest": plan.contest,
             "beam": plan.beam,
             "block_weight": plan.block_weight,
+            **pool_fields,
         },
         allow_nan=False,
     )

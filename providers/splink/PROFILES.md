@@ -165,3 +165,27 @@ Supplemental edges may have a different selection mechanism and error
 distribution. Validate calibration on that support before using the scores
 as evidence. A row pair missing all comparisons retains the model prior,
 which contributes zero after removal of prior log odds.
+
+## Joint energy on a fixed roster
+
+The bridge keeps `Plan.pool="pooled-llr/v1"` as the default. Its divisor is
+the realized number of distinct scored pairs, floored at one. With two
+distinct anchors A and B, a third observation C and a uniform block prior,
+an AC likelihood ratio of four gives AC mass 2/3. Adding a neutral BC score
+changes that mass to 1/2 by halving the AC log contribution.
+
+Opting into `Plan.pool="roster-llr/v2"` requires a separately authorized
+model and operation. Rust requires both `ROSTER_FACTOR` and `ROSTER_MODEL`.
+For n observations the divisor is D = max(1, n(n−1)/2), including pairs
+excluded by constraints. Each unique candidate contributes its prior-removed
+log odds divided by D when its endpoints share a block. Total coefficient
+weight is at most one. Sparse retrieval therefore gives less weight to the
+scores. This composite law requires its own calibration assessment.
+
+With fixed observations, model, frequencies, constraints and prior, adding
+an exactly zero log contribution leaves every world weight and hence every
+exact marginal unchanged. The journal still records the edge and selectors.
+No tolerance turns a small score into zero. Extra work and numerical checks
+can still cause refusal. This claim assumes successful exact inference and
+does not extend to changes of roster or approximate support. Resume requires
+the original plan. Existing revisions are never migrated.

@@ -143,6 +143,22 @@ class Bridge(unittest.TestCase):
                     ),
                 )
 
+    def test_resume_requires_the_historical_pool(self) -> None:
+        legacy = example()
+        fixed = replace(legacy, pool="roster-llr/v2")
+        for plan, changed in ((legacy, fixed), (fixed, legacy)):
+            owner = Authority()
+            with closing(sqlite3.connect(":memory:")) as db:
+                first = resolve(db, owner, plan, owner.extract)
+                self.assertIn(plan.pool, first.exchange)
+                with self.assertRaises(Refused):
+                    resume(db, owner, changed, deliver=True)
+                self.assertEqual(
+                    resume(db, owner, plan).exchange, first.exchange
+                )
+                self.assertEqual(owner.calls, 1)
+                self.assertFalse(owner.effects)
+
     def test_outbox_does_not_depend_on_rerunning_splink(self) -> None:
         owner, plan = Authority(), replace(example(), accepted=(0, 0, 1))
         with closing(sqlite3.connect(":memory:")) as db:

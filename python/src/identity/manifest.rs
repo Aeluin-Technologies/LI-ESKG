@@ -8,7 +8,7 @@ use li_core::scoped::{
 use li_core::{ProviderArtifact, ProviderId, SchemaId};
 use li_factors::admission::{Declaration, Gate, Occurrence, Projection, Term};
 use li_inference::partitions::{Problem, Search};
-use li_runtime::identity::{Policy, Question};
+use li_runtime::identity::{Policy, Question, ROSTER_FACTOR, ROSTER_MODEL};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -22,9 +22,20 @@ struct Definition {
     verification: String,
 }
 
+#[derive(Default, Deserialize)]
+enum Pool {
+    #[default]
+    #[serde(rename = "pooled-llr/v1")]
+    Shared,
+    #[serde(rename = "roster-llr/v2")]
+    Roster,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Manifest {
+    #[serde(default)]
+    pool: Pool,
     pub strategies: Vec<super::signals::Strategy>,
     tenant: String,
     issuer: (String, String, String, String),
@@ -121,7 +132,11 @@ impl Manifest {
                 noise: false,
             });
         }
-        let model = pin(Kind::Model, "splink-5/jw88-postcode", &self.model)?;
+        let (factor_key, model_key) = match self.pool {
+            Pool::Shared => ("pooled-llr/v1", "splink-5/jw88-postcode"),
+            Pool::Roster => (ROSTER_FACTOR, ROSTER_MODEL),
+        };
+        let model = pin(Kind::Model, model_key, &self.model)?;
         let mut training = Vec::new();
         if let Some(revision) = self.training {
             digest(&revision)?;
@@ -147,7 +162,7 @@ impl Manifest {
             model,
             roots,
         };
-        let factor = pin(Kind::Factor, "pooled-llr/v1", request)?;
+        let factor = pin(Kind::Factor, factor_key, request)?;
         let constraints = Problem {
             size: observations.len(),
             must_link: self.must_link,

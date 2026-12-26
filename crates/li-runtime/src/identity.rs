@@ -103,8 +103,19 @@ pub struct Batch<'a> {
     pub additional: Vec<Channel<'a>>,
 }
 
+/// Opt-in factor key for fixed weighting over all authorized roster pairs.
+/// The host must also pin [ROSTER_MODEL] and authenticate its parameters.
+pub const ROSTER_FACTOR: &str = "roster-llr/v2";
+/// Model namespace reserved for [ROSTER_FACTOR]. Mixed pins are invalid.
+pub const ROSTER_MODEL: &str = "splink-5/jw88-postcode/roster-llr/v2";
+
+enum Pool {
+    Shared,
+    Roster(usize),
+}
+
 impl Question {
-    fn validate(&self, rows: &[Ref]) -> Result<(), AdmissionError> {
+    fn validate(&self, rows: &[Ref]) -> Result<Pool, AdmissionError> {
         let p = &self.projection;
         let scope = p.generation.scope();
         let scoped = |r: &Ref, kind| {
@@ -134,10 +145,9 @@ impl Question {
         {
             return Err(AdmissionError::Projection);
         }
-        let declaration = p
+        let (factor, declaration) = p
             .declarations
-            .values()
-            .next()
+            .first_key_value()
             .ok_or(AdmissionError::Projection)?;
         if declaration.term != Term::Energy ||
             declaration.axes != rows ||
@@ -146,11 +156,24 @@ impl Question {
         {
             return Err(AdmissionError::Lineage);
         }
-        p.validate_ancestry(&self.parents, 100_000)
+        p.validate_ancestry(&self.parents, 100_000)?;
+        match (factor.key(), declaration.model.key()) {
+            (ROSTER_FACTOR, ROSTER_MODEL) => {
+                let n = rows.len();
+                Ok(Pool::Roster(n * n.saturating_sub(1) / 2))
+            },
+            (ROSTER_FACTOR, _) | (_, ROSTER_MODEL) => {
+                Err(AdmissionError::Projection)
+            },
+            _ => Ok(Pool::Shared),
+        }
     }
 }
 
-fn transform(batch: &Batch<'_>) -> Result<Vec<PairScore>, AdmissionError> {
+fn transform(
+    batch: &Batch<'_>,
+    pairs: usize,
+) -> Result<Vec<PairScore>, AdmissionError> {
     if batch.projection_digest == [0; 32] ||
         batch.links.len() > 32640 ||
         !(0.0 < batch.prior && batch.prior < 1.0)
@@ -158,8 +181,8 @@ fn transform(batch: &Batch<'_>) -> Result<Vec<PairScore>, AdmissionError> {
         return Err(AdmissionError::Provider);
     }
     let prior = batch.prior.ln() - (-batch.prior).ln_1p();
-    let count = u32::try_from(batch.links.len())
-        .map_err(|_| AdmissionError::Budget)?;
+    let count =
+        u32::try_from(pairs.max(1)).map_err(|_| AdmissionError::Budget)?;
     // A single log opinion pool over all rows sharing the model and TF
     // population. Normalization is over worlds, never over the edges.
     batch
@@ -240,6 +263,7 @@ fn stage(
     mut q: Question,
     rows: Vec<Ref>,
     mut batch: Batch<'_>,
+    pool: Pool,
     complete: impl FnOnce(&[(usize, usize)]) -> Result<Vec<Link>, AdmissionError>,
     live: &impl Fn() -> bool,
 ) -> Result<Proposal, Failure> {
@@ -303,7 +327,11 @@ fn stage(
         }
         batch.links = all;
     }
-    let mut scores = transform(&batch)?;
+    let (pool_name, pairs) = match pool {
+        Pool::Shared => ("shared", batch.links.len()),
+        Pool::Roster(count) => (ROSTER_FACTOR, count),
+    };
+    let mut scores = transform(&batch, pairs)?;
     for score in &mut scores {
         let selectors = graph
             .pairs()
@@ -361,8 +389,7 @@ fn stage(
             .filter(|r| r.kind() == li_core::scoped::Kind::Payload),
     );
     let assumptions = format!(
-        "Closed births, shared pool 1/max(1,{}), log block weight {}, {} required, {} excluded, {} patterns, {:?}. Full constraints bound by model.",
-        scores.len(),
+        "Closed births, {pool_name} pool 1/max(1,{pairs}), log block weight {}, {} required, {} excluded, {} patterns, {:?}. Full constraints bound by model.",
         q.constraints.log_block_weight,
         q.constraints.must_link.len(),
         q.constraints.cannot_link.len(),
@@ -426,6 +453,8 @@ pub fn resolve<'a, B: KvBackend, A: Authority>(
 /// As [resolve], with an explicit rescoring port for edges discovered by
 /// other strategies. The second pass must return the entire ordered union
 /// and preserve every first-pass score. No partial scoring is admissible.
+/// Only the paired [ROSTER_FACTOR] and [ROSTER_MODEL] pins opt into fixed
+/// weights. Historical declarations retain their realized-edge divisor.
 ///
 /// # Errors
 /// Returns the same refusals as [resolve], plus incomplete union errors.
@@ -447,11 +476,11 @@ pub fn resolve_union<'a, B: KvBackend, A: Authority>(
         .collect::<Vec<_>>();
     let generation = q.projection.generation.clone();
     let proposal = journal.with_projection(&generation, &rows, || {
-        q.validate(&rows)?;
+        let pool = q.validate(&rows)?;
         if !live() {
             return Err(Failure::Admission(AdmissionError::Cancelled));
         }
-        stage(q, rows.clone(), extract()?, complete, &live)
+        stage(q, rows.clone(), extract()?, pool, complete, &live)
     })??;
     if !live() {
         return Err(AdmissionError::Cancelled.into());

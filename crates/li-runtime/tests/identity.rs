@@ -8,11 +8,15 @@ use li_core::scoped::{
 };
 use li_core::{ProviderArtifact, ProviderId, SchemaId};
 use li_factors::admission::{Declaration, Gate, Occurrence, Projection, Term};
+use li_factors::candidates::{Channel, Signal};
 use li_inference::partitions::{Problem, Search};
-use li_runtime::identity::{Batch, Link, Policy, Question, resolve};
+use li_runtime::identity::{
+    Batch, Link, Policy, Question, ROSTER_FACTOR, ROSTER_MODEL, resolve,
+    resolve_union,
+};
 use li_storage::MemoryKvBackend;
 use li_storage::ledger::proposals::{
-    Access, Authority, Decision, ProposalJournal, Right,
+    Access, Authority, Decision, Proposal, ProposalJournal, Right, Status,
 };
 
 type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -263,5 +267,210 @@ fn validate_routing_before_opening_any_projected_record() -> Test {
         );
     }
     assert!(!called.get());
+    Ok(())
+}
+
+fn pinned_question(factor: &str, model: &str) -> Test<Question> {
+    let mut q = request(3)?;
+    q.constraints.cannot_link.push((0, 1));
+    let (_, mut declaration) =
+        q.projection.declarations.pop_first().ok_or("factor")?;
+    let training = q.parents.remove(&declaration.model).ok_or("model")?;
+    declaration.model = pin(Kind::Model, model)?;
+    q.parents.insert(declaration.model.clone(), training);
+    q.projection
+        .declarations
+        .insert(pin(Kind::Factor, factor)?, declaration);
+    Ok(q)
+}
+
+#[test]
+fn mixed_pool_pins_refuse_before_measurement() -> Test {
+    let denied = Cell::new(None);
+    let mut journal = ProposalJournal::open(
+        MemoryKvBackend::new(),
+        pin(Kind::Scope, "scope")?,
+        Gatekeeper(&denied),
+    )?;
+    for (factor, model) in
+        [(ROSTER_FACTOR, "approved"), ("pooled-llr/v1", ROSTER_MODEL)]
+    {
+        let called = Cell::new(false);
+        let q = pinned_question(factor, model)?;
+        assert!(
+            resolve(
+                &mut journal,
+                q,
+                || {
+                    called.set(true);
+                    Ok(batch(0.5, 1.0))
+                },
+                || true
+            )
+            .is_err()
+        );
+        assert!(!called.get());
+    }
+    Ok(())
+}
+
+fn document_union(mut q: Question, bc: Option<f64>) -> Test<Proposal> {
+    let denied = Cell::new(None);
+    let mut journal = ProposalJournal::open(
+        MemoryKvBackend::new(),
+        pin(Kind::Scope, "scope")?,
+        Gatekeeper(&denied),
+    )?;
+    let artifact = ProviderArtifact {
+        provider: ProviderId(2),
+        schema: SchemaId(3),
+        model_version: 1,
+        calibration_id: 1,
+    };
+    q.projection
+        .providers
+        .insert(artifact.provider, artifact.clone());
+    let generation = q.projection.generation.clone();
+    let rows = q
+        .projection
+        .observations
+        .iter()
+        .map(|o| o.observation.clone())
+        .collect::<Vec<_>>();
+    let documents = [
+        vec![11],
+        vec![22],
+        if bc.is_some() { vec![11, 22] } else { vec![11] },
+    ];
+    let ac = || Link {
+        left: 0,
+        right: 2,
+        rule: "name".into(),
+        probability: 0.8,
+        log2_odds: 2.0,
+    };
+    let rescored = Cell::new(false);
+    let result = resolve_union(
+        &mut journal,
+        q,
+        || {
+            Ok(Batch {
+                features_digest: Some(if bc.is_some() {
+                    [9; 32]
+                } else {
+                    [8; 32]
+                }),
+                additional: vec![Channel {
+                    generation: &generation,
+                    observations: &rows,
+                    artifact,
+                    signal: Signal::Document(&documents),
+                }],
+                links: vec![ac()],
+                ..batch(0.5, 4.0)
+            })
+        },
+        |pairs| {
+            rescored.set(true);
+            assert_eq!(pairs, &[(0, 2), (1, 2)]);
+            let odds =
+                bc.ok_or(li_factors::admission::AdmissionError::Provider)?;
+            Ok(vec![
+                ac(),
+                Link {
+                    left: 1,
+                    right: 2,
+                    rule: "supplemental".into(),
+                    log2_odds: odds,
+                    probability: 1.0 / (1.0 + (-odds).exp2()),
+                },
+            ])
+        },
+        || true,
+    )?;
+    assert_eq!(rescored.get(), bc.is_some());
+    let proposal = journal
+        .as_of(&pin(Kind::Identity, "q")?, 2, result.version)?
+        .ok_or("missing")?;
+    assert_eq!(proposal.status, Status::Exact);
+    assert_eq!(proposal.omitted_mass_bound, 0.0);
+    assert_eq!(proposal.decision, Decision::Hypothesis);
+    assert_eq!(
+        proposal.basis.scores.first().ok_or("AC")?.selectors,
+        [ProviderId(1), ProviderId(2)]
+    );
+    Ok(proposal.clone())
+}
+
+fn check_law(p: &Proposal, ac: f64, bc: f64) -> Test {
+    let total = ac + bc + 1.0;
+    assert_eq!(p.partitions.len(), 3);
+    for (labels, weight) in
+        [([0, 1, 0], ac), ([0, 1, 1], bc), ([0, 1, 2], 1.0)]
+    {
+        let world = p
+            .partitions
+            .iter()
+            .find(|w| w.labels == labels)
+            .ok_or("world")?;
+        assert!((world.probability - weight / total).abs() < 1e-12);
+    }
+    assert_eq!(p.marginals.len(), 3);
+    for ((i, j, mass), (a, b, weight)) in
+        p.marginals
+            .iter()
+            .zip([(0, 1, 0.0), (0, 2, ac), (1, 2, bc)])
+    {
+        assert_eq!((*i, *j), (a, b));
+        assert!((*mass - weight / total).abs() < 1e-12);
+    }
+    Ok(())
+}
+
+#[test]
+fn historical_pool_dilutes_ac_when_documents_add_neutral_bc() -> Test {
+    let run =
+        |bc| document_union(pinned_question("pooled-llr/v1", "approved")?, bc);
+    check_law(&run(None)?, 4.0, 1.0)?;
+    check_law(&run(Some(0.0))?, 2.0, 1.0)
+}
+
+#[test]
+fn fixed_roster_preserves_law_and_records_the_new_document_edge() -> Test {
+    let run =
+        |bc| document_union(pinned_question(ROSTER_FACTOR, ROSTER_MODEL)?, bc);
+    let before = run(None)?;
+    let after = run(Some(0.0))?;
+    check_law(&before, 4.0_f64.cbrt(), 1.0)?;
+    assert_eq!(before.partitions, after.partitions);
+    assert_eq!(before.marginals, after.marginals);
+    assert_eq!(before.candidates, [(0, 2)]);
+    assert_eq!(after.candidates, [(0, 2), (1, 2)]);
+    assert_eq!(before.basis.scores.first(), after.basis.scores.first());
+    let added = after.basis.scores.last().ok_or("BC")?;
+    assert_eq!(added.selectors, [ProviderId(2)]);
+    assert_eq!(added.log_potential, 0.0);
+    assert!(
+        after
+            .basis
+            .dependencies
+            .contains(&pin(Kind::Factor, ROSTER_FACTOR)?)
+    );
+    assert!(
+        after
+            .basis
+            .dependencies
+            .contains(&pin(Kind::Model, ROSTER_MODEL)?)
+    );
+    check_law(&run(Some(3.0))?, 4.0_f64.cbrt(), 2.0)?;
+    assert!(
+        run(Some(1e-14))?
+            .basis
+            .scores
+            .last()
+            .ok_or("BC")?
+            .log_potential >
+            0.0
+    );
     Ok(())
 }

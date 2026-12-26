@@ -118,14 +118,15 @@ pub(crate) fn resolve_identity(
     let result = if resume {
         let (version, stored) =
             journal.operation(&operation).map_err(|_| refused())?;
-        let (factor, _) = q
+        let (factor, declaration) = q
             .projection
             .declarations
             .first_key_value()
             .ok_or_else(refused)?;
         if stored.question != q.question ||
             stored.generation != q.projection.generation ||
-            !stored.basis.dependencies.contains(factor)
+            !stored.basis.dependencies.contains(factor) ||
+            !stored.basis.dependencies.contains(&declaration.model)
         {
             return Err(refused());
         }
