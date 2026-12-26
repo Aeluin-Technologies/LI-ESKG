@@ -109,7 +109,7 @@ if [[ "$1" == population || "$1" == balanced ]]; then
     uv pip install --python "$PYO3_PYTHON" --no-build numpy==2.3.5
     "$PYO3_PYTHON" -B -m unittest discover -s benchmarks/identity -p 'test_population*.py'
     if [[ "$1" == balanced ]]; then
-        exec "$PYO3_PYTHON" -B benchmarks/identity/population.py --balanced "$2"
+        exec "$PYO3_PYTHON" -B benchmarks/identity/population.py "--${3:-balanced}" "$2"
     fi
     exec "$PYO3_PYTHON" -B benchmarks/identity/population.py
 fi

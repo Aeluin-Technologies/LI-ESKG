@@ -249,3 +249,19 @@ qualification_test(
     )
     for panel in ["sn", "restaurant", "triples", "pairs", "fresh"]
 ]
+
+[
+    qualification_test(
+        name = "odds_" + panel,
+        args = ["balanced", panel, "odds"],
+        inputs = [":workspace"] + glob([
+            "providers/splink/pyproject.toml",
+            "providers/splink/src/**/*.py",
+            "providers/splink/uv.lock",
+            "providers/splink/integration/**/*.py",
+        ]),
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for panel in ["sn", "restaurant", "triples", "pairs", "fresh"]
+]

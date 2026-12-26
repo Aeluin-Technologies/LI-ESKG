@@ -161,7 +161,7 @@ class Sample:
 
 
 def energies(
-    bins: Bins, weights: dict[Bin, float], capacity: float | None
+    bins: Bins, weights: dict[Bin, float], capacity: float | None, odds: bool = False
 ) -> list[tuple[int, int, float]]:
     """Cap total attractive energy at either endpoint, before seeing labels.
 
@@ -174,14 +174,25 @@ def energies(
         return raw
     if not math.isfinite(capacity) or capacity <= 0:
         raise ValueError("capacity")
+
+    # In v2 allocate by excess odds rather than log odds. A large number
+    # of weak hints should not crowd out a strong, unambiguous comparison.
+    def share(w: float) -> float:
+        return math.expm1(w) if odds else w
+
     totals: dict[int, list[float]] = {}
     for i, j, w in raw:
         if w > 0:
-            totals.setdefault(i, []).append(w)
-            totals.setdefault(j, []).append(w)
+            totals.setdefault(i, []).append(share(w))
+            totals.setdefault(j, []).append(share(w))
     sums = {i: math.fsum(v) for i, v in totals.items()}
+    if not odds:
+        return [
+            (i, j, w * capacity / max(capacity, sums[i], sums[j]) if w > 0 else w)
+            for i, j, w in raw
+        ]
     return [
-        (i, j, w * capacity / max(capacity, sums[i], sums[j]) if w > 0 else w)
+        (i, j, min(w, share(w) * capacity / max(sums[i], sums[j])) if w > 0 else w)
         for i, j, w in raw
     ]
 
@@ -192,6 +203,7 @@ def sample(
     weights: dict[Bin, float],
     spec: PartitionSpec,
     capacity: float | None,
+    odds: bool,
 ) -> Sample:
     """Query the full upper triangle only for evaluation, in row-major order."""
     started = perf_counter_ns()
@@ -200,7 +212,7 @@ def sample(
         "selection": spec.wire(),
         "budget": BUDGET,
         "background": weights[ABSENT],
-        "edges": energies(graph.bins, weights, capacity),
+        "edges": energies(graph.bins, weights, capacity, odds),
         "queries": list(combinations(range(n), 2)),
     }
     data = json.loads(licorne.population_sample(json.dumps(request, allow_nan=False)))
@@ -274,11 +286,16 @@ def revision(full: Sample, previous: Sample, n: int, size: int) -> dict[str, obj
     }
 
 
-def compare(train: Population, panel: Population, *, balanced: bool = False) -> None:
+def compare(
+    train: Population, panel: Population, *, balanced: bool = False, odds: bool = False
+) -> None:
     """Compare all five laws, using exactly one graph for each distinct roster."""
     development = extract(train.name, train.rows)
     base, weights = calibrate(development.n, train.truth, development.bins)
-    capacity = math.log((1 - base) / base) if balanced else None
+    # For one isolated observation pair, the v2 cap allows at most
+    # nine-to-one posterior odds at the development pair prevalence.
+    # This is not a bound on the posterior in a larger population.
+    capacity = math.log((9 if odds else 1) * (1 - base) / base) if balanced else None
     if balanced and weights[ABSENT] > 0:
         raise ValueError("positive background outside attraction budget")
     specs = models(development.n, base)
@@ -290,6 +307,7 @@ def compare(train: Population, panel: Population, *, balanced: bool = False) -> 
                 base,
                 sorted(weights.items()),
                 capacity,
+                odds,
             ],
             allow_nan=False,
         ).encode()
@@ -304,9 +322,9 @@ def compare(train: Population, panel: Population, *, balanced: bool = False) -> 
         raise ValueError("Spend Network roster")
     workloads: set[tuple[int, ...]] = set()
     for name, spec in specs.items():
-        first = sample(before.n, before, weights, spec, capacity)
-        full = sample(n, graph, weights, spec, capacity)
-        last = sample(after.n, after, weights, spec, capacity)
+        first = sample(before.n, before, weights, spec, capacity, odds)
+        full = sample(n, graph, weights, spec, capacity, odds)
+        last = sample(after.n, after, weights, spec, capacity, odds)
         workloads.add(tuple(run.work for run in (first, full, last)))
         if len(workloads) != 1:
             raise ValueError("unmatched global solve budgets")
@@ -314,7 +332,11 @@ def compare(train: Population, panel: Population, *, balanced: bool = False) -> 
             truth, full.worlds, full.log_weights, full.p, full.q, base, full.passes
         )
         result = {
-            "study": "endpoint-budget/v1" if balanced else "full-population/v1",
+            "study": "endpoint-budget/v2"
+            if odds
+            else "endpoint-budget/v1"
+            if balanced
+            else "full-population/v1",
             "capacity": capacity,
             "panel": panel.name,
             "model": name,
@@ -342,19 +364,27 @@ def compare(train: Population, panel: Population, *, balanced: bool = False) -> 
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--balanced"]:
+    if sys.argv[1:2] in (["--balanced"], ["--odds"]):
+        odds = sys.argv[1] == "--odds"
         name = sys.argv[2]
         if name == "sn":
-            compare(procurement(development=True), procurement(), balanced=True)
+            compare(
+                procurement(development=True), procurement(), balanced=True, odds=odds
+            )
         elif name == "restaurant":
-            compare(restaurant(development=True), restaurant(), balanced=True)
+            compare(
+                restaurant(development=True), restaurant(), balanced=True, odds=odds
+            )
         elif name == "triples":
-            compare(synthetic(seed=21419), synthetic(), balanced=True)
+            compare(synthetic(seed=21419), synthetic(), balanced=True, odds=odds)
         elif name in {"pairs", "fresh"}:
             compare(
                 synthetic_holdout(seed=129893),
-                synthetic_holdout(seed=513073 if name == "pairs" else 812039),
+                synthetic_holdout(
+                    seed=513073 if name == "pairs" else (930173 if odds else 812039)
+                ),
                 balanced=True,
+                odds=odds,
             )
         else:
             raise ValueError("unregistered panel")

@@ -32,6 +32,20 @@ class PopulationChecks(unittest.TestCase):
             energies(permuted, weights, 6.0), [(0, 1, -2.0), (0, 2, 2.0), (1, 2, 4.0)]
         )
 
+    def test_odds_budget_never_invents_or_amplifies_attraction(self) -> None:
+        graph = {
+            (0, 1): (1, 0, 0),
+            (0, 2): (2, 0, 0),
+            (0, 3): (3, 0, 0),
+            (3, 4): (1, 0, 0),
+        }
+        weights = {(1, 0, 0): 6.0, (2, 0, 0): 1.0, (3, 0, 0): -4.0}
+        edges = energies(graph, weights, 5.0, True)
+        self.assertAlmostEqual(edges[0][2] + edges[1][2], 5.0)
+        self.assertGreater(edges[0][2], 4.9)
+        self.assertEqual(edges[2][2], -4.0)
+        self.assertAlmostEqual(edges[3][2], 5.0)
+
     def test_composition_formula_matches_every_world(self) -> None:
         for n in range(2, 7):
             worlds = support(n)
