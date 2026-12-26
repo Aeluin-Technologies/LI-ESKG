@@ -1,0 +1,351 @@
+//! Private identity hypothesis DTOs. Admission validates these records before
+//! persistence, on recovery and before export.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use li_core::scoped::{Generation, Kind, Ref};
+use li_core::{ProviderArtifact, ProviderId};
+use serde::{Deserialize, Serialize};
+
+use super::{Error, codec};
+
+/// Completion of collective inference, independent of policy acceptance.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Status {
+    /// Complete normalized law on declared support.
+    Exact,
+    /// Approximation satisfied its stopping condition.
+    Converged,
+    /// Approximation stopped outside tolerance.
+    NonConverged,
+    /// The work bound precluded a usable result.
+    Truncated,
+    /// The solver returned no distribution.
+    Abstained,
+}
+
+/// Explicit action scoped to one question and effective interval.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Decision {
+    /// Unreviewed proposal, never promoted.
+    Hypothesis,
+    /// Policy declined to decide.
+    Abstain,
+    /// A previous decision is now disputed.
+    Contest,
+    /// Policy selected one supported complete partition by position.
+    Accept(usize),
+}
+
+/// A canonical joint alternative. Labels are local to this alternative.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Partition {
+    /// First new block is zero, further new blocks increment by one.
+    pub labels: Vec<usize>,
+    /// Normalized conditional on retained support.
+    pub probability: f64,
+}
+
+/// Original pair evidence and the distinct energy admitted to inference.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PairScore {
+    /// Lower observation position.
+    pub left: usize,
+    /// Higher observation position.
+    pub right: usize,
+    /// Provider with an artifact in the basis.
+    pub provider: ProviderId,
+    /// First admitting blocking rule.
+    pub rule: String,
+    /// Model match prior before seeing this pair.
+    pub prior: f64,
+    /// Conditional pair prediction from this provider.
+    pub probability: f64,
+    /// Log base two posterior odds for this same prediction.
+    pub log2_odds: f64,
+    /// Natural log compatibility, adjusted for prior and dependencies.
+    pub log_potential: f64,
+}
+
+/// Auditable evidence and scientific limitations for one revision.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Basis {
+    /// Hypotheses, constraints and approximation profile.
+    pub assumptions: String,
+    /// Authorized target population.
+    pub population: String,
+    /// Frozen models, comparison schemas and calibration identifiers.
+    pub providers: Vec<ProviderArtifact>,
+    /// Provider predictions retained before and after transformation.
+    pub scores: Vec<PairScore>,
+    /// Immutable evidence roots or contributions, excluding identity
+    /// feedback.
+    #[serde(with = "codec::references")]
+    pub evidence: Vec<Ref>,
+    /// Full dependencies including selectors, absent reads, training and
+    /// calibration snapshots. Each generation binds the complete manifest.
+    #[serde(with = "codec::references")]
+    pub dependencies: Vec<Ref>,
+    /// Scope in which the reported probabilities can be used.
+    pub calibration_limits: String,
+    /// Discriminating observation or explicit falsification condition.
+    pub refutation: String,
+    /// Decision rule and version.
+    pub policy: String,
+}
+
+/// One untrusted input to the LI identity proposal v1 journal.
+/// The host authenticates the binding of evidence to the exact definition,
+/// population, calibration, statistical model and projection.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Proposal {
+    /// Frozen private scope and GOL definition commitment.
+    #[serde(with = "codec::generation")]
+    pub generation: Generation,
+    /// Immutable retry and materialization key.
+    #[serde(with = "codec::reference")]
+    pub operation: Ref,
+    /// Stable identity question shared by all revisions.
+    #[serde(with = "codec::reference")]
+    pub question: Ref,
+    /// Compare-and-set against the latest operation for this question.
+    #[serde(with = "codec::optional")]
+    pub previous: Option<Ref>,
+    /// Inclusive event time in UTC microseconds.
+    pub valid_from: i64,
+    /// Exclusive event time in UTC microseconds.
+    pub valid_until: i64,
+    /// Ordered, authorized observations.
+    #[serde(with = "codec::references")]
+    pub observations: Vec<Ref>,
+    /// Unique unordered support edges in increasing endpoint order.
+    pub candidates: Vec<(usize, usize)>,
+    /// Concurrent mutually exclusive alternatives.
+    pub partitions: Vec<Partition>,
+    /// Co-reference marginals on the retained law, including non-candidates.
+    pub marginals: Vec<(usize, usize, f64)>,
+    /// Upper bound on omitted mass before renormalization.
+    pub omitted_mass_bound: f64,
+    /// Solver diagnostics category.
+    pub status: Status,
+    /// Independent policy result.
+    pub decision: Decision,
+    /// Statistical and epistemic lineage.
+    pub basis: Basis,
+}
+
+fn text(value: &str) -> bool {
+    value.len() <= 1024 &&
+        !value.trim().is_empty() &&
+        !value.chars().any(char::is_control)
+}
+
+fn probability(value: f64) -> bool {
+    !value.is_sign_negative() && value <= 1.0
+}
+
+impl PairScore {
+    fn valid(&self) -> bool {
+        if !text(&self.rule) ||
+            !(0.0 < self.prior && self.prior < 1.0) ||
+            !self.log_potential.is_finite() ||
+            !self.log2_odds.is_finite() ||
+            !probability(self.probability)
+        {
+            return false;
+        }
+        let odds = (-self.log2_odds.abs()).exp2();
+        let posterior = if self.log2_odds >= 0.0 {
+            1.0 / (1.0 + odds)
+        } else {
+            odds / (1.0 + odds)
+        };
+        if posterior == 0.0 ||
+            posterior == 1.0 ||
+            self.probability == 0.0 ||
+            self.probability == 1.0
+        {
+            self.probability == posterior
+        } else {
+            (posterior - self.probability).abs() <=
+                8.0 * f64::EPSILON * posterior
+        }
+    }
+}
+
+impl Basis {
+    fn valid(
+        &self,
+        tenant: &str,
+        candidates: &BTreeSet<(usize, usize)>,
+    ) -> bool {
+        if ![
+            &self.assumptions,
+            &self.population,
+            &self.calibration_limits,
+            &self.refutation,
+            &self.policy,
+        ]
+        .iter()
+        .all(|s| text(s)) ||
+            !(1..=256).contains(&self.providers.len()) ||
+            !(1..=4096).contains(&self.evidence.len()) ||
+            !(1..=4096).contains(&self.dependencies.len()) ||
+            self.scores.len() > 32768
+        {
+            return false;
+        }
+        let mut providers = BTreeSet::new();
+        let mut predictions = BTreeSet::new();
+        self.providers.iter().all(|p| {
+            p.provider.0 != 0 &&
+                p.model_version != 0 &&
+                p.schema.0 != 0 &&
+                p.calibration_id != 0 &&
+                providers.insert(p.provider)
+        }) && self.evidence.iter().all(|r| {
+            r.tenant() == tenant &&
+                matches!(
+                    r.kind(),
+                    Kind::Root | Kind::Payload | Kind::Factor
+                )
+        }) && self.dependencies.iter().all(|r| {
+            r.tenant() == tenant &&
+                matches!(
+                    r.kind(),
+                    Kind::Model |
+                        Kind::Payload |
+                        Kind::Root |
+                        Kind::Factor |
+                        Kind::Definition |
+                        Kind::Generation
+                )
+        }) && self.scores.iter().all(|s| {
+            providers.contains(&s.provider) &&
+                candidates.contains(&(s.left, s.right)) &&
+                predictions.insert((s.provider, s.left, s.right)) &&
+                s.valid()
+        })
+    }
+}
+
+pub(super) fn projection(
+    scope: &Ref,
+    generation: &Generation,
+    inputs: &[Ref],
+) -> bool {
+    let mut seen = BTreeSet::new();
+    generation.scope() == scope &&
+        generation.definition().is_some() &&
+        (1..=256).contains(&inputs.len()) &&
+        inputs.iter().all(|r| {
+            r.kind() == Kind::Observation &&
+                r.tenant() == scope.tenant() &&
+                seen.insert(r)
+        })
+}
+
+impl Proposal {
+    pub(super) fn validate(&self, scope: &Ref) -> Result<(), Error> {
+        if !projection(scope, &self.generation, &self.observations) ||
+            self.operation.kind() != Kind::Operation ||
+            self.question.kind() != Kind::Identity ||
+            self.valid_from >= self.valid_until ||
+            [&self.operation, &self.question].iter().any(|r| {
+                r.tenant() != scope.tenant() || r.issuer() != scope.issuer()
+            }) ||
+            (self.decision == Decision::Contest && self.previous.is_none())
+        {
+            return Err(Error::Invalid);
+        }
+        let n = self.observations.len();
+        let mut pairs = BTreeSet::new();
+        if self.candidates.len() > 32768 ||
+            !self
+                .candidates
+                .iter()
+                .all(|&(i, j)| i < j && j < n && pairs.insert((i, j))) ||
+            !self.basis.valid(scope.tenant(), &pairs) ||
+            !probability(self.omitted_mass_bound)
+        {
+            return Err(Error::Invalid);
+        }
+        if matches!(self.status, Status::Truncated | Status::Abstained) {
+            return if self.partitions.is_empty() &&
+                self.marginals.is_empty() &&
+                self.omitted_mass_bound == 1.0 &&
+                matches!(
+                    self.decision,
+                    Decision::Abstain | Decision::Contest
+                ) {
+                Ok(())
+            } else {
+                Err(Error::Invalid)
+            };
+        }
+        if (self.status == Status::Exact) != (self.omitted_mass_bound == 0.0) {
+            return Err(Error::Invalid);
+        }
+        if let Decision::Accept(index) = self.decision &&
+            (self.status != Status::Exact ||
+                self.partitions
+                    .get(index)
+                    .is_none_or(|p| p.probability <= 0.0))
+        {
+            return Err(Error::Invalid);
+        }
+        self.validate_joint(n)
+    }
+
+    fn validate_joint(&self, n: usize) -> Result<(), Error> {
+        let edges = n * (n - 1) / 2;
+        if self.partitions.is_empty() ||
+            self.partitions.len() > 65536 ||
+            self.marginals.len() != edges ||
+            self.partitions.len().saturating_mul(edges) > 16_777_216
+        {
+            return Err(Error::Limit);
+        }
+        let mut seen = BTreeSet::new();
+        let mut mass = 0.0;
+        for world in &self.partitions {
+            if world.labels.len() != n ||
+                !probability(world.probability) ||
+                !seen.insert(&world.labels)
+            {
+                return Err(Error::Invalid);
+            }
+            let mut next = 0;
+            for &label in &world.labels {
+                if label > next {
+                    return Err(Error::Invalid);
+                }
+                next += usize::from(label == next);
+            }
+            mass += world.probability;
+        }
+        if (mass - 1.0).abs() > 1e-10 {
+            return Err(Error::Invalid);
+        }
+        let mut unique = BTreeMap::new();
+        for &(i, j, p) in &self.marginals {
+            if i >= j ||
+                j >= n ||
+                !probability(p) ||
+                unique.insert((i, j), p).is_some()
+            {
+                return Err(Error::Invalid);
+            }
+            let expected: f64 = self
+                .partitions
+                .iter()
+                .filter(|w| w.labels.get(i) == w.labels.get(j))
+                .map(|w| w.probability)
+                .sum();
+            if (expected - p).abs() > 1e-10 {
+                return Err(Error::Invalid);
+            }
+        }
+        Ok(())
+    }
+}
