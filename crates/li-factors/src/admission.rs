@@ -168,6 +168,11 @@ pub struct Projection {
     /// Required provider artifacts, including candidate-only providers.
     /// All four provenance fields must be nonzero for ledger acceptance.
     pub providers: BTreeMap<ProviderId, ProviderArtifact>,
+    /// Host-authenticated root selector to original innovation. Each original
+    /// maps to itself. Copies under other issuers must map to that original.
+    /// The host flattens transforms with multiple inputs into distinct roots
+    /// and excludes feedback before submitting this projection.
+    pub origins: BTreeMap<Ref, Ref>,
     /// All required factors and their trusted lineage.
     pub declarations: BTreeMap<Ref, Declaration>,
 }
@@ -327,6 +332,15 @@ impl Projection {
             }
             variables.insert(r);
         }
+        keys.clear();
+        for (selector, original) in &self.origins {
+            if !scoped(selector, Kind::Root) ||
+                !keys.insert((selector.issuer(), selector.key())) ||
+                self.origins.get(original) != Some(original)
+            {
+                return Err(AdmissionError::Lineage);
+            }
+        }
         let mut consumed = BTreeSet::new();
         keys.clear();
         for (factor, declaration) in &self.declarations {
@@ -347,9 +361,9 @@ impl Projection {
                 return Err(AdmissionError::Lineage);
             }
             for root in &declaration.roots {
-                if !scoped(root, Kind::Root) ||
-                    !consumed.insert((root.issuer(), root.key()))
-                {
+                let original =
+                    self.origins.get(root).ok_or(AdmissionError::Lineage)?;
+                if !consumed.insert(original) {
                     return Err(AdmissionError::Lineage);
                 }
             }
