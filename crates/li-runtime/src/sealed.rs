@@ -2,6 +2,7 @@
 //! Only ordered batches and one identity marginal per occurrence are supported.
 //! No external effects, shared ledger, retries or durable recovery.
 
+pub mod collective;
 mod lane;
 pub use lane::{Cancellation, Fence, Lane, Operation, Status};
 

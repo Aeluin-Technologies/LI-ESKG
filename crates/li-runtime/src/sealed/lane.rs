@@ -98,6 +98,22 @@ impl<G: Fence> Lane<G> {
         + Send
         + 'static,
     ) -> Result<Self, Failure> {
+        Self::start_internal(generation, limit, gate, move |batch, cancel| {
+            solve(batch, cancel).map_err(|_| Failure::Provider)
+        })
+    }
+
+    pub(super) fn start_internal(
+        generation: Generation,
+        limit: usize,
+        gate: G,
+        mut solve: impl FnMut(
+            &SealedBatch,
+            &Cancellation,
+        ) -> Result<Reply, Failure>
+        + Send
+        + 'static,
+    ) -> Result<Self, Failure> {
         if !(1..=64).contains(&limit) {
             return Err(Failure::Capacity);
         }
@@ -136,8 +152,7 @@ impl<G: Fence> Lane<G> {
                             if job.cancel.requested() {
                                 return Err(Failure::Cancelled);
                             }
-                            let reply = solve(&job.batch, &job.cancel)
-                                .map_err(|_| Failure::Provider)?;
+                            let reply = solve(&job.batch, &job.cancel)?;
                             if job.cancel.requested() {
                                 return Err(Failure::Cancelled);
                             }

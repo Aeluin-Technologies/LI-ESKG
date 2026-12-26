@@ -47,3 +47,30 @@ global process resource bounds nor scheduling latency, timing isolation,
 provider confinement, external revocation ordering or scientific accuracy.
 No speedup, formal proof, durable recovery or end-to-end integration claim
 follows. Keep legacy callers on the original resolver until qualification.
+
+## Composed local replay
+
+The optional Rust `sealed::collective::CollectiveLane` builds on `7be09ae`.
+A trusted owner binds one immutable authorized projection, provider roster
+and limits to a generation. The lane borrows a private D2 LocalJournal for
+its lifetime. Admission records the sealed request before D1 candidate
+generation. Replay across lane restarts reauthorizes and recomputes from
+the same generation and ordered evidence. The first occurrence is the
+query anchor. Each answer is a probability of co-reference with that
+anchor, including the anchor itself. No accepted assertion follows.
+
+The first test build failed on the missing collective module. With the
+implementation, `cargo test --locked -p li-runtime --no-default-features`
+passed 30 tests including four composition cases. For the two-occurrence
+fixture, the common-birth and separate-birth worlds have weights 3 and 1.
+Replaying the same request produced 0.75 twice with one evidence marker.
+A corrected occurrence and factor under a successor generation reversed
+the weights, producing 0.25 while preserving both markers. Other tests
+cover rejected order, changed generation under the same key, capacity,
+cancellation during emission, revocation and narrower scope reopening.
+
+This is a cold recomputation from host-supplied inputs. Cancellation stops
+delivery and leaves accepted evidence intact. The journal stores no solver
+result or cancellation decision. Process crash recovery, authenticated
+durable framing, effect reconciliation and an integrated host adapter
+remain outside this local profile.

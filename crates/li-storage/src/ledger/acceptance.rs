@@ -121,6 +121,25 @@ impl LocalJournal {
         generation: &Generation,
         members: &[Ref],
     ) -> Result<CommitResult, AdmissionError> {
+        let result = self.prepare(expected, operation, generation, members)?;
+        if !result.replayed {
+            self.publish(Accepted {
+                version: result.version,
+                operation: operation.clone(),
+                generation: generation.clone(),
+                members: members.into(),
+            });
+        }
+        Ok(result)
+    }
+
+    pub(super) fn prepare(
+        &self,
+        expected: &LocalHead,
+        operation: &Ref,
+        generation: &Generation,
+        members: &[Ref],
+    ) -> Result<CommitResult, AdmissionError> {
         if !Arc::ptr_eq(&expected.writer, &self.head.writer) {
             return Err(AdmissionError::Expired);
         }
@@ -170,19 +189,16 @@ impl LocalJournal {
             .version
             .checked_next()
             .ok_or(AdmissionError::Capacity)?;
-        let record = Accepted {
-            version,
-            operation: operation.clone(),
-            generation: generation.clone(),
-            members: members.into(),
-        };
-        self.by_key
-            .insert(operation.key().into(), self.records.len());
-        self.records.push(record);
-        self.head.version = version;
         Ok(CommitResult {
             version,
             replayed: false,
         })
+    }
+
+    pub(super) fn publish(&mut self, record: Accepted) {
+        self.by_key
+            .insert(record.operation.key().into(), self.records.len());
+        self.head.version = record.version;
+        self.records.push(record);
     }
 }

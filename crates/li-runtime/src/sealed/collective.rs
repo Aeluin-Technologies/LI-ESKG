@@ -1,0 +1,282 @@
+//! Single-owner finite inference and volatile evidence acceptance.
+//!
+//! The trusted host binds the entire projection, provider artifacts, limits
+//! and deterministic configuration to one immutable generation. Each ordered
+//! query asks for co-reference with its first member, including that member.
+//! Noise never co-refers. Outside mass cannot meet this request. No identity
+//! allocation, host effects, resolution commit or durable storage.
+
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use li_core::{
+    Probability, ProviderId,
+    scoped::{Kind, Ref},
+};
+use li_factors::{
+    FactorProvider,
+    admission::{self, AdmissionError, Budget, Projection},
+};
+use li_inference::finite::{self, SolveError};
+use li_storage::ledger::acceptance::{
+    AdmissionError as JournalError, LocalJournal,
+};
+
+use super::{
+    Cancellation, Failure, Fence, Lane, Operation, Reply, SealedBatch, Status,
+};
+
+/// Resource policy pinned by the owner. Provider memory and execution time
+/// require separate bounds.
+#[derive(Clone, Copy)]
+pub struct Limits {
+    /// Maximum queued, running and unread operations combined.
+    pub slots: usize,
+    /// Candidate, label and tensor limits.
+    pub admission: Budget,
+    /// Finite search limit, also applied separately to output world visits.
+    pub work: usize,
+}
+
+struct SharedGate<G>(Arc<G>);
+impl<G: Fence> Fence for SharedGate<G> {
+    fn with_access<T>(
+        &self,
+        b: &SealedBatch,
+        action: impl FnOnce() -> T,
+    ) -> Option<T> {
+        self.0.with_access(b, action)
+    }
+}
+
+/// Single-owner administrative handle. It survives failed starts and
+/// implicit lane shutdown. No user read authority is implied.
+pub struct PrivateJournal(Arc<Mutex<LocalJournal>>);
+
+impl PrivateJournal {
+    /// Transfer the trusted owner's journal into a reusable worker lease.
+    pub fn new(journal: LocalJournal) -> Self {
+        Self(Arc::new(Mutex::new(journal)))
+    }
+
+    /// Inspect evidence only while no worker owns the journal.
+    pub fn inspect(&mut self) -> Result<&LocalJournal, Failure> {
+        Arc::get_mut(&mut self.0)
+            .ok_or(Failure::Closed)?
+            .get_mut()
+            .map(|j| &*j)
+            .map_err(|_| Failure::Closed)
+    }
+}
+
+/// One private generation and one exclusive journal lease. Restart with the
+/// same journal and original generation to replay an evidence marker.
+/// A correction requires a new key and a new approved generation.
+pub struct CollectiveLane<'owner, G: Fence> {
+    lane: Lane<SharedGate<G>>,
+    journal: &'owner mut PrivateJournal,
+}
+
+struct Worker<G> {
+    projection: Projection,
+    providers: BTreeMap<ProviderId, Box<dyn FactorProvider>>,
+    journal: Arc<Mutex<LocalJournal>>,
+    limits: Limits,
+    gate: Arc<G>,
+}
+
+impl<'owner, G: Fence> CollectiveLane<'owner, G> {
+    /// Borrow the private journal exclusively and take the provider roster.
+    /// No provider is invoked until a batch is submitted and authorized.
+    pub fn start(
+        projection: Projection,
+        providers: BTreeMap<ProviderId, Box<dyn FactorProvider>>,
+        journal: &'owner mut PrivateJournal,
+        limits: Limits,
+        gate: G,
+    ) -> Result<Self, Failure> {
+        if providers.keys().ne(projection.providers.keys()) || limits.work == 0
+        {
+            return Err(Failure::Invalid);
+        }
+        let generation = projection.generation.clone();
+        let gate = Arc::new(gate);
+        journal.inspect()?;
+        let worker = Worker {
+            projection,
+            providers,
+            journal: journal.0.clone(),
+            limits,
+            gate: gate.clone(),
+        };
+        let lane = Lane::start_internal(
+            generation,
+            limits.slots,
+            SharedGate(gate),
+            move |b, c| worker.run(b, c),
+        )?;
+        Ok(Self { lane, journal })
+    }
+
+    /// Queue the exact ordered batch. The operation token covers scheduling
+    /// only. A successful dispatch does not imply evidence acceptance.
+    pub fn submit_batch(
+        &self,
+        batch: SealedBatch,
+    ) -> Result<Operation, Failure> {
+        self.lane.submit_batch(batch)
+    }
+
+    /// Read lifecycle status under current authority.
+    pub fn status(&self, op: &Operation) -> Result<Status, Failure> {
+        self.lane.status(op)
+    }
+
+    /// Suppress unread output. Evidence already accepted remains immutable.
+    pub fn cancel(&self, op: &Operation) -> Result<(), Failure> {
+        self.lane.cancel(op)
+    }
+
+    /// Consume co-reference probabilities in sealed order at a fresh fence.
+    pub fn await_result(
+        &self,
+        op: &Operation,
+        timeout: Duration,
+    ) -> Result<Vec<Probability>, Failure> {
+        self.lane.await_result(op, timeout)
+    }
+
+    /// Cancel and join before returning journal access to the private owner.
+    pub fn finish(self) -> Result<&'owner LocalJournal, Failure> {
+        drop(self.lane);
+        self.journal.inspect()
+    }
+}
+
+impl<G: Fence> Worker<G> {
+    fn accept(
+        &self,
+        b: &SealedBatch,
+        c: &Cancellation,
+    ) -> Result<(), Failure> {
+        if self
+            .projection
+            .observations
+            .iter()
+            .map(|o| &o.observation)
+            .ne(b.members())
+        {
+            return Err(Failure::Invalid);
+        }
+        let scope = b.generation().scope();
+        // D2 compares generation and ordered evidence in addition to the key
+        // and revision. This lane fixes the query, grouping and output mode.
+        let op = Ref::new(
+            scope.tenant(),
+            scope.issuer().clone(),
+            Kind::Operation,
+            &b.operation().to_string(),
+            "co-reference-first-v1",
+        )
+        .map_err(|_| Failure::Invalid)?;
+        self.gate
+            .with_access(b, || {
+                if c.requested() {
+                    return Err(Failure::Cancelled);
+                }
+                let mut journal =
+                    self.journal.lock().map_err(|_| Failure::Closed)?;
+                let head = journal.head();
+                journal
+                    .accept(&head, &op, b.generation(), b.members())
+                    .map(|_| ())
+                    .map_err(|err| match err {
+                        JournalError::Capacity => Failure::Capacity,
+                        JournalError::Invalid => Failure::Denied,
+                        JournalError::Conflict
+                        | JournalError::Stale
+                        | JournalError::Expired => Failure::Stale,
+                    })
+            })
+            .ok_or(Failure::Denied)?
+    }
+
+    fn run(
+        &self,
+        b: &SealedBatch,
+        c: &Cancellation,
+    ) -> Result<Reply, Failure> {
+        self.accept(b, c)?;
+        let check =
+            || !c.requested() && self.gate.with_access(b, || ()).is_some();
+        let stopped = || {
+            if c.requested() {
+                Failure::Cancelled
+            } else {
+                Failure::Denied
+            }
+        };
+        let providers = self
+            .providers
+            .iter()
+            .map(|(id, p)| (*id, p.as_ref()))
+            .collect();
+        let model = admission::admit(
+            self.projection.clone(),
+            &providers,
+            self.limits.admission,
+            check,
+        )
+        .map_err(|err| match err {
+            AdmissionError::Budget => Failure::Capacity,
+            AdmissionError::Cancelled => stopped(),
+            AdmissionError::Unsupported => Failure::Unsupported,
+            _ => Failure::Provider,
+        })?;
+        let map_error = |err| match err {
+            SolveError::Budget => Failure::Capacity,
+            SolveError::Cancelled => stopped(),
+            SolveError::Unresolved | SolveError::MarginalOnly => {
+                Failure::Unsupported
+            },
+            _ => Failure::Provider,
+        };
+        let posterior = finite::solve(&model, self.limits.work, check)
+            .map_err(map_error)?;
+        let components = posterior.complete().map_err(map_error)?;
+        let anchor = b.members().first().ok_or(Failure::Invalid)?;
+        let scans = components
+            .iter()
+            .try_fold(0usize, |sum, component| {
+                sum.checked_add(component.worlds().len())
+            })
+            .and_then(|n| n.checked_mul(b.members().len()))
+            .ok_or(Failure::Capacity)?;
+        if scans > self.limits.work {
+            return Err(Failure::Capacity);
+        }
+        let mut members = Vec::new();
+        members
+            .try_reserve_exact(b.members().len())
+            .map_err(|_| Failure::Capacity)?;
+        for r in b.members() {
+            if !check() {
+                return Err(stopped());
+            }
+            let value =
+                posterior.co_reference(anchor, r).map_err(map_error)?;
+            members.push((
+                r.clone(),
+                Probability::try_new(value).map_err(|_| Failure::Provider)?,
+            ));
+        }
+        Ok(Reply {
+            generation: b.generation().clone(),
+            operation: b.operation(),
+            members,
+        })
+    }
+}
