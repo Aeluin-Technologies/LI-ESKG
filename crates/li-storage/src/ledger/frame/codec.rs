@@ -1,10 +1,12 @@
-//! L/2.0 acceptance-only frame. Big-endian integers. A u32 body length
+//! L/2 acceptance-only frame. Big-endian integers. A u32 body length
 //! precedes magic, version, tenant, incarnation, sequence, epoch, previous
 //! BLAKE3 digest, u32 payload length and payload. The trailing 32-byte
 //! BLAKE3 digest covers the entire prefix and body. Tag 1 fixes reference
 //! kinds positionally to operation, scope, generation and observations.
 //! Each reference carries four issuer tokens, key and revision. All tokens
 //! use u16 byte lengths and UTF-8. Tenant is shared by the entire frame.
+//! L/2.1 inserts a full definition pin between bundle and member count.
+//! Its exact bytes must match the independent trusted generation.
 
 use std::io::Read;
 
@@ -13,7 +15,14 @@ use li_core::scoped::{Generation, Issuer, Kind, Ref};
 use super::{Anchor, FrameError};
 use crate::ledger::acceptance::Accepted;
 
-const MAGIC: &[u8] = b"LIAF\x02\x00";
+fn magic(anchor: &Anchor) -> &'static [u8; 6] {
+    if anchor.generation.is_some() {
+        b"LIAF\x02\x01"
+    } else {
+        b"LIAF\x02\x00"
+    }
+}
+
 const ACCEPTED: u8 = 1;
 const MAX_BODY: usize = 1 << 20;
 pub(super) const MAX_MEMBERS: usize = 4096;
@@ -43,6 +52,29 @@ fn reference(output: &mut Vec<u8>, pin: &Ref) -> Result<(), FrameError> {
     Ok(())
 }
 
+fn definition(generation: &Generation) -> Result<Vec<u8>, FrameError> {
+    let fields = generation.definition().ok_or(FrameError::Invalid)?.fields();
+    let mut bytes = Vec::new();
+    reference(&mut bytes, &fields.source)?;
+    for value in [
+        fields.namespace,
+        fields.ontology,
+        fields.version,
+        fields.symbol_kind,
+        fields.symbol_key,
+        fields.generation,
+        fields.deployment,
+        fields.profile,
+    ] {
+        token(&mut bytes, value)?;
+    }
+    bytes.extend_from_slice(&fields.archive);
+    bytes.extend_from_slice(&fields.compiled);
+    bytes.extend_from_slice(&fields.required.to_be_bytes());
+    reference(&mut bytes, &fields.evidence)?;
+    Ok(bytes)
+}
+
 pub(super) fn encode(
     anchor: &Anchor,
     record: &Accepted,
@@ -51,6 +83,9 @@ pub(super) fn encode(
     reference(&mut payload, &record.operation)?;
     reference(&mut payload, record.generation.scope())?;
     reference(&mut payload, record.generation.bundle())?;
+    if let Some(trusted) = &anchor.generation {
+        payload.extend_from_slice(&definition(trusted)?);
+    }
     let count =
         u32::try_from(record.members.len()).map_err(|_| FrameError::Limit)?;
     payload.extend_from_slice(&count.to_be_bytes());
@@ -59,7 +94,7 @@ pub(super) fn encode(
     }
 
     let mut frame = vec![0; 4];
-    frame.extend_from_slice(MAGIC);
+    frame.extend_from_slice(magic(anchor));
     token(&mut frame, anchor.scope.tenant())?;
     frame.extend_from_slice(&anchor.incarnation.get().to_be_bytes());
     frame.extend_from_slice(&record.version.get().to_be_bytes());
@@ -147,7 +182,7 @@ pub(super) fn decode(
 
     let mut cursor = Cursor(&body);
     let tenant = prior.scope.tenant();
-    if cursor.take(MAGIC.len())? != MAGIC ||
+    if cursor.take(magic(prior).len())? != magic(prior) ||
         cursor.token()? != tenant ||
         u64::from_be_bytes(cursor.fixed()?) != prior.incarnation.get()
     {
@@ -173,6 +208,18 @@ pub(super) fn decode(
         cursor.pin(tenant, Kind::Generation)?,
     )
     .map_err(|_| FrameError::Invalid)?;
+    let generation = if let Some(trusted) = &prior.generation {
+        let expected = definition(trusted)?;
+        if generation.scope() != trusted.scope() ||
+            generation.bundle() != trusted.bundle() ||
+            cursor.take(expected.len())? != expected
+        {
+            return Err(FrameError::Untrusted);
+        }
+        trusted.clone()
+    } else {
+        generation
+    };
     let count = cursor.length()?;
     if count == 0 || count > max_members || count > MAX_MEMBERS {
         return Err(FrameError::Limit);

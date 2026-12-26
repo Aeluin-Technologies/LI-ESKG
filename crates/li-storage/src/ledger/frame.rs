@@ -1,4 +1,4 @@
-//! Single-owner local L/2.0 acceptance file, separate from the 0.2.0 log.
+//! Single-owner local L/2 acceptance file, separate from the 0.2.0 log.
 //!
 //! The trusted host supplies a private regular file in a durable directory,
 //! an independent authenticated anchor and an exclusively owned incarnation.
@@ -56,12 +56,15 @@ pub struct Limits {
     pub bytes: u64,
 }
 
-/// Independently authenticated L/2.0 acceptance head. The digest is BLAKE3
+/// Independently authenticated L/2 acceptance head. The digest is BLAKE3
 /// over the preceding frame including its length, excluding its own digest.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Anchor {
     /// Exact permitted view with tenant, issuer and workspace.
     pub scope: Ref,
+    /// None selects L/2.0. Some pins a single approved L/2.1 generation,
+    /// including the definition. Authenticated even for an empty journal.
+    pub generation: Option<Generation>,
     /// Unique store identity never reused after a restore or fork.
     pub incarnation: NonZeroU64,
     /// Latest successful writer claim, including empty sessions.
@@ -73,6 +76,23 @@ pub struct Anchor {
 }
 
 impl Anchor {
+    /// Provision L/2.1 with the complete independently verified generation.
+    ///
+    /// # Errors
+    /// Requires a definition pin. No implicit upgrade from an unbound head.
+    pub fn initial_bound(
+        generation: Generation,
+        incarnation: NonZeroU64,
+    ) -> Result<Self, FrameError> {
+        if generation.definition().is_none() {
+            return Err(FrameError::Invalid);
+        }
+        let mut anchor =
+            Self::initial(generation.scope().clone(), incarnation)?;
+        anchor.generation = Some(generation);
+        Ok(anchor)
+    }
+
     /// Provision a fresh empty store. Never infer genesis from a missing head.
     ///
     /// # Errors
@@ -86,6 +106,7 @@ impl Anchor {
         }
         Ok(Self {
             scope,
+            generation: None,
             incarnation,
             epoch: 0,
             sequence: 0,
@@ -136,8 +157,42 @@ impl<A: AnchorStore> FileJournal<A> {
     /// Rejects competing locks, wrong views, unsupported encodings, gaps,
     /// duplicate operations, stale or ahead histories and exhausted budgets.
     pub fn open(
+        file: File,
+        scope: Ref,
+        owner: A,
+        limits: Limits,
+    ) -> Result<Self, FrameError> {
+        Self::recover(file, scope, None, owner, limits)
+    }
+
+    /// Recover L/2.1 using one independently approved generation. The host
+    /// verifies the live deployment and evidence before open and every retry.
+    /// No definition or capability can be inferred from file contents.
+    ///
+    /// # Errors
+    /// Rejects unbound or changed generations and all errors of [Self::open].
+    pub fn open_bound(
+        file: File,
+        trusted: Generation,
+        owner: A,
+        limits: Limits,
+    ) -> Result<Self, FrameError> {
+        if trusted.definition().is_none() {
+            return Err(FrameError::Invalid);
+        }
+        Self::recover(
+            file,
+            trusted.scope().clone(),
+            Some(trusted),
+            owner,
+            limits,
+        )
+    }
+
+    fn recover(
         mut file: File,
         scope: Ref,
+        generation: Option<Generation>,
         mut owner: A,
         limits: Limits,
     ) -> Result<Self, FrameError> {
@@ -151,7 +206,7 @@ impl<A: AnchorStore> FileJournal<A> {
             return Err(FrameError::Limit);
         }
         let trusted = owner.load(&scope)?;
-        if trusted.scope != scope {
+        if trusted.scope != scope || trusted.generation != generation {
             return Err(FrameError::Untrusted);
         }
         if usize::try_from(trusted.sequence).map_err(|_| FrameError::Limit)? >
@@ -160,6 +215,7 @@ impl<A: AnchorStore> FileJournal<A> {
             return Err(FrameError::Limit);
         }
         let mut cursor = Anchor::initial(scope.clone(), trusted.incarnation)?;
+        cursor.generation = generation;
         let mut journal =
             LocalJournal::new(scope, limits.records, limits.members)?;
         file.rewind()?;
@@ -229,9 +285,10 @@ impl<A: AnchorStore> FileJournal<A> {
         {
             return Err(FrameError::Untrusted);
         }
-        // L/2.0 cannot represent a definition pin. Never drop it on replay.
-        if generation.definition().is_some() {
-            return Err(FrameError::Invalid);
+        match &self.anchor.generation {
+            Some(trusted) if trusted == generation => {},
+            None if generation.definition().is_none() => {},
+            _ => return Err(FrameError::Invalid),
         }
         let result = self
             .journal
