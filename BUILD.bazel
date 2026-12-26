@@ -281,3 +281,11 @@ qualification_test(
     )
     for panel in ["dp", "py", "mep", "esc", "kolchin"]
 ]
+
+qualification_test(
+    name = "population_scale",
+    args = ["scale"],
+    inputs = [":workspace", "qualification/scale/population_scale.rs"],
+    runner = "qualification/scale/run.sh",
+    timeout = "long",
+)
