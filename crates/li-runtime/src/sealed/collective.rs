@@ -4,8 +4,8 @@
 //! and deterministic configuration to one immutable generation. Each ordered
 //! query asks for co-reference with its first member, including that member.
 //! Noise never co-refers. Outside mass cannot meet this request. No identity
-//! allocation, host effects or resolution commit. File recovery covers only
-//! accepted evidence. Every retry recomputes from freshly authorized inputs.
+//! allocation or host effects. CollectiveLane journals evidence only.
+//! The separate resolution module opts in to L/2.2 terminal results.
 
 use std::{
     collections::BTreeMap,
@@ -25,6 +25,7 @@ use li_inference::finite::{self, SolveError};
 use li_storage::ledger::acceptance::LocalJournal;
 
 mod journal;
+pub mod resolution;
 pub use journal::{EvidenceJournal, JournalAccess, JournalFence};
 
 use super::{
@@ -83,10 +84,9 @@ pub struct CollectiveLane<'owner, G: Fence, J = LocalJournal> {
     journal: &'owner mut PrivateJournal<J>,
 }
 
-struct Worker<G, J> {
+struct Engine<G> {
     projection: Projection,
     providers: BTreeMap<ProviderId, Box<dyn FactorProvider>>,
-    journal: Arc<Mutex<J>>,
     limits: Limits,
     gate: Arc<G>,
 }
@@ -109,18 +109,29 @@ impl<'owner, G: Fence, J: EvidenceJournal<G>> CollectiveLane<'owner, G, J> {
         let generation = projection.generation.clone();
         let gate = Arc::new(gate);
         journal.inspect()?;
-        let worker = Worker {
+        let worker = Engine {
             projection,
             providers,
-            journal: journal.0.clone(),
+
             limits,
             gate: gate.clone(),
         };
+        let store = journal.0.clone();
         let lane = Lane::start_internal(
             generation,
             limits.slots,
             SharedGate(gate),
-            move |b, c| worker.run(b, c),
+            move |b, c| {
+                let op = worker.operation(b)?;
+                worker.preflight(b, c)?;
+                store.lock().map_err(|_| Failure::Closed)?.record(
+                    worker.gate.as_ref(),
+                    b,
+                    c,
+                    &op,
+                )?;
+                worker.infer(b, c).map(|(reply, _)| reply)
+            },
         )?;
         Ok(Self { lane, journal })
     }
@@ -160,12 +171,11 @@ impl<'owner, G: Fence, J: EvidenceJournal<G>> CollectiveLane<'owner, G, J> {
     }
 }
 
-impl<G: Fence, J: EvidenceJournal<G>> Worker<G, J> {
-    fn accept(
-        &self,
-        b: &SealedBatch,
-        c: &Cancellation,
-    ) -> Result<(), Failure> {
+impl<G: Fence> Engine<G> {
+    fn operation(&self, b: &SealedBatch) -> Result<Ref, Failure> {
+        if self.projection.generation != *b.generation() {
+            return Err(Failure::Stale);
+        }
         if self
             .projection
             .observations
@@ -175,6 +185,13 @@ impl<G: Fence, J: EvidenceJournal<G>> Worker<G, J> {
         {
             return Err(Failure::Invalid);
         }
+        operation_ref(b)
+    }
+    fn preflight(
+        &self,
+        b: &SealedBatch,
+        c: &Cancellation,
+    ) -> Result<(), Failure> {
         // Query static provider metadata only. Candidate generation and
         // emission are permitted only after evidence acceptance.
         let authorize = || {
@@ -192,31 +209,14 @@ impl<G: Fence, J: EvidenceJournal<G>> Worker<G, J> {
             authorize()?;
             provider.scoped().ok_or(Failure::Unsupported)?;
         }
-        let scope = b.generation().scope();
-        // D2 compares generation and ordered evidence in addition to the key
-        // and revision. This lane fixes the query, grouping and output mode.
-        let op = Ref::new(
-            scope.tenant(),
-            scope.issuer().clone(),
-            Kind::Operation,
-            &b.operation().to_string(),
-            "co-reference-first-v1",
-        )
-        .map_err(|_| Failure::Invalid)?;
-        self.journal.lock().map_err(|_| Failure::Closed)?.record(
-            self.gate.as_ref(),
-            b,
-            c,
-            &op,
-        )
+        Ok(())
     }
 
-    fn run(
+    fn infer(
         &self,
         b: &SealedBatch,
         c: &Cancellation,
-    ) -> Result<Reply, Failure> {
-        self.accept(b, c)?;
+    ) -> Result<(Reply, admission::Model), Failure> {
         let check =
             || !c.requested() && self.gate.with_access(b, || ()).is_some();
         let stopped = || {
@@ -280,10 +280,28 @@ impl<G: Fence, J: EvidenceJournal<G>> Worker<G, J> {
                 Probability::try_new(value).map_err(|_| Failure::Provider)?,
             ));
         }
-        Ok(Reply {
-            generation: b.generation().clone(),
-            operation: b.operation(),
-            members,
-        })
+        Ok((
+            Reply {
+                generation: b.generation().clone(),
+                operation: b.operation(),
+                members,
+            },
+            model,
+        ))
     }
+}
+
+fn operation_ref(b: &SealedBatch) -> Result<Ref, Failure> {
+    let scope = b.generation().scope();
+    // D2 compares generation and ordered evidence in addition to the key
+    // and revision. This lane fixes the query, grouping and output mode.
+    let op = Ref::new(
+        scope.tenant(),
+        scope.issuer().clone(),
+        Kind::Operation,
+        &b.operation().to_string(),
+        "co-reference-first-v1",
+    )
+    .map_err(|_| Failure::Invalid)?;
+    Ok(op)
 }

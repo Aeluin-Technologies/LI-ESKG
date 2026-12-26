@@ -136,8 +136,8 @@ fn unread_result_does_not_block_foreign_progress() -> Test {
 fn cancel_during_callback_and_queued_sibling_keep_credits_until_consumed()
 -> Test {
     let g = generation("t", "1")?;
-    let (started, signal) = std::sync::mpsc::channel();
-    let (release, wait) = std::sync::mpsc::channel();
+    let (started, signal) = std::sync::mpsc::sync_channel(1);
+    let (release, wait) = std::sync::mpsc::sync_channel(1);
     let lane = Lane::start(g.clone(), 2, Gate::default(), move |b, c| {
         started.send(b.operation()).map_err(|_| Failure::Provider)?;
         wait.recv_timeout(Duration::from_secs(3))
@@ -317,7 +317,7 @@ fn same_source_with_changed_deployment_or_downgrade_never_calls_provider()
     let trusted = g.clone().with_definition(approved, "strict", 1)?;
     let alternate =
         g.with_definition(make("other", "strict")?, "strict", 1)?;
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let lane = Lane::start(trusted, 1, Gate::default(), move |b, c| {
         tx.send(()).map_err(|_| Failure::Provider)?;
         paired(b, c)

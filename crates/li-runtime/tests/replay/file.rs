@@ -73,8 +73,8 @@ fn cancel_after_sync_reopen_and_recompute_exactly_once_per_attempt()
     let gate = Revocable::default();
     let file = tempfile::NamedTempFile::new()?;
     let mut journal = reopen(&file, &head, &gate, scope)?;
-    let (tx, entered) = mpsc::channel();
-    let (resume, rx) = mpsc::channel();
+    let (tx, entered) = mpsc::sync_channel(1);
+    let (resume, rx) = mpsc::sync_channel(1);
     let lane = start_with(
         &mut journal,
         p.clone(),
@@ -136,8 +136,8 @@ fn superseded_anchor_blocks_emission_before_any_file_append()
     let gate = Revocable::default();
     let file = tempfile::NamedTempFile::new()?;
     let mut journal = reopen(&file, &head, &gate, scope)?;
-    let (tx, entered) = mpsc::channel();
-    let (_resume, rx) = mpsc::channel();
+    let (tx, entered) = mpsc::sync_channel(1);
+    let (_resume, rx) = mpsc::sync_channel(1);
     let lane = start_with(
         &mut journal,
         p.clone(),
@@ -234,3 +234,5 @@ fn generation_bound_replay_refuses_changed_deployment_and_unbound_open()
     assert_eq!(head.load(p.generation.scope())?.sequence, 1);
     Ok(())
 }
+
+mod resolution;

@@ -98,7 +98,7 @@ fn artifact() -> ProviderArtifact {
 struct Pair {
     unsupported: bool,
     first_candidate: Option<mpsc::SyncSender<std::time::Instant>>,
-    block: Option<(mpsc::Sender<()>, std::sync::Mutex<mpsc::Receiver<()>>)>,
+    block: Option<(mpsc::SyncSender<()>, std::sync::Mutex<mpsc::Receiver<()>>)>,
 }
 impl FactorProvider for Pair {
     fn artifact(&self) -> ProviderArtifact {
@@ -275,8 +275,8 @@ fn cancel_during_emission_keeps_marker_and_releases_capacity_after_cleanup()
         1,
         2,
     )?);
-    let (tx, entered) = mpsc::channel();
-    let (resume, rx) = mpsc::channel();
+    let (tx, entered) = mpsc::sync_channel(1);
+    let (resume, rx) = mpsc::sync_channel(1);
     let lane = start(
         &mut journal,
         p.clone(),
@@ -350,8 +350,8 @@ fn revoked_emission_cannot_release_or_resume_through_a_narrower_view()
         2,
     )?);
     let gate = Revocable::default();
-    let (tx, entered) = mpsc::channel();
-    let (resume, rx) = mpsc::channel();
+    let (tx, entered) = mpsc::sync_channel(1);
+    let (resume, rx) = mpsc::sync_channel(1);
     let lane = start_with(
         &mut journal,
         p.clone(),
