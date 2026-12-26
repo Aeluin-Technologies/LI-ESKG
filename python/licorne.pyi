@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from os import PathLike
 from typing import Protocol
 
@@ -357,3 +357,37 @@ class InteroperabilityProjector:
     def shacl(self) -> str: ...
 
 __version__: str
+
+class LocalOccurrence:
+    @property
+    def installation(self) -> str: ...
+    @property
+    def key(self) -> str: ...
+    @property
+    def revision(self) -> str: ...
+
+class LocalOperation: ...
+
+class LocalLane:
+    """Private fixture with no ledger, external effects or shared authority."""
+
+    def __init__(
+        self,
+        tenant: str,
+        scope: str,
+        generation: str,
+        capacity: int,
+        solve: Callable[[list[LocalOccurrence]], list[tuple[int, float]]],
+    ) -> None: ...
+    def occurrence(
+        self, installation: str, key: str, revision: str
+    ) -> LocalOccurrence: ...
+    def submit_batch(
+        self, operation: int, rows: list[LocalOccurrence]
+    ) -> LocalOperation: ...
+    def status(self, op: LocalOperation) -> str: ...
+    def cancel(self, op: LocalOperation) -> None: ...
+    def await_result(
+        self, op: LocalOperation, timeout_ms: int
+    ) -> list[float]: ...
+    def close(self) -> None: ...
