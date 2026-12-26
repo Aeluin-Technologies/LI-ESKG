@@ -229,6 +229,10 @@ impl<A: AnchorStore> FileJournal<A> {
         {
             return Err(FrameError::Untrusted);
         }
+        // L/2.0 cannot represent a definition pin. Never drop it on replay.
+        if generation.definition().is_some() {
+            return Err(FrameError::Invalid);
+        }
         let result = self
             .journal
             .prepare(expected, operation, generation, members)?;
