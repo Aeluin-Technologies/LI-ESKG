@@ -255,10 +255,10 @@ class Spice:
         self.write(
             True,
             link("tenant", t, "member", "user", f"{t}/operator"),
-            link("ontology", f"{t}/li.identity", "parent", "tenant", t),
+            link("ontology", f"{t}/li-identity", "parent", "tenant", t),
             link(
                 "ontology",
-                f"{t}/li.identity",
+                f"{t}/li-identity",
                 "editor",
                 "user",
                 f"{t}/operator",
@@ -269,7 +269,7 @@ class Spice:
                 f"{t}/proposal",
                 "ontology",
                 "ontology",
-                f"{t}/li.identity",
+                f"{t}/li-identity",
             ),
             link(
                 "gol_resource", f"{t}/proposal", "source", "raw", f"{t}/model"
