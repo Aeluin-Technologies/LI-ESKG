@@ -16,12 +16,48 @@ from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from anchor import DIGESTS, anchor
 from li_splink import Record, Refused, Scope
 from li_splink.bridge import Plan, Session, resolve, resume
 from test_bridge import example
 
 
 class Qualification(unittest.TestCase):
+    def test_identity_hypothesis_exchange(self) -> None:
+        """An offline consumer must receive the authorized joint law intact."""
+        initial = anchor(corrected=False)
+        corrected = anchor(corrected=True)
+        with serve() as spice, TemporaryDirectory() as home:
+            path = Path(home) / "study.db"
+            spice.provision(initial)
+            owner = Owner(spice, initial, corrected)
+            for revision, plan in enumerate((initial, corrected), 1):
+                with closing(sqlite3.connect(path)) as db:
+                    first = resolve(db, owner, plan, owner.extract)
+                with closing(sqlite3.connect(path)) as db:
+                    for grant in ("row-3", "influence", "export"):
+                        owner.revoke_at("transfer", grant)
+                        with self.assertRaises(Refused):
+                            resume(db, owner, plan)
+                        self.assertEqual(owner.denial, ("transfer", grant))
+                        owner.restore()
+                    restored = resume(db, owner, plan)
+                self.assertEqual(owner.extracted, revision)
+                self.assertEqual(owner.effects, [])
+                self.assertTrue(restored.replayed)
+                self.assertEqual(restored.revision, revision)
+                self.assertEqual(restored.exchange, first.exchange)
+                self.assertEqual(restored.decision, "Hypothesis")
+                self.assertCountEqual(
+                    [labels for labels, _ in restored.partitions],
+                    [[0, 1, 0], [0, 1, 1], [0, 1, 2]],
+                )
+                raw = restored.exchange.encode()
+                self.assertEqual(sha256(raw).hexdigest(), DIGESTS[revision])
+                output = os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR")
+                if output:
+                    (Path(output) / f"anchor-{revision}.json").write_bytes(raw)
+
     def test_scoped_revisions(self) -> None:
         first = example()
         second = replace(first, tenant="t2", scope=Scope(b"Q" * 32, 1, 2))
@@ -333,11 +369,20 @@ class Owner:
         self.spice.write(True, assignment(self.base.tenant, g))
         self.trigger = None
 
+    def names(self, plan: Plan) -> tuple[str, str, str]:
+        if plan == anchor(corrected=False):
+            return ("arden", "stone", "arden")
+        if plan == anchor(corrected=True):
+            return ("arden", "stone", "stone")
+        if plan.question != "buyers":
+            raise Refused("unregistered projection")
+        return ("smith", "smith", "stone")
+
     def extract(self, plan: Plan) -> tuple[Record, ...]:
         self.extracted += 1
         return tuple(
-            Record(r, "smith" if r.id < 3 else "stone", "110")
-            for r in plan.roster
+            Record(r, name, "110")
+            for r, name in zip(plan.roster, self.names(plan), strict=True)
         )
 
     def permitted(self, phase: str) -> bool:
@@ -380,9 +425,7 @@ class Owner:
                 # The preapproved roster and canonical values are fixed
                 # independently of the records supplied by the extractor.
                 expected = sha256()
-                for r, name in zip(
-                    plan.roster, ("smith", "smith", "stone"), strict=True
-                ):
+                for r, name in zip(plan.roster, self.names(plan), strict=True):
                     row = [r.id, r.source, r.content_hash.hex(), name, "110"]
                     expected.update(
                         json.dumps(row, separators=(",", ":")).encode()
