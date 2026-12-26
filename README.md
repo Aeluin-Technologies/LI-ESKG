@@ -10,6 +10,16 @@ event-state knowledge graph. The implementation separates three planes:
   decisions, revisions, dependencies, outbox entries, and receipts;
 - a host-only graph containing accepted native event-state relations.
 
+## Identity hypotheses
+
+The [operating guide](docs/v2/Identity-Resolution.md) covers the optional
+Splink 5 bridge, multimodal candidate union, competing partitions, private
+history, review and delivery. See the [reproducible BuildBuddy results](docs/v2/Identity-Qualification.md)
+for direct recall, full-panel inference, abstention and the limits of
+the authority checks. The [technology matrix](docs/v2/research/LI-Identity-Decisions.md)
+explains the solver choices. These studies have separate workloads from
+the historical microbenchmarks below.
+
 ## Python
 
 The typed `licorne` extension exposes V2 observations, collective inference,

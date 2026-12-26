@@ -9,7 +9,11 @@ Use the committed uv lock. No dependency is added to the native resolver.
 
 For the optional fuzzy, supervised and incremental profile see the
 [v2 model and data contract](PROFILES.md). The following sections describe
-the original exact profile.
+the original exact profile. With the matching native extension, the
+[private proposal bridge](../../docs/v2/Identity-Resolution.md) uses the
+fuzzy profile and the complete multimodal union. Its journal, host
+authorization and [test evidence](../../docs/v2/Identity-Qualification.md)
+are distinct from this isolated adapter check.
 
 ## Input and authority
 

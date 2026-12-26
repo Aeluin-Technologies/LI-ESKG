@@ -165,3 +165,12 @@ Supplemental edges may have a different selection mechanism and error
 distribution. Validate calibration on that support before using the scores
 as evidence. A row pair missing all comparisons retains the model prior,
 which contributes zero after removal of prior log odds.
+
+## Larger public studies
+
+The separate `predict_panel` entry point is limited to 512 records and
+65,536 pairs. It preserves the union checks under the distinct
+`li-splink/jw88-postcode/panel/v1` identifier. Use it with the
+[ordered panel experiment](../../docs/v2/Identity-Qualification.md) on
+public or generated records. The private journal still requires the
+256-row union profile.
