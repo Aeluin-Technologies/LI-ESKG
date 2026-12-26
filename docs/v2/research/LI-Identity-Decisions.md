@@ -4,7 +4,8 @@ This supplements [LI-R1](LI-R1.md) and [LI-R2](LI-R2.md). The decision
 criterion is whether the implementation adds a capability that survives
 LI's projection, dependence, revision and uncertainty contracts. Licenses
 below apply to the named projects. A distribution still needs a review of
-the actual transitive closure. The external tools other than Splink were
+the actual transitive closure. The [comparison study](../Identity-Selection.md) also executes SALSO,
+exchanger and CHOMPER in an isolated R target. Other alternatives were
 reviewed from publications, documentation and source. No timings for
 unexecuted third-party code are implied.
 

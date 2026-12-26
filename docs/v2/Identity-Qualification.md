@@ -1,5 +1,8 @@
 # Identity resolution qualification
 
+See [partition model selection](Identity-Selection.md) for the later
+order, loss, calibration, external comparison and durable publication runs.
+
 The [operating guide](Identity-Resolution.md) specifies supported actions.
 The [method comparison](research/LI-Identity-Decisions.md) records the
 solver and dependency choices. All studies use generated or publicly

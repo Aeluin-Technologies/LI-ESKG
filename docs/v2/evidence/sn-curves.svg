@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="360" viewBox="0 0 1000 360" role="img">
+<title>Spend Network · ordered marginals</title>
+<desc>Reliability for ten nonempty bins versus ideal calibration. Selective pair risk drops only slightly as the confidence threshold excludes all positive calls.</desc>
+<rect width="1000" height="360" fill="#ffffff"/>
+<g fill="#18324a" font-family="system-ui,sans-serif" font-size="13">
+<text x="80" y="29" text-anchor="start" font-size="20">Reliability</text>
+<text x="80" y="53" text-anchor="start" font-size="14">Observed link frequency</text>
+<path d="M80 280 L460 280" stroke="#dee5ea"/>
+<text x="70" y="285" text-anchor="end" font-size="13">0</text>
+<text x="80" y="305" text-anchor="middle" font-size="13">0</text>
+<path d="M80 230 L460 230" stroke="#dee5ea"/>
+<text x="70" y="235" text-anchor="end" font-size="13">0.25</text>
+<text x="175" y="305" text-anchor="middle" font-size="13">0.25</text>
+<path d="M80 180 L460 180" stroke="#dee5ea"/>
+<text x="70" y="185" text-anchor="end" font-size="13">0.5</text>
+<text x="270" y="305" text-anchor="middle" font-size="13">0.5</text>
+<path d="M80 130 L460 130" stroke="#dee5ea"/>
+<text x="70" y="135" text-anchor="end" font-size="13">0.75</text>
+<text x="365" y="305" text-anchor="middle" font-size="13">0.75</text>
+<path d="M80 80 L460 80" stroke="#dee5ea"/>
+<text x="70" y="85" text-anchor="end" font-size="13">1</text>
+<text x="460" y="305" text-anchor="middle" font-size="13">1</text>
+<text x="575" y="29" text-anchor="start" font-size="20">Selective risk</text>
+<text x="575" y="53" text-anchor="start" font-size="14">Pair errors per 10,000 retained decisions</text>
+<path d="M575 280 L955 280" stroke="#dee5ea"/>
+<text x="565" y="285" text-anchor="end" font-size="13">0</text>
+<text x="575" y="305" text-anchor="middle" font-size="13">99.80%</text>
+<path d="M575 230 L955 230" stroke="#dee5ea"/>
+<text x="565" y="235" text-anchor="end" font-size="13">1</text>
+<text x="670" y="305" text-anchor="middle" font-size="13">99.85%</text>
+<path d="M575 180 L955 180" stroke="#dee5ea"/>
+<text x="565" y="185" text-anchor="end" font-size="13">2</text>
+<text x="765" y="305" text-anchor="middle" font-size="13">99.90%</text>
+<path d="M575 130 L955 130" stroke="#dee5ea"/>
+<text x="565" y="135" text-anchor="end" font-size="13">3</text>
+<text x="860" y="305" text-anchor="middle" font-size="13">99.95%</text>
+<path d="M575 80 L955 80" stroke="#dee5ea"/>
+<text x="565" y="85" text-anchor="end" font-size="13">4</text>
+<text x="955" y="305" text-anchor="middle" font-size="13">100.00%</text>
+<path d="M80 280 L460 80" stroke="#8b959c"/>
+<text x="270" y="338" text-anchor="middle" font-size="13">Mean predicted probability</text>
+<text x="765" y="338" text-anchor="middle" font-size="13">Coverage across all pairs</text>
+<polyline points="80.00,279.98 80.17,273.13 81.32,278.77 87.99,273.10 101.68,280.00 164.96,261.82 230.56,260.00 322.02,135.17 397.10,80.00 425.24,80.00" stroke="#006e74" stroke-width="2.5" fill="none"/>
+<circle cx="80.00" cy="279.98" r="4.5" fill="#006e74" stroke="white"/>
+<circle cx="80.17" cy="273.13" r="4.5" fill="#006e74" stroke="white"/>
+<circle cx="81.32" cy="278.77" r="4.5" fill="#006e74" stroke="white"/>
+<circle cx="87.99" cy="273.10" r="4.5" fill="#006e74" stroke="white"/>
+<circle cx="101.68" cy="280.00" r="4.5" fill="#006e74" stroke="white"/>
+<circle cx="164.96" cy="261.82" r="4.5" fill="#006e74" stroke="white"/>
+<circle cx="230.56" cy="260.00" r="4.5" fill="#006e74" stroke="white"/>
+<circle cx="322.02" cy="135.17" r="4.5" fill="#006e74" stroke="white"/>
+<circle cx="397.10" cy="80.00" r="4.5" fill="#006e74" stroke="white"/>
+<circle cx="425.24" cy="80.00" r="4.5" fill="#006e74" stroke="white"/>
+<polyline points="955.00,110.38 881.55,149.78 772.13,173.39 676.20,173.34 632.73,177.27" stroke="#9a4825" stroke-width="2.5" fill="none"/>
+<circle cx="955.00" cy="110.38" r="4.5" fill="#9a4825" stroke="white"/>
+<circle cx="881.55" cy="149.78" r="4.5" fill="#9a4825" stroke="white"/>
+<circle cx="772.13" cy="173.39" r="4.5" fill="#9a4825" stroke="white"/>
+<circle cx="676.20" cy="173.34" r="4.5" fill="#9a4825" stroke="white"/>
+<circle cx="632.73" cy="177.27" r="4.5" fill="#9a4825" stroke="white"/>
+<text x="955" y="98" text-anchor="middle" font-size="13">61 links</text>
+<text x="872" y="137" text-anchor="middle" font-size="13">32</text>
+<text x="773" y="164" text-anchor="middle" font-size="13">25</text>
+<text x="647" y="158" text-anchor="middle" font-size="13">0</text>
+<text x="620" y="199" text-anchor="middle" font-size="13">0</text>
+</g></svg>

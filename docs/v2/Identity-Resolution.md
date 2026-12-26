@@ -1,6 +1,6 @@
 # Operating the LI identity proposal profile
 
-[Scientific results](Identity-Qualification.md) · [Technology decisions](research/LI-Identity-Decisions.md) · [Source profiles](../../providers/splink/PROFILES.md)
+[Partition model selection](Identity-Selection.md) · [Scientific results](Identity-Qualification.md) · [Technology decisions](research/LI-Identity-Decisions.md) · [Source profiles](../../providers/splink/PROFILES.md)
 
 This guide describes the implemented interfaces. The architecture and
 roadmap documents also discuss designs beyond these interfaces. Keep the
@@ -58,13 +58,19 @@ recovered = resume(reopened_db, authority, plan, deliver=False)
    the complete union with the same full reference table. LI rejects
    deviations from the first predictions, missing pairs, repeated pairs
    or invalid provenance. Only the replacement set enters the factor.
-5. The solver proposes a distribution. Check `exchange` for the status,
+5. The solver proposes a distribution. For exact rosters of two to six
+   records, [review](../../crates/li-inference/src/partitions/review.rs)
+   compares expected loss with abstention and reports ties. A tie always
+   defers the recommendation. Check `exchange` for the status,
    basis, support and omitted mass bound. For a reviewed revision authorize
    the full canonical assignment under a **new** operation. Only an exact
    supported partition can be accepted. A contest and an abstention stay
    distinct from an unreconciled accepted revision. A single high edge
    weight never creates a host entity.
-6. Recheck publication and transfer rights. For a pending replacement or
+6. Recheck publication and transfer rights. Preserve the exact approved
+   proposal bytes outside the journal. Under a new lease supply them via
+   Session.publication for resume. The [PostgreSQL host](../../providers/postgres/README.md)
+   provides this record and a fenced destination on one primary. For a pending replacement or
    withdrawal request `deliver=True` with independent materialization
    authority. The sink must replace the entire effective timeline
    atomically and idempotently by scoped operation. Avoid delegating an
@@ -104,7 +110,7 @@ finite energy or exclusion. For example, 010 means the first and last
 occurrences coincide with an intervening different identity. Label numbers
 are local to each world.
 
-For m scored pairs, with base-two posterior log odds w and approved random
+The historical default uses pooled-llr/v1. For m scored pairs, with base-two posterior log odds w and approved random
 pair prior r, set e = (ln(2) w − logit(r)) / max(1,m). The private law is
 
     log q(π) = b number_of_blocks(π) + Σ_same e + Σ_pattern energy − log Z
@@ -114,6 +120,10 @@ Removing log prior odds avoids charging the Splink prior again. Averaging
 is a geometric pool of comparisons sharing rows and frequency estimates.
 It is a conservative modeling choice, with sensitivity to graph density.
 It does not establish a generative likelihood or population calibration.
+The opt-in roster-llr/v2 uses max(1,n(n−1)/2) in place of max(1,m).
+An exactly neutral new score has no effect on existing weights for a fixed
+authorized roster and fixed frequency model. Changing the roster changes
+the scale. Reauthorize the model and operation and calibrate separately.
 Missing edges are neutral in this law. Marginal co-reference sums over
 all supported worlds in which the two labels agree. Approximate
 probabilities condition on the retained support. Inspect the missing mass
@@ -153,7 +163,10 @@ one-way profile `li/identity-proposal/v1` carries a revision and proposal.
 The [GOL contract](../../qualification/gol/contract.json) fixes the result
 kind to `IdentityHypothesis`. Its [restricted envelope](../../qualification/gol/identity.golt)
 carries hex-encoded postcard bytes and BLAKE3, checked against an authenticated
-cut. The GOL fixture admits at most 32,600 bytes before hex encoding.
+cut. The original inline fixture admits at most 32,600 bytes before hex encoding.
+For larger proposals the separate li/identity-blocks/v1 profile authorizes
+the ordered manifest, verifies every 16 KiB block and rechecks the full
+exchange before release. It retains the original resource limits.
 The bridge's private JSON view needs a trusted adapter for this envelope.
 The host must reject unsupported definitions and unverified substitutions.
 Consumers, including a future Amarth reader, have no return path into LI
