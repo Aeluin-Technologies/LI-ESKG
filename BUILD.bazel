@@ -138,3 +138,16 @@ qualification_test(
     runner = "build/qualify.sh",
     timeout = "long",
 )
+
+qualification_test(
+    name = "exchangeable",
+    args = ["exchangeable"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/uv.lock",
+        "providers/splink/integration/**/*.py",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
