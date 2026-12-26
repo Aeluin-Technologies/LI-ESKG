@@ -10,6 +10,7 @@
 
 mod draws;
 mod enumerate;
+pub(crate) mod mass;
 mod reuse;
 
 use std::collections::BTreeMap;
@@ -19,6 +20,7 @@ use li_core::scoped::{Kind, Ref};
 use li_factors::admission::{Model, Value};
 use thiserror::Error;
 
+use self::mass::Mass;
 use crate::BatchPosterior;
 
 /// Failures of the finite profile.
@@ -159,12 +161,13 @@ impl<'a> Posterior<'a> {
         {
             return Err(SolveError::Invalid);
         }
-        Ok(component
-            .worlds
-            .iter()
-            .filter(|w| w.values.get(i) == Some(&value))
-            .map(|w| w.weight)
-            .sum())
+        let mut event = Mass::default();
+        for world in &component.worlds {
+            if world.values.get(i) == Some(&value) {
+                event.add(world.weight);
+            }
+        }
+        event.probability()
     }
 
     /// Duplicate probability, treating noise as having no referent.
@@ -181,7 +184,7 @@ impl<'a> Posterior<'a> {
         }
         let (a, i) = self.locate(left)?;
         let (b, j) = self.locate(right)?;
-        let mut probability = 0.0;
+        let mut event = Mass::default();
         if std::ptr::eq(a, b) {
             for w in &a.worlds {
                 let x = w.values.get(i).ok_or(SolveError::Invalid)?;
@@ -190,17 +193,17 @@ impl<'a> Posterior<'a> {
                     return Err(SolveError::Unresolved);
                 }
                 if x == y && !matches!(x, Value::Noise) {
-                    probability += w.weight;
+                    event.add(w.weight);
                 }
             }
         } else {
             // Birth-capable occurrences are always in one component.
-            let mut mass = BTreeMap::new();
+            let mut mass = BTreeMap::<_, Mass>::new();
             for w in &a.worlds {
                 match w.values.get(i).ok_or(SolveError::Invalid)? {
                     Value::Outside => return Err(SolveError::Unresolved),
                     Value::Existing(id) => {
-                        *mass.entry(id).or_insert(0.0) += w.weight
+                        mass.entry(id).or_default().add(w.weight);
                     },
                     _ => (),
                 }
@@ -210,18 +213,18 @@ impl<'a> Posterior<'a> {
                     Value::Outside => return Err(SolveError::Unresolved),
                     Value::Existing(id) => {
                         if let Some(p) = mass.get(id) {
-                            let contribution = p * w.weight;
+                            let contribution = p.probability()? * w.weight;
                             if contribution == 0.0 {
                                 return Err(SolveError::Numeric);
                             }
-                            probability += contribution;
+                            event.add(contribution);
                         }
                     },
                     _ => (),
                 }
             }
         }
-        Ok(probability)
+        event.probability()
     }
 
     /// Whole-assignment 0/1 loss with abstention cost 1/2. Sum over

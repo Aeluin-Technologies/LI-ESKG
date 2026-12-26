@@ -980,3 +980,16 @@ fn old_only_revocation_discards_attempt_and_restarts_current_cold()
 }
 
 mod qualification;
+
+#[test]
+fn certain_events_stay_in_range_over_all_fifty_two_birth_worlds()
+-> Result<(), Error> {
+    let model = Fixture::new("abcde", true)?.model()?;
+    let posterior = solve(&model, 1000, || true)?;
+    let worlds = posterior.complete()?.first().ok_or("component")?.worlds();
+    assert_eq!(worlds.len(), 52);
+    let first = pin(Kind::Observation, "a")?;
+    assert_eq!(posterior.marginal(&first, &Value::Birth(0))?, 1.0);
+    assert_eq!(posterior.co_reference(&first, &first)?, 1.0);
+    Ok(())
+}
