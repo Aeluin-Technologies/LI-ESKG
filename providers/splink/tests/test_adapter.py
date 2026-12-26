@@ -119,9 +119,9 @@ class Adapter(unittest.TestCase):
         good = {
             "unique_id_l": 0,
             "unique_id_r": 1,
-            "match_key": "0",
-            "match_probability": 0.9,
-            "match_weight": 3.169925,
+            "match_key": "1",
+            "match_probability": 0.5,
+            "match_weight": 0.0,
         }
         for issue in (
             {},
@@ -138,7 +138,7 @@ class Adapter(unittest.TestCase):
                         good,
                         good
                         | (
-                            {"unique_id_l": 1, "unique_id_r": 2}
+                            {"unique_id_l": 1, "unique_id_r": 3}
                             if issue
                             else {}
                         )
@@ -148,3 +148,69 @@ class Adapter(unittest.TestCase):
                 self.assertRaises(Refused),
             ):
                 predict(SCOPE, ROWS, MODEL, active)
+
+    def test_returned_rule_must_be_first_nonmissing_agreement(self) -> None:
+        for i, j, rule in ((0, 1, "0"), (0, 3, "1"), (1, 2, "1"), (2, 3, "0")):
+            row = {
+                "unique_id_l": i,
+                "unique_id_r": j,
+                "match_key": rule,
+                "match_probability": 0.5,
+                "match_weight": 0.0,
+            }
+            with (
+                self.subTest(i=i, j=j, rule=rule),
+                patch("li_splink.adapter._predictions", return_value=[row]),
+                self.assertRaisesRegex(Refused, "prediction"),
+            ):
+                predict(SCOPE, ROWS, MODEL, active)
+        missing = (record(1, None, None), record(2, "", " "))
+        with (
+            patch(
+                "li_splink.adapter._predictions",
+                return_value=[
+                    {
+                        "unique_id_l": 0,
+                        "unique_id_r": 1,
+                        "match_key": "0",
+                        "match_probability": 0.5,
+                        "match_weight": 0.0,
+                    }
+                ],
+            ),
+            self.assertRaisesRegex(Refused, "prediction"),
+        ):
+            predict(SCOPE, missing, MODEL, active)
+
+    def test_log2_odds_validate_both_tails_without_overflow(self) -> None:
+        for probability, weight, valid in (
+            (0.9, -3.0, False),
+            (0.5 + 1e-10, 0.0, False),
+            (0.5 + 1e-16, 0.0, True),
+            (0.0, -100.0, False),
+            (1.0, 50.0, False),
+            (2.0**-100, -100.0, True),
+            (2.0**-99, -100.0, False),
+            (2.0**-1074, -1074.0, True),
+            (0.0, -2000.0, True),
+            (1.0, 2000.0, True),
+            (0.0, 2000.0, False),
+            (1.0, -2000.0, False),
+        ):
+            row = {
+                "unique_id_l": 0,
+                "unique_id_r": 1,
+                "match_key": "1",
+                "match_probability": probability,
+                "match_weight": weight,
+            }
+            with (
+                self.subTest(p=probability, w=weight),
+                patch("li_splink.adapter._predictions", return_value=[row]),
+            ):
+                if valid:
+                    result = predict(SCOPE, ROWS, MODEL, active)
+                    self.assertEqual(result.pairs[0].probability, probability)
+                else:
+                    with self.assertRaisesRegex(Refused, "prediction"):
+                        predict(SCOPE, ROWS, MODEL, active)

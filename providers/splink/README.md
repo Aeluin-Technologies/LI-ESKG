@@ -51,7 +51,14 @@ of pairs is a valid result. Treat any refusal as unavailable evidence.
 The v1 profile uses native `dedupe_only`, `block_on` for name then postcode,
 two `ExactMatch` comparisons and unthresholded `inference.predict()`.
 Splink deduplicates overlapping rules. The recorded rule is the first
-admitting rule. Optional native name frequency adjustment is recomputed
+admitting rule. For emitted pairs the adapter verifies that the first
+nonmissing equal field explains that rule. It also checks probability
+against the returned log2 odds in the numerically stable direction, using
+a relative tolerance of eight binary64 epsilons for exponentiation, addition
+and division. Endpoints require identical saturation. These checks cannot
+detect omitted candidates or a misspecified model. They neither enumerate
+pairs nor re-estimate probabilities from fields.
+Optional native name frequency adjustment is recomputed
 from the current projection only. Each call creates a fresh DuckDB
 connection with external access and spill disabled, one thread and a
 128 MB database memory setting. This does not bound total process memory.

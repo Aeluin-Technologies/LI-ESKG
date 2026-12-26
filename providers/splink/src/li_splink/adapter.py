@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from hashlib import sha256
 from json import dumps
-from math import isfinite
+from math import exp2, isclose, isfinite, ulp
 from typing import Protocol
 
 import duckdb
@@ -168,8 +168,30 @@ def _predictions(
         return linker.inference.predict().as_record_list()
 
 
+def _consistent_odds(probability: float, weight: float) -> bool:
+    """Check only the two representations of one returned prediction."""
+    tail = exp2(-abs(weight))
+    expected = (1.0 if weight >= 0 else tail) / (1.0 + tail)
+    if probability in (0.0, 1.0) or expected in (0.0, 1.0):
+        return probability == expected
+    # Allow binary64 rounding in POWER versus exp2, addition and division.
+    # No absolute floor: tiny probabilities must still agree relatively.
+    return isclose(probability, expected, rel_tol=8 * ulp(1.0), abs_tol=0.0)
+
+
+def _first_rule(left: Values, right: Values) -> str | None:
+    """Validate precedence on an emitted edge using its projected values."""
+    if left[0] is not None and left[0] == right[0]:
+        return "0"
+    if left[1] is not None and left[1] == right[1]:
+        return "1"
+    return None
+
+
 def _decode(
-    refs: tuple[Reference, ...], rows: Sequence[Mapping[str, object]]
+    refs: tuple[Reference, ...],
+    fields: tuple[Values, ...],
+    rows: Sequence[Mapping[str, object]],
 ) -> tuple[Pair, ...]:
     pairs: dict[tuple[int, int], Pair] = {}
     for row in rows:
@@ -182,11 +204,12 @@ def _decode(
             or not 0 <= i < j < len(refs)
             or (i, j) in pairs
             or type(rule) is not str
-            or rule not in ("0", "1")
+            or rule != _first_rule(fields[i], fields[j])
             or type(p) is not float
             or not 0 <= p <= 1
             or type(w) is not float
             or not isfinite(w)
+            or not _consistent_odds(p, w)
         ):
             raise _Reject("prediction")
         pairs[i, j] = Pair(
@@ -213,7 +236,7 @@ def predict(
         if splink.__version__ != "5.0.0" or duckdb.__version__ != "2.0.0":
             raise _Reject("version")
         refs, fields, digest = _project(records)
-        pairs = _decode(refs, _predictions(fields, model))
+        pairs = _decode(refs, fields, _predictions(fields, model))
         if active(scope) is not True:
             raise _Reject("inactive")
         return Evidence(
