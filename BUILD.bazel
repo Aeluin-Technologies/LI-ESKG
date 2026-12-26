@@ -138,3 +138,13 @@ qualification_test(
     runner = "build/qualify.sh",
     timeout = "long",
 )
+
+qualification_test(
+    name = "references",
+    inputs = ["qualification/references/compare.R"],
+    runner = "qualification/references/run.sh",
+    exec_properties = {
+        "container-image": "docker://docker.io/rocker/r-ver:4.5.2",
+    },
+    timeout = "long",
+)
