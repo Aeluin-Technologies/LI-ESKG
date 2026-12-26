@@ -4,6 +4,7 @@
 //! collective factor graphs, including exact-tree and loopy diagnostics.
 
 pub mod finite;
+pub mod partitions;
 pub mod solver;
 
 pub use solver::{

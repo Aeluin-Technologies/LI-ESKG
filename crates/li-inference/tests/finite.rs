@@ -982,6 +982,70 @@ fn old_only_revocation_discards_attempt_and_restarts_current_cold()
 mod qualification;
 
 #[test]
+fn sparse_partition_search_matches_admitted_dense_birth_law()
+-> Result<(), Error> {
+    use li_inference::partitions::{Problem, Search, solve as partitions};
+
+    // Compare the entire normalized law, independent of world ordering.
+    for seed in 1..=16 {
+        let mut batch = Fixture::new("dcba", true)?;
+        let mut problem = Problem {
+            size: 4,
+            ..Problem::default()
+        };
+        for a in 0..4u16 {
+            for b in a + 1..4u16 {
+                let score = f64::from((seed * (a + 3) + b) % 17) - 8.0;
+                problem.pairs.push((usize::from(a), usize::from(b), score));
+                batch.add(
+                    &format!("pair-{a}-{b}"),
+                    FactorTable::new(
+                        smallvec![u32::from(a), u32::from(b)],
+                        smallvec![a + 1, b + 1],
+                        (0..=a)
+                            .flat_map(|x| {
+                                (0..=b).map(
+                                    move |y| if x == y { score } else { 0.0 },
+                                )
+                            })
+                            .collect(),
+                        vec![],
+                    )?,
+                    None,
+                )?;
+            }
+        }
+        let model = batch.model()?;
+        let reference = solve(&model, 10_000, || true)?;
+        let worlds = reference
+            .complete()?
+            .first()
+            .ok_or("missing component")?
+            .worlds();
+        let report =
+            partitions(&problem, Search::Exact { work: 10_000 }, || true)?;
+        assert_eq!(worlds.len(), report.partitions.len());
+        for world in worlds {
+            let labels = world
+                .values
+                .iter()
+                .map(|v| match v {
+                    Value::Birth(label) => Ok(usize::from(*label)),
+                    _ => Err("unexpected domain"),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let actual = report
+                .partitions
+                .iter()
+                .find(|row| row.labels == labels)
+                .ok_or("missing world")?;
+            assert!((actual.probability - world.weight).abs() < 1e-12);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn certain_events_stay_in_range_over_all_fifty_two_birth_worlds()
 -> Result<(), Error> {
     let model = Fixture::new("abcde", true)?.model()?;
@@ -991,5 +1055,27 @@ fn certain_events_stay_in_range_over_all_fifty_two_birth_worlds()
     let first = pin(Kind::Observation, "a")?;
     assert_eq!(posterior.marginal(&first, &Value::Birth(0))?, 1.0);
     assert_eq!(posterior.co_reference(&first, &first)?, 1.0);
+    Ok(())
+}
+
+#[test]
+fn canonical_prefixes_save_work_on_eight_unconstrained_births()
+-> Result<(), Error> {
+    use li_inference::partitions::{Problem, Search, solve as partitions};
+
+    let model = Fixture::new("abcdefgh", true)?.model()?;
+    let problem = Problem {
+        size: 8,
+        ..Problem::default()
+    };
+    let work = 200_000;
+    // The dense oracle charges 8 * 8! visits before support filtering.
+    assert_eq!(solve(&model, work, || true).err(), Some(SolveError::Budget));
+    let report = partitions(&problem, Search::Exact { work }, || true)?;
+    let dense = solve(&model, 8 * 40_320, || true)?;
+    let rows = dense.complete()?.first().ok_or("component")?.worlds();
+    assert_eq!(report.partitions.len(), rows.len());
+    assert_eq!(report.work, 160_877);
+    assert_eq!(report.marginals.len(), 28);
     Ok(())
 }
