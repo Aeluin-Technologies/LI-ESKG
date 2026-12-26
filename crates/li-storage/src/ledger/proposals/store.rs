@@ -16,7 +16,7 @@ use crate::postcard_adapter::serialize;
 use crate::traits::KvOp;
 
 const COLUMN: ColumnFamily = ColumnFamily::ResolutionLedger;
-const MAX_EVENT: usize = 8 << 20;
+pub(super) const MAX_EVENT: usize = 8 << 20;
 const MAX_BYTES: usize = 64 << 20;
 const MAX_EVENTS: u64 = 65536;
 

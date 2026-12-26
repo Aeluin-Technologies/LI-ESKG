@@ -474,3 +474,54 @@ fn fixed_roster_preserves_law_and_records_the_new_document_edge() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn full_eight_record_exchange_survives_manifest_transport() -> Test {
+    use li_storage::ledger::proposals::blocks::{BLOCK_BYTES, Manifest};
+    let denied = Cell::new(None);
+    let mut journal = ProposalJournal::open(
+        MemoryKvBackend::new(),
+        pin(Kind::Scope, "scope")?,
+        Gatekeeper(&denied),
+    )?;
+    let result =
+        resolve(&mut journal, request(8)?, || Ok(batch(0.5, 3.0)), || true)?;
+    journal
+        .export(
+            &pin(Kind::Identity, "q")?,
+            2,
+            result.version,
+            |exchange| -> Test {
+                assert_eq!(exchange.proposal.partitions.len(), 4140);
+                assert_eq!(exchange.proposal.marginals.len(), 28);
+                let payload =
+                    li_storage::postcard_adapter::serialize(&exchange)?;
+                assert!(payload.len() > 65_536);
+                let manifest = Manifest::seal(&payload)?;
+                let chunks: Vec<_> = payload.chunks(BLOCK_BYTES).collect();
+                assert_eq!(chunks.len(), 5);
+                let verified = manifest.recover(chunks.iter().copied())?;
+                assert_eq!(verified, payload);
+                for omitted in 0..chunks.len() {
+                    let mut short = chunks.clone();
+                    short.remove(omitted);
+                    assert!(manifest.recover(short).is_err());
+                }
+                let mut duplicate = chunks.clone();
+                duplicate.push(chunks.first().ok_or("missing")?);
+                assert!(manifest.recover(duplicate).is_err());
+                let mut reordered = chunks.clone();
+                reordered.swap(0, 1);
+                assert!(manifest.recover(reordered).is_err());
+                let mut changed = payload;
+                let byte = changed.last_mut().ok_or("empty")?;
+                *byte ^= 1;
+                assert!(
+                    manifest.recover(changed.chunks(BLOCK_BYTES)).is_err()
+                );
+                Ok(())
+            },
+        )?
+        .ok_or("missing")??;
+    Ok(())
+}

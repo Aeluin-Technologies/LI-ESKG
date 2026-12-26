@@ -14,6 +14,7 @@
 
 #![deny(missing_docs)]
 
+pub mod blocks;
 mod codec;
 mod model;
 mod store;
