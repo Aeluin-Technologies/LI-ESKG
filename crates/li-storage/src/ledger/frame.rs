@@ -9,6 +9,8 @@
 
 mod codec;
 mod history;
+#[cfg(test)]
+mod interruption;
 mod resolution;
 use std::fs::File;
 use std::io::{Read, Seek, Write};
@@ -369,9 +371,17 @@ impl<A: AnchorStore> FileJournal<A> {
             ..self.anchor.clone()
         };
         self.fenced = true;
+        #[cfg(test)]
+        interruption::visit(0);
         self.file.write_all(&frame)?;
+        #[cfg(test)]
+        interruption::visit(1);
         self.file.sync_all()?;
+        #[cfg(test)]
+        interruption::visit(2);
         self.owner.advance(&self.anchor, &next)?;
+        #[cfg(test)]
+        interruption::visit(3);
         self.length = length;
         self.anchor = next;
         Ok(())
