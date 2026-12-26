@@ -14,7 +14,7 @@ use li_factors::{
 };
 use li_runtime::sealed::{
     Capabilities, Failure, Fence, SealedBatch,
-    collective::{CollectiveLane, Limits, PrivateJournal},
+    collective::{CollectiveLane, EvidenceJournal, Limits, PrivateJournal},
 };
 use li_storage::ledger::acceptance::LocalJournal;
 use smallvec::smallvec;
@@ -179,12 +179,12 @@ fn start(
 ) -> Result<CollectiveLane<'_, Private>, Failure> {
     start_with(journal, p, provider, Private)
 }
-fn start_with<G: Fence>(
-    journal: &mut PrivateJournal,
+fn start_with<G: Fence, J: EvidenceJournal<G>>(
+    journal: &mut PrivateJournal<J>,
     p: Projection,
     provider: Pair,
     gate: G,
-) -> Result<CollectiveLane<'_, G>, Failure> {
+) -> Result<CollectiveLane<'_, G, J>, Failure> {
     CollectiveLane::start(
         p,
         BTreeMap::from([(ID, Box::new(provider) as Box<dyn FactorProvider>)]),
@@ -358,3 +358,5 @@ fn revoked_emission_cannot_release_or_resume_through_a_narrower_view()
     assert_eq!(lane.finish()?.accepted().len(), 1);
     Ok(())
 }
+
+mod replay;

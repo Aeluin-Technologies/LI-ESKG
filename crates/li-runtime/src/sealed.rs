@@ -57,6 +57,9 @@ pub enum Failure {
     /// Wait expired. The operation retains its slot.
     #[error("wait expired")]
     Timeout,
+    /// A file or anchor barrier failed. Reconcile before any retry.
+    #[error("unconfirmed evidence acceptance")]
+    UnknownCommit,
     /// No worker available.
     #[error("closed")]
     Closed,

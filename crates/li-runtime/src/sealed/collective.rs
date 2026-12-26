@@ -1,10 +1,11 @@
-//! Single-owner finite inference and volatile evidence acceptance.
+//! Single-owner finite inference and single-owner evidence acceptance.
 //!
 //! The trusted host binds the entire projection, provider artifacts, limits
 //! and deterministic configuration to one immutable generation. Each ordered
 //! query asks for co-reference with its first member, including that member.
 //! Noise never co-refers. Outside mass cannot meet this request. No identity
-//! allocation, host effects, resolution commit or durable storage.
+//! allocation, host effects or resolution commit. File recovery covers only
+//! accepted evidence. Every retry recomputes from freshly authorized inputs.
 
 use std::{
     collections::BTreeMap,
@@ -21,9 +22,10 @@ use li_factors::{
     admission::{self, AdmissionError, Budget, Projection},
 };
 use li_inference::finite::{self, SolveError};
-use li_storage::ledger::acceptance::{
-    AdmissionError as JournalError, LocalJournal,
-};
+use li_storage::ledger::acceptance::LocalJournal;
+
+mod journal;
+pub use journal::{EvidenceJournal, JournalAccess, JournalFence};
 
 use super::{
     Cancellation, Failure, Fence, Lane, Operation, Reply, SealedBatch, Status,
@@ -54,16 +56,17 @@ impl<G: Fence> Fence for SharedGate<G> {
 
 /// Single-owner administrative handle. It survives failed starts and
 /// implicit lane shutdown. No user read authority is implied.
-pub struct PrivateJournal(Arc<Mutex<LocalJournal>>);
+pub struct PrivateJournal<J = LocalJournal>(Arc<Mutex<J>>);
 
 impl PrivateJournal {
     /// Transfer the trusted owner's journal into a reusable worker lease.
     pub fn new(journal: LocalJournal) -> Self {
         Self(Arc::new(Mutex::new(journal)))
     }
-
+}
+impl<J> PrivateJournal<J> {
     /// Inspect evidence only while no worker owns the journal.
-    pub fn inspect(&mut self) -> Result<&LocalJournal, Failure> {
+    pub fn inspect(&mut self) -> Result<&J, Failure> {
         Arc::get_mut(&mut self.0)
             .ok_or(Failure::Closed)?
             .get_mut()
@@ -75,26 +78,26 @@ impl PrivateJournal {
 /// One private generation and one exclusive journal lease. Restart with the
 /// same journal and original generation to replay an evidence marker.
 /// A correction requires a new key and a new approved generation.
-pub struct CollectiveLane<'owner, G: Fence> {
+pub struct CollectiveLane<'owner, G: Fence, J = LocalJournal> {
     lane: Lane<SharedGate<G>>,
-    journal: &'owner mut PrivateJournal,
+    journal: &'owner mut PrivateJournal<J>,
 }
 
-struct Worker<G> {
+struct Worker<G, J> {
     projection: Projection,
     providers: BTreeMap<ProviderId, Box<dyn FactorProvider>>,
-    journal: Arc<Mutex<LocalJournal>>,
+    journal: Arc<Mutex<J>>,
     limits: Limits,
     gate: Arc<G>,
 }
 
-impl<'owner, G: Fence> CollectiveLane<'owner, G> {
+impl<'owner, G: Fence, J: EvidenceJournal<G>> CollectiveLane<'owner, G, J> {
     /// Borrow the private journal exclusively and take the provider roster.
     /// No provider is invoked until a batch is submitted and authorized.
     pub fn start(
         projection: Projection,
         providers: BTreeMap<ProviderId, Box<dyn FactorProvider>>,
-        journal: &'owner mut PrivateJournal,
+        journal: &'owner mut PrivateJournal<J>,
         limits: Limits,
         gate: G,
     ) -> Result<Self, Failure> {
@@ -150,13 +153,13 @@ impl<'owner, G: Fence> CollectiveLane<'owner, G> {
     }
 
     /// Cancel and join before returning journal access to the private owner.
-    pub fn finish(self) -> Result<&'owner LocalJournal, Failure> {
+    pub fn finish(self) -> Result<&'owner J, Failure> {
         drop(self.lane);
         self.journal.inspect()
     }
 }
 
-impl<G: Fence> Worker<G> {
+impl<G: Fence, J: EvidenceJournal<G>> Worker<G, J> {
     fn accept(
         &self,
         b: &SealedBatch,
@@ -182,26 +185,12 @@ impl<G: Fence> Worker<G> {
             "co-reference-first-v1",
         )
         .map_err(|_| Failure::Invalid)?;
-        self.gate
-            .with_access(b, || {
-                if c.requested() {
-                    return Err(Failure::Cancelled);
-                }
-                let mut journal =
-                    self.journal.lock().map_err(|_| Failure::Closed)?;
-                let head = journal.head();
-                journal
-                    .accept(&head, &op, b.generation(), b.members())
-                    .map(|_| ())
-                    .map_err(|err| match err {
-                        JournalError::Capacity => Failure::Capacity,
-                        JournalError::Invalid => Failure::Denied,
-                        JournalError::Conflict
-                        | JournalError::Stale
-                        | JournalError::Expired => Failure::Stale,
-                    })
-            })
-            .ok_or(Failure::Denied)?
+        self.journal.lock().map_err(|_| Failure::Closed)?.record(
+            self.gate.as_ref(),
+            b,
+            c,
+            &op,
+        )
     }
 
     fn run(
