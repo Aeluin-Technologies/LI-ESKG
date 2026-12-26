@@ -40,6 +40,7 @@ qualification_test(
         "providers/splink/pyproject.toml",
         "providers/splink/src/**/*.py",
         "providers/splink/tests/**/*.py",
+        "providers/splink/integration/**/*.py",
         "providers/splink/uv.lock",
     ]),
     runner = "build/qualify.sh",

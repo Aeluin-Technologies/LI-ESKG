@@ -4,6 +4,7 @@ mod async_runtime;
 mod core;
 mod errors;
 mod h3_provider;
+mod identity;
 mod inference;
 mod model;
 mod provider;
@@ -33,6 +34,7 @@ use workspace::PyHotWorkspace;
 /// Registers the native `licorne` module and its validated adapters.
 #[pymodule(gil_used = false)]
 fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(identity::resolve_identity, module)?)?;
     module.add_function(wrap_pyfunction!(retrieval::retrieval, module)?)?;
     module.add_class::<PyGeoPoint>()?;
     module.add_class::<PySpatialComponent>()?;

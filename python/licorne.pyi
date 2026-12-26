@@ -436,3 +436,27 @@ def retrieval(
 ) -> tuple[list[tuple[int, int, list[int]]], list[tuple[int, int, int]]]:
     """Collect direct pairs and costs for the public retrieval benchmark."""
     ...
+
+class IdentityHost(Protocol):
+    """Synchronous exclusive lease over an authorized resolution history."""
+
+    def check(self, phase: str, payload: str) -> bool: ...
+    def get(self, key: bytes) -> bytes | None: ...
+    def write(self, records: list[tuple[bytes, bytes]]) -> None: ...
+    def predict(
+        self,
+    ) -> tuple[float, list[tuple[int, int, str, float, float]]]: ...
+    def replace(self, operation: str, timeline: str) -> bool: ...
+
+def resolve_identity(
+    spec: str, owner: IdentityHost, deliver: bool
+) -> tuple[
+    int,
+    bool,
+    str,
+    str,
+    list[tuple[list[int], float]],
+    list[tuple[int, int, float]],
+]:
+    """Run the native proposal use case inside the caller's authority fence."""
+    ...

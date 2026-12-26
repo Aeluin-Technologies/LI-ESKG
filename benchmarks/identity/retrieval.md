@@ -77,3 +77,48 @@ extension installed on the remote Linux worker, from repository root.
 ```sh
 PYTHONPATH=benchmarks/li-d1:providers/splink/src python -B benchmarks/identity/retrieval.py
 ```
+
+## Native retrieval boundary
+
+[The collector](../../crates/li-factors/src/candidates.rs) accepts between
+one and 64 channels and one sealed, nonempty roster. Each channel supplies
+its own generation, ordered observation revisions, schema, provider, model,
+calibration and selection profile. The host must authenticate every one of
+these values, bind thresholds and corpus revisions, and separately authorize
+read, contribution and influence before extracting any feature, ordering the
+roster or computing statistics. Keep selection metadata, omitted rows, timing
+and all intermediate results under the same authorization as the inputs.
+An empty successful channel is distinct from a missing provider. The host
+must check completeness of its expected provider roster. Refresh approval
+at release and retire all projections on revocation. No process cache is used.
+
+The built-in [strategies](../../crates/li-factors/src/candidates/signals.rs)
+consume only direct evidence. Structured pairs retain their conditional
+scores in the companion Splink result. Proximity, shared references and
+vector similarity have no standalone probabilistic interpretation. A new
+strategy implements `CandidateProvider`, declares its selection semantics and
+scientific limits, calls `charge` before work and `offer` for direct support.
+Use a distinct provider ID per strategy. Extensions must be trusted or confined
+by the host. A callback can omit pairs and consume resources outside the
+collector. It cannot turn a rejected offer into a successful partial result.
+
+The default native limits are 4,096 observations, 16 million work units and
+500,000 raw offers including overlaps. The hard roster ceiling is 16,384.
+The public benchmark uses 512 rows, 64 million work units and 330,000
+offers. All scans are quadratic in the worst case. A unit covers a provider
+entry, a row per pass, a tested pair, an offered pair or one coordinate or
+reference in a charged scan. The spatial radius uses a spherical distance
+with a mean radius of 6,371,008.8 metres. Spatial cell references are opaque
+host-validated neighborhood IDs. Temporal differences use aligned UTC
+microseconds. Reference lists contain up to 512 strictly increasing positive
+IDs. Visual vectors have one shared dimension in 1–4,096 and finite nonzero
+norms. No model is loaded. These logical limits exclude allocator overhead,
+host extraction, upstream blocking and external provider execution.
+
+[Report](../../crates/li-factors/src/candidates/report.rs) accepts direct
+positive labels only after collection. A strategy's unique positives are the
+positive pairs whose support would disappear if that strategy alone were
+removed. The sum of those counts generally excludes positives with multiple
+supporting strategies. A reduction in emitted pairs says nothing about the
+work needed to select them. Neither a shared candidate nor its absence
+authorizes a merge, a split or a hard factor constraint.
