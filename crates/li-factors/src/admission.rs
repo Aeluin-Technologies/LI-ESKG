@@ -97,7 +97,7 @@ pub enum Gate {
 }
 
 /// Occurrence-level alternatives and authorized, time-valid alias map.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Occurrence {
     /// Stable observation revision.
     pub observation: Ref,
@@ -140,7 +140,7 @@ pub enum Term {
 }
 
 /// Independently pinned contract for one table.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Declaration {
     /// Provider authorized for this factor.
     pub provider: ProviderId,
@@ -276,7 +276,17 @@ impl Model {
 }
 
 impl Projection {
-    fn validate(&self) -> Result<(), AdmissionError> {
+    /// Check the sealed projection before journal acceptance or callbacks.
+    /// This checks the roster, occurrence and factor references, canonical
+    /// aliases and innovation ownership. The host still authenticates the
+    /// generation and authorizes every input. [admit] repeats these checks
+    /// and validates the realized provider responses and budgets.
+    ///
+    /// # Errors
+    ///
+    /// Returns [AdmissionError::Projection] for malformed membership or pins,
+    /// or [AdmissionError::Lineage] for invalid or overlapping innovations.
+    pub fn validate(&self) -> Result<(), AdmissionError> {
         let tenant = self.generation.scope().tenant();
         let scoped = |r: &Ref, kind| r.kind() == kind && r.tenant() == tenant;
         let mut keys = BTreeSet::new();

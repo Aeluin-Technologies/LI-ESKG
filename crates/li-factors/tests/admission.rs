@@ -377,3 +377,13 @@ fn rejects_missing_cyclic_foreign_and_mixed_revision_origins_before_callbacks()
     assert_eq!(provider.calls.load(Ordering::Relaxed), 0);
     Ok(())
 }
+
+#[test]
+fn structural_validation_is_available_before_journal_acceptance()
+-> Result<(), ScopeError> {
+    let mut projection = batch()?;
+    assert_eq!(projection.validate(), Ok(()));
+    projection.origins.clear();
+    assert_eq!(projection.validate(), Err(AdmissionError::Lineage));
+    Ok(())
+}

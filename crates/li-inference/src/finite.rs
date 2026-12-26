@@ -8,10 +8,13 @@
 
 #![deny(unsafe_code, missing_docs)]
 
+mod draws;
 mod enumerate;
+mod reuse;
 
 use std::collections::BTreeMap;
 
+pub use draws::{Draw, DrawKey, DrawTape, Draws};
 use li_core::scoped::{Kind, Ref};
 use li_factors::admission::{Model, Value};
 use thiserror::Error;
@@ -45,8 +48,10 @@ pub enum SolveError {
 }
 
 /// A possible assignment in the order of its component's variables.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct World<'a> {
+    /// Component-local row before hard exclusions, last axis fastest.
+    pub ordinal: usize,
     /// Local values. Birth labels must never be compared across worlds.
     pub values: Vec<&'a Value>,
     /// Normalized within this component.
@@ -54,8 +59,10 @@ pub struct World<'a> {
 }
 
 /// Exact component distribution. Components multiply independently.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Component<'a> {
+    members: Vec<usize>,
+    factors: Vec<usize>,
     variables: Vec<&'a Ref>,
     worlds: Vec<World<'a>>,
 }
@@ -278,5 +285,5 @@ pub fn solve(
     work: usize,
     check: impl Fn() -> bool,
 ) -> Result<Posterior<'_>, SolveError> {
-    enumerate::solve(model, work, check)
+    enumerate::solve(model, work, check, None)
 }
