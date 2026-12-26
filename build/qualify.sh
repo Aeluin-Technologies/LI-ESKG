@@ -58,12 +58,29 @@ if [[ "$1" == partitions || "$1" == cohorts ]]; then
     "$PYO3_PYTHON" -B -m unittest discover -s benchmarks/identity -p test_metrics.py
     exec "$PYO3_PYTHON" -B benchmarks/identity/partitions.py "$1"
 fi
-if [[ "$1" == spicedb ]]; then
+if [[ "$1" == spicedb || "$1" == publication ]]; then
     curl -fsSL --retry 3 https://github.com/authzed/spicedb/releases/download/v1.56.2/spicedb_1.56.2_linux_amd64.tar.gz -o "$TEST_TMPDIR/spice.tar.gz"
     echo "490dd2f91b5ef3a7afab600949f605a3db4d72eaa34e8b4172b38f20d1a3e477  $TEST_TMPDIR/spice.tar.gz" | sha256sum -c -
     tar xf "$TEST_TMPDIR/spice.tar.gz" -C "$TEST_TMPDIR/bin" spicedb
     export PYTHONPATH="$PWD/providers/splink/integration:$PYTHONPATH"
-    exec "$PYO3_PYTHON" -B qualification/spicedb/check.py
+    if [[ "$1" == spicedb ]]; then
+        exec "$PYO3_PYTHON" -B qualification/spicedb/check.py
+    fi
+    sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
+    apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -qq --no-install-recommends postgresql-15
+    uv pip install --python "$PYO3_PYTHON" --no-build 'psycopg[binary]==3.2.10'
+    export PGUSER=postgres PGDATABASE=postgres
+    PGHOST=$(mktemp -d /tmp/li-pg.XXXXXXXX)
+    export PGHOST
+    chown postgres "$PGHOST"
+    runuser -u postgres -- /usr/lib/postgresql/15/bin/initdb -D "$PGHOST/data" --auth-local=trust --auth-host=reject --encoding=UTF8 --locale=C
+    control=(runuser -u postgres -- /usr/lib/postgresql/15/bin/pg_ctl -D "$PGHOST/data")
+    "${control[@]}" -o "-k $PGHOST -c listen_addresses=''" -l "$PGHOST/server.log" -w start
+    trap '"${control[@]}" -m fast -w stop' EXIT
+    export PYTHONPATH="$PWD/providers/postgres:$PYTHONPATH"
+    "$PYO3_PYTHON" -B qualification/spicedb/publication.py
+    exit 0
 fi
 if [[ "$1" == stability || "$1" == exchangeable ]]; then
     export OPENBLAS_NUM_THREADS=1
