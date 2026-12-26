@@ -13,7 +13,7 @@ from time import perf_counter_ns
 
 from li_splink import Field, Record, Reference, Scope
 from li_splink.bridge import Plan, Session, Strategy, resolve
-from metrics import quality
+from metrics import MapAudit, potentials, quality
 from retrieval import Population, Row, encode, procurement, synthetic
 from test_bridge import example
 
@@ -21,7 +21,9 @@ from test_bridge import example
 def references(source: tuple[Row, ...]) -> tuple[Reference, ...]:
     return tuple(
         Reference(
-            i + 1, 1, sha256(json.dumps((r.name, r.code, r.context)).encode()).digest()
+            i + 1,
+            1,
+            sha256(json.dumps((r.name, r.code, r.context)).encode()).digest(),
         )
         for i, r in enumerate(source)
     )
@@ -67,7 +69,8 @@ class Study:
     def features(self) -> tuple[tuple[tuple[int, ...], ...], ...]:
         return (
             encode(
-                (r.name[i : i + 3] for i in range(len(r.name) - 2)) for r in self.source
+                (r.name[i : i + 3] for i in range(len(r.name) - 2))
+                for r in self.source
             ),
             encode(r.context for r in self.source),
         )
@@ -100,23 +103,28 @@ def evaluate(data: Population) -> dict[str, object]:
     n = len(data.rows)
     proposed = [-1] * n
     truth = labels(data)
+    audit = MapAudit()
     latency: list[float] = []
     actions: list[tuple[float, bool]] = []
     sq = loss = 0.0
     retained = local = 0
-    for g, ids in enumerate(
-        batched(sorted(range(n), key=lambda i: (data.rows[i].name, i)), 6)
-    ):
+    order = sorted(range(n), key=lambda i: (data.rows[i].name, i))
+    for g, ids in enumerate(batched(order, 6, strict=False)):
         study = Study(tuple(data.rows[i] for i in ids), data.name)
         start = perf_counter_ns()
         with closing(sqlite3.connect(":memory:")) as db:
             result = resolve(db, study, study.plan, study.records)
         latency.append((perf_counter_ns() - start) / 1e6)
-        if result.decision != "Hypothesis" or len(result.marginals) != math.comb(
-            len(ids), 2
-        ):
+        if result.decision != "Hypothesis" or len(
+            result.marginals
+        ) != math.comb(len(ids), 2):
             raise ValueError("missing exact law")
         assignment, mass = result.partitions[0]
+        audit.add(
+            [truth[i] for i in ids],
+            result.partitions,
+            potentials(result.exchange, len(ids)),
+        )
         for idx, block in zip(ids, assignment, strict=True):
             proposed[idx] = g * 6 + block
         error = False
@@ -152,6 +160,7 @@ def evaluate(data: Population) -> dict[str, object]:
         "cohort_pairs": local,
         "all_pairs": possible,
         "outside_positive": blocked,
+        "map_audit": audit.report(len(data.truth)),
         "positives": len(data.truth),
         "risk_coverage": curve,
         "brier": (sq + blocked) / possible,
@@ -170,4 +179,7 @@ def evaluate(data: Population) -> dict[str, object]:
 
 if __name__ == "__main__":
     for load in (synthetic, procurement):
-        print(json.dumps(evaluate(load()), allow_nan=False, sort_keys=True), flush=True)
+        print(
+            json.dumps(evaluate(load()), allow_nan=False, sort_keys=True),
+            flush=True,
+        )
