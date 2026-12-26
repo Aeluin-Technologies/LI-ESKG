@@ -167,8 +167,9 @@ def execute(exe: Path, cases: list[Case]) -> tuple[list[Result], Metrics]:
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     payload = "\n".join(c.line() for c in cases) + "\n"
     start = time.perf_counter_ns()
+    launched = time.time_ns()
     run = subprocess.run(
-        [str(exe), "qualification_panel", "--nocapture"],
+        ["/usr/bin/time", "-l", str(exe), "qualification_panel", "--nocapture"],
         input=payload,
         text=True,
         env={"LI_D1_PANEL": "1"},
@@ -178,6 +179,15 @@ def execute(exe: Path, cases: list[Case]) -> tuple[list[Result], Metrics]:
     )
     elapsed = time.perf_counter_ns() - start
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    phases = next(
+        line for line in run.stderr.splitlines() if line.startswith("LI-PHASE,")
+    )
+    entry, setup, warmup, stream = map(int, phases.split(",")[1:])
+    rss = next(
+        int(line.split()[0])
+        for line in run.stderr.splitlines()
+        if "maximum resident set size" in line
+    )
     records: list[Result] = []
     for line in run.stdout.splitlines():
         if not line.startswith("LI-D1,"):
@@ -201,6 +211,11 @@ def execute(exe: Path, cases: list[Case]) -> tuple[list[Result], Metrics]:
         raise ValueError("incomplete")
     return records, {
         "wall_ns": elapsed,
+        "launch_ns": entry - launched,
+        "setup_ns": setup,
+        "warmup_ns": warmup,
+        "stream_ns": stream,
+        "peak_rss_bytes": rss,
         "user_s": after.ru_utime - before.ru_utime,
         "system_s": after.ru_stime - before.ru_stime,
         "child_rss_high_water": after.ru_maxrss,

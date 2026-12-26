@@ -2,12 +2,20 @@
 use super::super::*;
 #[test]
 fn qualification_panel() -> Result<(), Error> {
+    let entry = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let setup = Instant::now();
     let baseline = backdrop()?.model()?;
     let prior = solve(&baseline, 40_000, || true)?;
+    let setup_ns = setup.elapsed().as_nanos();
+    let warmup = Instant::now();
     let smoke = measure(&prior, 0, "3 1 0.5 0.5 0.5 0.5 0.5 0.5")?;
     assert_eq!(smoke.action, "xxx");
     assert!((smoke.pairs.first().ok_or("pair")? - 0.2).abs() < 1e-12);
     if std::env::var_os("LI_D1_PANEL").is_some() {
+        let warmup_ns = warmup.elapsed().as_nanos();
+        let stream = Instant::now();
         for (index, line) in std::io::stdin().lines().take(4096).enumerate() {
             let measured = measure(&prior, index + 1, &line?)?;
             let mut fields = vec![format!("LI-D1,{index}")];
@@ -17,6 +25,8 @@ fn qualification_panel() -> Result<(), Error> {
             fields.extend(measured.hits.iter().map(usize::to_string));
             println!("{}", fields.join(","));
         }
+        let stream_ns = stream.elapsed().as_nanos();
+        eprintln!("LI-PHASE,{entry},{setup_ns},{warmup_ns},{stream_ns}");
     }
     Ok(())
 }
