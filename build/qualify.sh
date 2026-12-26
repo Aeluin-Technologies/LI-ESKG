@@ -32,4 +32,8 @@ cargo build --locked -p licorne --features pyo3/extension-module
 ln -s "$CARGO_TARGET_DIR/debug/liblicorne.so" "$TEST_TMPDIR/bin/licorne.so"
 export PYTHONPATH="$PWD/providers/splink/src:$TEST_TMPDIR/bin"
 export PYTHONDONTWRITEBYTECODE=1
+if [[ "$1" == retrieval ]]; then
+    export PYTHONPATH="$PWD/benchmarks/li-d1:$PYTHONPATH"
+    exec "$PYO3_PYTHON" -B benchmarks/identity/retrieval.py
+fi
 "$PYO3_PYTHON" -m unittest discover -s providers/splink/tests

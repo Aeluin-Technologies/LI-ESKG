@@ -45,3 +45,15 @@ qualification_test(
     runner = "build/qualify.sh",
     timeout = "long",
 )
+
+qualification_test(
+    name = "retrieval",
+    args = ["retrieval"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/uv.lock",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)

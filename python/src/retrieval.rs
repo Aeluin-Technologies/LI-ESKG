@@ -1,0 +1,148 @@
+//! Public retrieval study with one synthetic tenant, no grant or promotion.
+
+use li_core::scoped::{Generation, Issuer, Kind, Ref};
+use li_core::{ProviderArtifact, ProviderId, SchemaId};
+use li_factors::candidates::{
+    CandidateLimits, Channel, Pair, Signal, collect,
+};
+use pyo3::prelude::*;
+use pyo3::types::{PyBytes, PyInt, PyTuple};
+
+use crate::errors::value_error;
+
+type Edges = Vec<(usize, usize, Vec<u64>)>;
+type Costs = Vec<(u64, usize, u128)>;
+
+fn digest(value: &Bound<'_, PyBytes>) -> PyResult<String> {
+    let bytes: [u8; 32] = value
+        .as_bytes()
+        .try_into()
+        .map_err(|_| value_error("digest"))?;
+    if bytes == [0; 32] {
+        return Err(value_error("digest"));
+    }
+    Ok(blake3::Hash::from(bytes).to_hex().to_string())
+}
+
+fn roster(
+    pin: &Bound<'_, PyBytes>,
+    revisions: &Bound<'_, PyTuple>,
+) -> PyResult<(Generation, Vec<Ref>)> {
+    if !(1..=512).contains(&revisions.len()) {
+        return Err(value_error("row budget"));
+    }
+    let issuer = Issuer::new("public", "retrieval", "study", "v1")
+        .map_err(value_error)?;
+    let handle = |kind, key: &str, version: &str| {
+        Ref::new("public-study", issuer.clone(), kind, key, version)
+            .map_err(value_error)
+    };
+    let generation = Generation::new(
+        handle(Kind::Scope, "public", "1")?,
+        handle(Kind::Generation, "projection", &digest(pin)?)?,
+    )
+    .map_err(value_error)?;
+    let observations = revisions
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let version = digest(item.cast_exact::<PyBytes>()?)?;
+            handle(Kind::Observation, &i.to_string(), &version)
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok((generation, observations))
+}
+
+fn pairs(values: &Bound<'_, PyTuple>) -> PyResult<Vec<Pair>> {
+    if values.len() > 65_536 {
+        return Err(value_error("pair budget"));
+    }
+    values
+        .iter()
+        .map(|pair| {
+            let pair = pair.cast_exact::<PyTuple>()?;
+            if pair.len() != 2 {
+                return Err(value_error("pair shape"));
+            }
+            let left = pair
+                .get_item(0)?
+                .cast_exact::<PyInt>()?
+                .extract::<usize>()?;
+            let right = pair
+                .get_item(1)?
+                .cast_exact::<PyInt>()?
+                .extract::<usize>()?;
+            Ok((left, right))
+        })
+        .collect()
+}
+
+fn keys(rows: &Bound<'_, PyTuple>, n: usize) -> PyResult<Vec<Vec<u64>>> {
+    if rows.len() != n {
+        return Err(value_error("row count"));
+    }
+    rows.iter()
+        .map(|row| {
+            let keys = row.cast_exact::<PyTuple>()?;
+            if keys.len() > 512 {
+                return Err(value_error("row budget"));
+            }
+            keys.iter()
+                .map(|item| item.cast_exact::<PyInt>()?.extract::<u64>())
+                .collect()
+        })
+        .collect()
+}
+
+/// Return direct edges, provider IDs and native work and nanosecond costs.
+/// Only for immutable public benchmark projections. No labels or scores.
+#[pyfunction]
+pub fn retrieval(
+    py: Python<'_>,
+    pin: &Bound<'_, PyBytes>,
+    revisions: &Bound<'_, PyTuple>,
+    structured: &Bound<'_, PyTuple>,
+    documents: &Bound<'_, PyTuple>,
+    contexts: &Bound<'_, PyTuple>,
+) -> PyResult<(Edges, Costs)> {
+    let (generation, rows) = roster(pin, revisions)?;
+    let structured = pairs(structured)?;
+    let documents = keys(documents, rows.len())?;
+    let contexts = keys(contexts, rows.len())?;
+    py.detach(move || {
+        let channels = [
+            (11, Signal::Structured(&structured)),
+            (21, Signal::Document(&documents)),
+            (31, Signal::Contextual(&contexts)),
+        ]
+        .map(|(id, signal)| Channel {
+            generation: &generation,
+            observations: &rows,
+            artifact: ProviderArtifact {
+                provider: ProviderId(id),
+                schema: SchemaId(1),
+                model_version: if id == 11 { 12 } else { 1 },
+                calibration_id: if id == 11 { 13 } else { 1 },
+            },
+            signal,
+        });
+        let limits = CandidateLimits {
+            observations: 512,
+            work: 64_000_000,
+            proposals: 330_000,
+        };
+        let graph = collect(&generation, &rows, &channels, limits, || true)
+            .map_err(value_error)?;
+        let edges: Edges = graph
+            .pairs()
+            .iter()
+            .map(|(&(a, b), ids)| (a, b, ids.iter().map(|id| id.0).collect()))
+            .collect();
+        let costs: Costs = graph
+            .providers()
+            .iter()
+            .map(|(id, (_, cost))| (id.0, cost.work, cost.elapsed.as_nanos()))
+            .collect();
+        Ok((edges, costs))
+    })
+}

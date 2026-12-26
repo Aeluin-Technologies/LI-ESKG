@@ -426,3 +426,13 @@ class LocalCollective:
     ) -> list[float]: ...
     def invalidate(self) -> None: ...
     def close(self) -> None: ...
+
+def retrieval(
+    pin: bytes,
+    revisions: tuple[bytes, ...],
+    structured: tuple[tuple[int, int], ...],
+    documents: tuple[tuple[int, ...], ...],
+    contexts: tuple[tuple[int, ...], ...],
+) -> tuple[list[tuple[int, int, list[int]]], list[tuple[int, int, int]]]:
+    """Collect direct pairs and costs for the public retrieval benchmark."""
+    ...
