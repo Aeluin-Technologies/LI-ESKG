@@ -36,6 +36,7 @@ use workspace::PyHotWorkspace;
 fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(identity::resolve_identity, module)?)?;
     module.add_function(wrap_pyfunction!(retrieval::retrieval, module)?)?;
+    module.add_function(wrap_pyfunction!(retrieval::ordered_panel, module)?)?;
     module.add_class::<PyGeoPoint>()?;
     module.add_class::<PySpatialComponent>()?;
     module.add_class::<PyCovariance2D>()?;

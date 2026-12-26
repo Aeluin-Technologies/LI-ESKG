@@ -146,3 +146,20 @@ class Union(unittest.TestCase):
             full.pairs,
             tuple(p for p in result.pairs if p.rule != "supplemental"),
         )
+
+    def test_expanded_study_is_separate_and_bounded(self) -> None:
+        from li_splink.union import predict_panel
+
+        sparse = tuple(record(i, None, None) for i in range(512))
+        with self.assertRaises(Refused):
+            predict_union(SCOPE, sparse, MODEL, active, ())
+        with self.assertRaises(Refused):
+            predict_panel(SCOPE, (*sparse, sparse[0]), MODEL, active, ())
+        with self.assertRaises(Refused):
+            predict_panel(SCOPE, sparse, MODEL, active, ((0, 1),) * 65537)
+        result = predict_panel(SCOPE, sparse, MODEL, active, ((0, 511),))
+        self.assertEqual(len(result.pairs), 1)
+        self.assertNotEqual(
+            result.profile,
+            predict_union(SCOPE, ROWS, MODEL, active, PAIRS).profile,
+        )

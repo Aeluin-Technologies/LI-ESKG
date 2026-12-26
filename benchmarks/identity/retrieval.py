@@ -87,7 +87,7 @@ def download(host: str, path: str, maximum: int) -> bytes:
         connection.close()
 
 
-def procurement() -> Population:
+def procurement(*, development: bool = False) -> Population:
     """Require the historical evaluator to reproduce the original holdout."""
     try:
         raw = download("zenodo.org", SN + "?download=1", 2_000_000)
@@ -111,6 +111,13 @@ def procurement() -> Population:
         or sum(i // 3 == j // 3 for i, j in truth) != 33
     ):
         raise ValueError("historical support mismatch")
+    if development:
+        test = [r for block in panel.group(buyers, True) for r in block]
+        truth = frozenset(
+            (i, j)
+            for i, j in combinations(range(len(test)), 2)
+            if test[i].entity == test[j].entity
+        )
     rows = tuple(
         Row(
             r.name,
@@ -119,7 +126,7 @@ def procurement() -> Population:
         )
         for r in test
     )
-    return Population("sn", rows, truth)
+    return Population("sn-dev" if development else "sn", rows, truth)
 
 
 def cora_file(name: str, length: int, oid: str) -> bytes:
@@ -173,9 +180,9 @@ def cora() -> Population:
     return Population("cora", tuple(rows), frozenset(truth))
 
 
-def synthetic() -> Population:
+def synthetic(*, seed: int = 71017) -> Population:
     """Three noisy records per independent entity with missing identifiers."""
-    rng = random.Random(71017)
+    rng = random.Random(seed)
     words = ["".join(rng.choices("abcdefghijklmnop", k=6)) for _ in range(90)]
     records: list[tuple[int, Row]] = []
     for entity in range(120):
@@ -201,7 +208,8 @@ def synthetic() -> Population:
         for a, b in combinations(range(len(records)), 2)
         if records[a][0] == records[b][0]
     )
-    return Population("synthetic", tuple(row for _, row in records), truth)
+    name = "synthetic" if seed == 71017 else f"triples-{seed}"
+    return Population(name, tuple(row for _, row in records), truth)
 
 
 def encode(sets: Iterable[Iterable[str]]) -> Keys:

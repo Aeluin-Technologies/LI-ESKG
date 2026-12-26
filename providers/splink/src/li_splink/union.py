@@ -135,9 +135,37 @@ def predict_union(
     distinct zero-based (i, j) pairs with i < j and at most 256 records.
     The host binds the union and all producer dependencies into the scope.
     """
+    return _union(scope, records, model, active, pairs, panel=False)
+
+
+def predict_panel(
+    scope: Scope,
+    records: tuple[Record, ...],
+    model: FuzzyCalibration,
+    active: Check,
+    pairs: Positions,
+) -> BatchEvidence:
+    """Public research profile, up to 512 records and 65,536 pairs.
+
+    Never submit this output to the journal's 256-record energy model.
+    """
+    return _union(scope, records, model, active, pairs, panel=True)
+
+
+def _union(
+    scope: Scope,
+    records: tuple[Record, ...],
+    model: FuzzyCalibration,
+    active: Check,
+    pairs: Positions,
+    *,
+    panel: bool,
+) -> BatchEvidence:
     try:
         authorize(scope, model, active)
-        refs, fields, digest = project(records)
+        if panel and len(pairs) > 65536:
+            raise Rejection("budget")
+        refs, fields, digest = project(records, limit=512 if panel else 256)
         _validate(len(refs), pairs)
         if model.training and set(model.training.observations).intersection(
             ref.id for ref in refs
@@ -170,7 +198,9 @@ def predict_union(
             digest,
             predictions,
             "splink-5.0.0/duckdb-2.0.0",
-            "li-splink/jw88-postcode/union/v2",
+            "li-splink/jw88-postcode/panel/v1"
+            if panel
+            else "li-splink/jw88-postcode/union/v2",
             rule_counts=counts,
             incoming_ids=(),
         )

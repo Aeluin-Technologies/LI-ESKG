@@ -3,6 +3,7 @@
 import math
 from collections import defaultdict
 from collections.abc import Sequence
+from itertools import combinations
 
 type Cluster = frozenset[int]
 type Score = tuple[float | None, float | None, float | None]
@@ -116,3 +117,15 @@ def quality(
         "lea": harmonic(lp, lr),
         "ceafe": score(align(weights), len(found), len(gold)),
     }
+
+
+def reference(size: int, truth: frozenset[tuple[int, int]]) -> list[int]:
+    """Require complete pair labels before forming reference equivalence classes."""
+    group = list(range(size))
+    for i, j in sorted(truth):
+        a, b = group[i], group[j]
+        if a != b:
+            group = [a if k == b else k for k in group]
+    if sum(a == b for a, b in combinations(group, 2)) != len(truth):
+        raise ValueError("incomplete reference partition")
+    return group

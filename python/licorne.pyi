@@ -437,6 +437,12 @@ def retrieval(
     """Collect direct pairs and costs for the public retrieval benchmark."""
     ...
 
+def ordered_panel(
+    rows: tuple[tuple[float, ...], ...],
+) -> tuple[list[int], float, list[tuple[int, int, float]]]:
+    """Evaluate one triangular public benchmark and its greedy partition."""
+    ...
+
 class IdentityHost(Protocol):
     """Synchronous exclusive lease over an authorized resolution history."""
 

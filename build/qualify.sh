@@ -65,6 +65,10 @@ if [[ "$1" == spicedb ]]; then
     export PYTHONPATH="$PWD/providers/splink/integration:$PYTHONPATH"
     exec "$PYO3_PYTHON" -B qualification/spicedb/check.py
 fi
+if [[ "$1" == panels ]]; then
+    export PYTHONPATH="$PWD/benchmarks/li-d1:$PYTHONPATH"
+    exec "$PYO3_PYTHON" -B benchmarks/identity/ordered.py
+fi
 if [[ "$1" == retrieval ]]; then
     export PYTHONPATH="$PWD/benchmarks/li-d1:$PYTHONPATH"
     exec "$PYO3_PYTHON" -B benchmarks/identity/retrieval_v3.py

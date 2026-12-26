@@ -146,3 +146,41 @@ pub fn retrieval(
         Ok((edges, costs))
     })
 }
+
+type OrderedResult = (Vec<usize>, f64, Vec<(usize, usize, f64)>);
+
+/// Score a public ordered panel. Reject malformed input before copying it.
+/// This benchmark entry point has no authority, publication or write port.
+#[pyfunction]
+pub fn ordered_panel(
+    py: Python<'_>,
+    rows: &Bound<'_, PyTuple>,
+) -> PyResult<OrderedResult> {
+    use li_inference::ordered::Law;
+    use pyo3::types::PyFloat;
+
+    if !(1..=512).contains(&rows.len()) {
+        return Err(value_error("panel size"));
+    }
+    let weights = rows
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let values = row.cast_exact::<PyTuple>()?;
+            if values.len() != i {
+                return Err(value_error("panel shape"));
+            }
+            values
+                .iter()
+                .map(|v| v.cast_exact::<PyFloat>()?.extract::<f64>())
+                .collect::<PyResult<Vec<_>>>()
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    py.detach(move || {
+        let law = Law::new(weights).map_err(value_error)?;
+        let labels = law.greedy().map_err(value_error)?;
+        let log_mass = law.log_mass(&labels).map_err(value_error)?;
+        let marginal = law.marginals(|| true).map_err(value_error)?;
+        Ok((labels, log_mass, marginal))
+    })
+}

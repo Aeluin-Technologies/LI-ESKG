@@ -9,13 +9,13 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from hashlib import sha256
-from itertools import batched, combinations
+from itertools import batched
 from time import perf_counter_ns
 
 from cohorts import diffuse, profile, schedule, words
 from li_splink import Field, Record, Reference, Scope
 from li_splink.bridge import Plan, Session, Strategy, resolve
-from metrics import quality
+from metrics import quality, reference
 from retrieval import Population, Row, encode, procurement, synthetic
 from retrieval_v2 import FieldSchema, retrieve, synthetic_holdout
 from retrieval_v3 import restaurant
@@ -88,24 +88,12 @@ class Study:
         )
 
 
-def labels(data: Population) -> list[int]:
-    """Require complete pair labels before forming reference equivalence classes."""
-    group = list(range(len(data.rows)))
-    for i, j in sorted(data.truth):
-        a, b = group[i], group[j]
-        if a != b:
-            group = [a if k == b else k for k in group]
-    if sum(a == b for a, b in combinations(group, 2)) != len(data.truth):
-        raise ValueError("incomplete reference partition")
-    return group
-
-
 def evaluate(data: Population, *, packed: bool = False) -> dict[str, object]:
     """Compare complete panels under one named scheduling and scoring policy."""
     started = perf_counter_ns()
     n = len(data.rows)
     proposed = [-1] * n
-    truth = labels(data)
+    truth = reference(n, data.truth)
     latency: list[float] = []
     actions: list[tuple[float, bool]] = []
     sq = loss = 0.0

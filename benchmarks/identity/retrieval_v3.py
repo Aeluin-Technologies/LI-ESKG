@@ -42,7 +42,7 @@ def csv_rows(name: str, size: int, digest: str) -> list[list[str]]:
     return list(csv.reader(io.StringIO(raw.decode("utf-8-sig")), strict=True))
 
 
-def restaurant() -> Population:
+def restaurant(*, development: bool = False) -> Population:
     """A fixed, independently published sample of business listings."""
     source = csv_rows(
         "restaurant",
@@ -72,7 +72,6 @@ def restaurant() -> Population:
         )
         rows[key] = Row(normalize(name), "", context)
     sample = sorted(rows, key=lambda key: hashlib.sha256(key.encode()).digest())[:504]
-    pos = {k: i for i, k in enumerate(sample)}
     labels = csv_rows(
         "restaurant_gold",
         1366,
@@ -80,13 +79,23 @@ def restaurant() -> Population:
     )
     if labels[0] != ["class", "id_1", "id_2"]:
         raise ValueError("Restaurant label columns")
+    if development:
+        index = {k: i for i, k in enumerate(rows)}
+        remaining = prior.unseen(
+            set(index.values()),
+            {index[k] for k in sample},
+            {(index[a], index[b]) for _, a, b in labels[1:]},
+        )
+        sample = [k for k in rows if index[k] in remaining]
+    pos = {k: i for i, k in enumerate(sample)}
     truth: set[Pair] = set()
     for _, a, b in labels[1:]:
         if a == b or a not in rows or b not in rows:
             raise ValueError("Restaurant annotation")
         if a in pos and b in pos:
             truth.add((min(pos[a], pos[b]), max(pos[a], pos[b])))
-    return Population("restaurant", tuple(rows[k] for k in sample), frozenset(truth))
+    name = "restaurant-dev" if development else "restaurant"
+    return Population(name, tuple(rows[k] for k in sample), frozenset(truth))
 
 
 def panels() -> Iterator[tuple[FieldSchema, Population]]:
