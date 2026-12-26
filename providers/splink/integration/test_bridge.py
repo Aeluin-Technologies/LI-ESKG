@@ -9,7 +9,14 @@ from dataclasses import replace
 from pathlib import Path
 
 from li_splink import Field, FuzzyCalibration, Record, Reference, Refused, Scope
-from li_splink.bridge import Definition, Plan, Session, resolve, resume
+from li_splink.bridge import (
+    Definition,
+    Plan,
+    Session,
+    Strategy,
+    resolve,
+    resume,
+)
 
 
 def example() -> Plan:
@@ -45,6 +52,7 @@ class Authority:
         self.denied = ""
         self.calls = 0
         self.effects: list[str] = []
+        self.phases: list[str] = []
 
     @contextmanager
     def hold(self, plan: Plan) -> Iterator[Session]:
@@ -55,6 +63,7 @@ class Authority:
         )
 
     def check(self, phase: str, payload: str) -> bool:
+        self.phases.append(phase)
         return phase != self.denied
 
     def replace(self, operation: str, timeline: str) -> bool:
@@ -195,6 +204,47 @@ class Bridge(unittest.TestCase):
                 self.assertEqual(owner.calls, 1)
                 self.assertFalse(owner.effects)
 
+    def test_resume_binds_the_original_manifest(self) -> None:
+        """Native replay rejects manifest drift with a permissive host."""
+        plan = example()
+        changes = (
+            replace(plan, roster=plan.roster[:-1]),
+            replace(
+                plan,
+                roster=tuple(
+                    replace(r, content_hash=b"R" * 32) if r.id == 3 else r
+                    for r in plan.roster
+                ),
+            ),
+            replace(plan, model=replace(plan.model, prior=0.03)),
+            replace(plan, model=replace(plan.model, provider_id=31)),
+            replace(plan, model=replace(plan.model, calibration_id=42)),
+            replace(plan, model=replace(plan.model, model_version=22)),
+            replace(plan, definition=replace(plan.definition, generation="8")),
+            replace(plan, cannot_link=((0, 1),)),
+            replace(plan, strategies=(Strategy("Document", 21, 17, 1, 1),)),
+            replace(plan, valid=(10, 71)),
+            replace(plan, scope=replace(plan.scope, candidate_snapshot=3)),
+        )
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home) / "journal.db"
+            original = Authority()
+            with closing(sqlite3.connect(path)) as db:
+                first = resolve(db, original, plan, original.extract)
+            reopened = Authority()
+            with closing(sqlite3.connect(path)) as db:
+                for index, changed in enumerate(changes):
+                    with self.subTest(case=index):
+                        reopened.phases.clear()
+                        with self.assertRaises(Refused):
+                            resume(db, reopened, changed)
+                        self.assertIn("history", reopened.phases)
+                        self.assertNotIn("transfer", reopened.phases)
+                restored = resume(db, reopened, plan)
+                self.assertTrue(restored.replayed)
+                self.assertEqual(restored.exchange, first.exchange)
+                self.assertEqual(reopened.effects, [])
+
     def test_outbox_does_not_depend_on_rerunning_splink(self) -> None:
         owner, plan = Authority(), replace(example(), accepted=(0, 0, 1))
         with closing(sqlite3.connect(":memory:")) as db:
@@ -213,8 +263,6 @@ class Bridge(unittest.TestCase):
     def test_only_document_support_requires_a_real_supplemental_score(
         self,
     ) -> None:
-        from li_splink.bridge import Strategy
-
         class Documents(Authority):
             @contextmanager
             def hold(self, plan: Plan) -> Iterator[Session]:
