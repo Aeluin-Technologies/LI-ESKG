@@ -1,6 +1,8 @@
 //! Dedicated FIFO worker and fixed outstanding reservations per private view.
 
+mod checks;
 use super::{Failure, Generation, Probability, Reply, SealedBatch};
+use checks::Disposition;
 use crossbeam_channel::{Sender, bounded};
 use std::sync::{
     Arc, Condvar, Mutex, Weak,
@@ -230,7 +232,7 @@ impl<G: Fence> Lane<G> {
             if job.batch.operation.get() <= state.last {
                 return Err(Failure::Stale);
             }
-            if state.outstanding.len() >= self.limit {
+            if !checks::available(state.outstanding.len(), self.limit) {
                 return Err(Failure::Capacity);
             }
             job.slot
@@ -330,11 +332,12 @@ impl<G: Fence> Lane<G> {
         let ready = slot.status == Status::Ready;
         drop(slot);
         self.access(op, |state, index, job| {
-            if !ready {
+            let decision = checks::disposition(ready, job.cancel.requested());
+            if decision == Disposition::Retain {
                 return Err(Failure::Timeout);
             }
             state.outstanding.swap_remove(index);
-            if job.cancel.requested() {
+            if decision == Disposition::Discard {
                 return Err(Failure::Cancelled);
             }
             let mut slot = job.slot.lock().map_err(|_| Failure::Closed)?;
