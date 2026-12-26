@@ -115,8 +115,8 @@ fn full_old_queue_and_revocation_leave_fifteen_views_identical()
     let p = scoped_input("tenant-1", "old", "2")?;
     let mut journal = private(&p, SLOTS)?;
     let gate = Revocable::default();
-    let (tx, entered) = mpsc::channel();
-    let (resume, rx) = mpsc::channel();
+    let (tx, entered) = mpsc::sync_channel(1);
+    let (resume, rx) = mpsc::sync_channel(1);
     let old = provision(
         &mut journal,
         &p,

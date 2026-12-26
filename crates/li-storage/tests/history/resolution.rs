@@ -476,3 +476,119 @@ fn exhausted_resolution_limits_do_not_publish_indexes() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn same_order_is_deterministic_across_keys_and_restart() -> TestResult {
+    for restart in [false, true] {
+        let (path, generation, owner) = store()?;
+        let quota = Limits {
+            records: 6,
+            ..limits()
+        };
+        let recover = || -> TestResult<_> {
+            Ok(ResolutionJournal::open(
+                path.reopen()?,
+                generation.clone(),
+                owner.clone(),
+                quota,
+            )?)
+        };
+        let mut log = recover()?;
+        let first = operation("1")?;
+        let second = operation("2")?;
+        let reversed = operation("3")?;
+        // Acceptance order must not select the canonical answer.
+        for key in [&second, &first] {
+            log.accept(&log.head()?, key, &generation, &members()?)?;
+        }
+        let empty = Outcome {
+            influences: Box::new([]),
+            ..answer()?
+        };
+        assert!(log.resolve(&log.head()?, &first, empty).is_err());
+        log.resolve(&log.head()?, &first, answer()?)?;
+        if restart {
+            drop(log);
+            log = recover()?;
+        }
+        let cut = owner.load(&scope()?)?;
+        let mut changed = answer()?;
+        changed.members.last_mut().ok_or("pair")?.1 =
+            Probability::try_new(0.75)?;
+        let mut reordered = answer()?;
+        reordered.influences.swap(0, 1);
+        for outcome in [changed.clone(), reordered] {
+            assert!(matches!(
+                log.resolve(&log.head()?, &second, outcome),
+                Err(FrameError::Admission(AdmissionError::Conflict))
+            ));
+            assert_eq!(owner.load(&scope()?)?, cut);
+            assert!(log.current(&second)?.is_none());
+        }
+        log.resolve(&log.head()?, &second, answer()?)?;
+        let [a, b] = members()?;
+        log.accept(&log.head()?, &reversed, &generation, &[b, a])?;
+        changed.members.reverse();
+        log.resolve(&log.head()?, &reversed, changed.clone())?;
+        drop(log);
+        let mut log = recover()?;
+        assert_eq!(log.current(&reversed)?.ok_or("missing")?.outcome, changed);
+        assert!(log.resolve(&log.head()?, &second, answer()?)?.replayed);
+        assert!(
+            log.accept(
+                &log.head()?,
+                &operation("4")?,
+                &generation,
+                &members()?
+            )
+            .is_err()
+        );
+        assert_eq!(owner.load(&scope()?)?.sequence, 6);
+    }
+    Ok(())
+}
+
+#[test]
+fn replay_rejects_different_answer_under_new_key_even_if_digest_matches()
+-> TestResult {
+    let (path, generation, owner) = store()?;
+    let mut log = ResolutionJournal::open(
+        path.reopen()?,
+        generation.clone(),
+        owner.clone(),
+        limits(),
+    )?;
+    for key in ["1", "2"] {
+        let op = operation(key)?;
+        log.accept(&log.head()?, &op, &generation, &members()?)?;
+        log.resolve(&log.head()?, &op, answer()?)?;
+    }
+    drop(log);
+    let mut bytes = std::fs::read(path.path())?;
+    let (first, second) = fixture()?;
+    let frame_start = first.len() * 2 + second.len() + 32;
+    let last = bytes.get_mut(frame_start..).ok_or("missing frame")?;
+    last.get_mut(376..384)
+        .ok_or("probability")?
+        .copy_from_slice(&0.75_f64.to_be_bytes());
+    let (body, trailer) = last
+        .split_at_mut_checked(second.len())
+        .ok_or("short frame")?;
+    let digest = *blake3::hash(body).as_bytes();
+    trailer.copy_from_slice(&digest);
+    std::fs::write(path.path(), bytes)?;
+    let mut head = owner.load(&scope()?)?;
+    head.digest = digest;
+    *owner.0.borrow_mut() = Some(head.clone());
+    assert!(matches!(
+        ResolutionJournal::open(
+            path.reopen()?,
+            generation,
+            owner.clone(),
+            limits()
+        ),
+        Err(FrameError::Admission(AdmissionError::Conflict))
+    ));
+    assert_eq!(owner.load(&scope()?)?, head);
+    Ok(())
+}

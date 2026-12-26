@@ -82,7 +82,7 @@ pub(super) fn decode(
         ));
     }
     let count = cursor.length()?;
-    if count > MAX_INFLUENCES {
+    if count == 0 || count > MAX_INFLUENCES {
         return Err(FrameError::Limit);
     }
     let mut influences = Vec::new();
