@@ -50,6 +50,32 @@ assignment (0, 1, 1). A correction to valid time can change the order,
 the term and its provenance. Recompute the affected cohort under a new
 generation. A pattern compares equality structure, never numeric label IDs.
 
+## Numerical admission
+
+Exact means exhaustive support under a bounded binary64 computation.
+Before either search, let A be the sum of absolute pair and pattern
+energies plus n times the absolute block coefficient. Include every soft
+term, even when constraints make it inactive. Let D be n + 1 plus the
+largest number of soft pair and pattern terms in any one layer. Each
+coefficient passes through at most D additions along a path from its layer
+through prefix extension and subtraction of the maximum score. The latter
+operation involves two worlds, with total absolute input at most 2A.
+
+With round-to-nearest binary64 and unit roundoff u = 2⁻⁵³, the absolute
+accumulation error in any centered log weight is bounded by
+2A D u / (1 − D u). Here D ≤ 4,608, so 2A D × 2⁻⁵² is a conservative
+upper bound. Addition or subtraction of binary64 operands with a
+subnormal result is exact under gradual underflow. Round A and the final
+bound upward. Reject with `SolveError::Numeric` above 1e-10 nat. This
+deliberately rejects some safe cancellations. In particular a common
+two-block weight of 2 × 10¹⁷ could erase an additional ln(3) and make a
+3:1 choice appear tied. No automatic coefficient clipping or prior change
+is permitted. Re-admit any reformulated model under a new generation.
+
+The bound applies to the supplied binary64 coefficients. It excludes
+estimation error, input conversion, exponentiation and normalization.
+Unrepresentable retained probabilities still fail separately.
+
 ## Bounded approximation
 
 Exact search keeps every admissible prefix. A beam retains at most W at

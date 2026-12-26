@@ -129,7 +129,8 @@ pub struct Report {
 ///
 /// Returns [SolveError::Invalid] for malformed terms or search parameters,
 /// [SolveError::Budget] for admission or allocation limits,
-/// [SolveError::Numeric] for unrepresentable scores or probabilities,
+/// [SolveError::Numeric] if the centered log-weight accumulation error
+/// bound exceeds 1e-10 nat or a score or probability is unrepresentable,
 /// [SolveError::Cancelled] on revocation, and [SolveError::Infeasible] only
 /// if exhaustive hard exclusions prove that no world exists.
 pub fn solve(

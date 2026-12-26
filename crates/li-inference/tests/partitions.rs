@@ -297,3 +297,72 @@ fn bounded_beam_handles_full_cohort_without_collapsing_uncertainty()
     );
     Ok(())
 }
+
+#[test]
+fn shared_block_prior_cannot_erase_the_only_discriminating_term()
+-> Result<(), Error> {
+    let mut problem = Problem {
+        size: 3,
+        cannot_link: vec![(0, 1)],
+        patterns: vec![Pattern {
+            axes: vec![0, 1, 2],
+            labels: vec![0, 1, 2],
+            effect: Effect::Forbid,
+        }],
+        pairs: vec![(0, 2, 3f64.ln())],
+        log_block_weight: 1e17,
+        ..Problem::default()
+    };
+    // Only 010 and 011 survive. A common two-block prior must cancel.
+    for search in [EXACT, beam(1, 0.1)] {
+        assert_eq!(
+            solve(&problem, search, || true).err(),
+            Some(SolveError::Numeric)
+        );
+    }
+    for prior in [-100.0, 0.0, 100.0] {
+        problem.log_block_weight = prior;
+        let report = solve(&problem, EXACT, || true)?;
+        assert_eq!(report.status, Status::Exact);
+        assert_eq!(report.partitions.len(), 2);
+        let top = report.partitions.first().ok_or("missing maximum")?;
+        assert_eq!(top.labels, [0, 1, 0]);
+        assert!((top.probability - 0.75).abs() < 1e-12);
+    }
+    Ok(())
+}
+
+#[test]
+fn opposite_large_terms_and_aggregate_roundoff_require_readmission() {
+    let mut problem = Problem {
+        size: 3,
+        pairs: vec![(0, 2, 1e17), (1, 2, -1e17)],
+        ..Problem::default()
+    };
+    assert_eq!(
+        solve(&problem, EXACT, || true).err(),
+        Some(SolveError::Numeric)
+    );
+    problem.pairs.clear();
+    problem.patterns.push(Pattern {
+        axes: vec![0, 1, 2],
+        labels: vec![0, 0, 0],
+        effect: Effect::Energy(-1e17),
+    });
+    assert_eq!(
+        solve(&problem, EXACT, || true).err(),
+        Some(SolveError::Numeric)
+    );
+
+    // No single coefficient is large. The layer depth still matters.
+    problem = empty(64);
+    for j in 1..problem.size {
+        for i in 0..j {
+            problem.pairs.push((i, j, 2.0));
+        }
+    }
+    assert_eq!(
+        solve(&problem, beam(1, 0.1), || true).err(),
+        Some(SolveError::Numeric)
+    );
+}

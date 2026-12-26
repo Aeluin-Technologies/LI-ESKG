@@ -104,7 +104,41 @@ pub(super) fn compile<'a>(
             layer.ceiling += energy.max(0.0);
         }
     }
+    check_precision(&layers)?;
     Ok(layers)
+}
+
+/// Bound absolute rounding error in every centered log weight before
+/// traversal. This includes pruned worlds and terms that may cancel.
+/// Each coefficient passes through at most one layer, the prefix additions
+/// and the final peak subtraction. For depth d <= 4608, the usual binary64
+/// summation bound gamma(d) <= d * EPSILON. Centering uses two world scores.
+fn check_precision(layers: &[Layer<'_>]) -> Result<(), SolveError> {
+    let mut magnitude = 0.0;
+    let mut longest = 0;
+    for layer in layers {
+        let edges = layer.edges.iter().map(|&(_, energy)| energy);
+        let patterns =
+            layer.patterns.iter().filter_map(|rule| match rule.effect {
+                Effect::Energy(energy) => Some(energy),
+                Effect::Forbid => None,
+            });
+        let mut additions = 0;
+        magnitude = (magnitude + layer.prior.abs()).next_up();
+        for energy in edges.chain(patterns) {
+            magnitude = (magnitude + energy.abs()).next_up();
+            additions += 1;
+        }
+        longest = longest.max(additions);
+    }
+    let depth = u32::try_from(longest + layers.len() + 1)
+        .map_err(|_| SolveError::Numeric)?;
+    let bound =
+        (magnitude * (2.0 * f64::from(depth) * f64::EPSILON)).next_up();
+    if bound > 1e-10 {
+        return Err(SolveError::Numeric);
+    }
+    Ok(())
 }
 
 fn label(
