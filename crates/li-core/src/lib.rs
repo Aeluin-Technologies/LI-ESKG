@@ -16,6 +16,7 @@ pub mod ids;
 pub mod inference;
 pub mod observation;
 pub mod probability;
+pub mod scoped;
 
 pub use command::*;
 pub use decision::*;
