@@ -171,6 +171,8 @@ def energies(
     """
     raw = [(i, j, weights.get(key, 0.0)) for (i, j), key in sorted(bins.items())]
     if capacity is None:
+        if odds:
+            raise ValueError("missing attraction budget")
         return raw
     if not math.isfinite(capacity) or capacity <= 0:
         raise ValueError("capacity")
@@ -204,13 +206,14 @@ def sample(
     spec: PartitionSpec,
     capacity: float | None,
     odds: bool,
+    budget: dict[str, int],
 ) -> Sample:
     """Query the full upper triangle only for evaluation, in row-major order."""
     started = perf_counter_ns()
     request = {
         "n": n,
         "selection": spec.wire(),
-        "budget": BUDGET,
+        "budget": budget,
         "background": weights[ABSENT],
         "edges": energies(graph.bins, weights, capacity, odds),
         "queries": list(combinations(range(n), 2)),
@@ -222,7 +225,7 @@ def sample(
     p, q = (
         np.array(data[key], dtype=float) for key in ("probabilities", "complements")
     )
-    iterations = BUDGET["chains"] * BUDGET["draws"]
+    iterations = budget["chains"] * budget["draws"]
     if (
         len(draws) != iterations
         or len(log) != iterations
@@ -232,7 +235,7 @@ def sample(
         or not np.all((0 < p) & (p <= 1) & (0 < q) & (q <= 1))
         or not np.isfinite(log).all()
         or not 0 <= data["max_gap"] <= 1
-        or any(not 0 < data[key] <= BUDGET[key] for key in ("work", "bytes"))
+        or any(not 0 < data[key] <= budget[key] for key in ("work", "bytes"))
     ):
         raise ValueError("incomplete sample")
     np.testing.assert_allclose(p + q, 1.0, rtol=0, atol=1e-12)
@@ -240,7 +243,7 @@ def sample(
     counts = np.asarray([len(c) for c in occupancy], dtype=float)
     largest = np.asarray([max(c.values()) for c in occupancy], dtype=float)
     rhat = {
-        name: split_rhat(np.asarray(x).reshape(BUDGET["chains"], -1))
+        name: split_rhat(np.asarray(x).reshape(budget["chains"], -1))
         for name, x in (("count", counts), ("max_size", largest), ("log_weight", log))
     }
     passes = data["max_gap"] <= 0.1 and all(
@@ -287,9 +290,16 @@ def revision(full: Sample, previous: Sample, n: int, size: int) -> dict[str, obj
 
 
 def compare(
-    train: Population, panel: Population, *, balanced: bool = False, odds: bool = False
+    train: Population,
+    panel: Population,
+    *,
+    balanced: bool = False,
+    odds: bool = False,
+    extended: str | None = None,
 ) -> None:
     """Compare all five laws, using exactly one graph for each distinct roster."""
+    if odds and not balanced:
+        raise ValueError("odds profile requires an attraction budget")
     development = extract(train.name, train.rows)
     base, weights = calibrate(development.n, train.truth, development.bins)
     # For one isolated observation pair, the v2 cap allows at most
@@ -313,18 +323,62 @@ def compare(
         ).encode()
     ).hexdigest()
     n = len(panel.rows)
-    before = extract(panel.name, panel.rows[: 3 * n // 4])
+    before = extract(panel.name, panel.rows[: 3 * n // 4]) if extended is None else None
     graph = extract(panel.name, panel.rows)
-    after = extract(panel.name, panel.rows[:-1])
+    after = extract(panel.name, panel.rows[:-1]) if extended is None else None
     selection = report(graph, panel.truth)
     truth = reference(n, panel.truth)
     if panel.name == "sn" and (n != 504 or len(panel.truth) != 88):
         raise ValueError("Spend Network roster")
+    if extended is not None:
+        if extended not in specs or panel.name != "sn" or not odds:
+            raise ValueError("unregistered chain sensitivity")
+        budget = dict(BUDGET, burn=128, draws=1024)
+        full = sample(n, graph, weights, specs[extended], capacity, odds, budget)
+        # Keep every draw for diagnostics and conditional estimates. The
+        # quadratic VI action search uses every sixteenth draw in each chain.
+        estimates = evaluate(
+            truth,
+            full.worlds[::16],
+            full.log_weights[::16],
+            full.p,
+            full.q,
+            base,
+            full.passes,
+        )
+        print(
+            json.dumps(
+                {
+                    "study": "endpoint-budget/v2-extended",
+                    "panel": panel.name,
+                    "model": extended,
+                    "selection": specs[extended].wire(),
+                    "calibration": calibration,
+                    "capacity": capacity,
+                    "background": weights[ABSENT],
+                    "n": n,
+                    "positive": len(panel.truth),
+                    "budget": budget,
+                    "full": full.diagnostics,
+                    "metrics": estimates,
+                    "decision_stride": 16,
+                    "process_peak_rss_kib": resource.getrusage(
+                        resource.RUSAGE_SELF
+                    ).ru_maxrss,
+                },
+                sort_keys=True,
+                allow_nan=False,
+            ),
+            flush=True,
+        )
+        return
+    if before is None or after is None:
+        raise ValueError("missing revisions")
     workloads: set[tuple[int, ...]] = set()
     for name, spec in specs.items():
-        first = sample(before.n, before, weights, spec, capacity, odds)
-        full = sample(n, graph, weights, spec, capacity, odds)
-        last = sample(after.n, after, weights, spec, capacity, odds)
+        first = sample(before.n, before, weights, spec, capacity, odds, BUDGET)
+        full = sample(n, graph, weights, spec, capacity, odds, BUDGET)
+        last = sample(after.n, after, weights, spec, capacity, odds, BUDGET)
         workloads.add(tuple(run.work for run in (first, full, last)))
         if len(workloads) != 1:
             raise ValueError("unmatched global solve budgets")
@@ -364,6 +418,15 @@ def compare(
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--extended"]:
+        compare(
+            procurement(development=True),
+            procurement(),
+            balanced=True,
+            odds=True,
+            extended=sys.argv[2],
+        )
+        sys.exit(0)
     if sys.argv[1:2] in (["--balanced"], ["--odds"]):
         odds = sys.argv[1] == "--odds"
         name = sys.argv[2]

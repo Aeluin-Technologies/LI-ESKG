@@ -46,6 +46,10 @@ class PopulationChecks(unittest.TestCase):
         self.assertEqual(edges[2][2], -4.0)
         self.assertAlmostEqual(edges[3][2], 5.0)
 
+    def test_ambiguous_evidence_profile_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            energies({}, {}, None, True)
+
     def test_composition_formula_matches_every_world(self) -> None:
         for n in range(2, 7):
             worlds = support(n)
