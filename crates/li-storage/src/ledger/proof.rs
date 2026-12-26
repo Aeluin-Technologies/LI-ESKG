@@ -158,3 +158,26 @@ fn administrative_supersession(begin: u64, successor: u64, cut: u64) {
         assert(cut == successor ==> !prior && current);
     }
 }
+
+#[verus_verify]
+fn successor_fences_old_writer(
+    sequence: u64,
+    proposed: u64,
+    epoch: u64,
+    writer: u64,
+) {
+    if let Some(claim) =
+        checks::reconciled_epoch(sequence, proposed, epoch, writer)
+    {
+        let replay =
+            checks::reconciled_epoch(proposed, proposed, claim, writer);
+        let stale =
+            checks::reconciled_epoch(sequence, proposed, claim, writer);
+        proof! {
+            assert(claim > epoch);
+            assert(proposed > sequence);
+            assert(replay.is_none());
+            assert(stale.is_none());
+        }
+    }
+}

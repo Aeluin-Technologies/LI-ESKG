@@ -101,3 +101,27 @@ pub(super) fn visible(begin: u64, end: Option<u64>, cut: u64) -> bool {
         None => begin <= cut,
     }
 }
+
+/// Only one contiguous successor from the last claimed writer is eligible.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    match result {
+        Some(n) => sequence + 1 == proposed && epoch > 0 && epoch == writer && n == epoch + 1,
+        None => sequence + 1 != proposed || epoch == 0 || writer != epoch || epoch == u64::MAX,
+    },
+))]
+pub(super) fn reconciled_epoch(
+    sequence: u64,
+    proposed: u64,
+    epoch: u64,
+    writer: u64,
+) -> Option<u64> {
+    if sequence.checked_add(1) == Some(proposed) &&
+        epoch != 0 &&
+        writer == epoch
+    {
+        epoch.checked_add(1)
+    } else {
+        None
+    }
+}

@@ -1,4 +1,4 @@
-# L/2.2 local recovery protocol · draft for review
+# L/2.2 local recovery protocol · reviewed single-owner profile
 
 At 1f0251fe, FileJournal appends, syncs and then advances an independent head. The existing opener verifies an exact acknowledged prefix and refuses every extra byte. It does not reconcile a complete unacknowledged frame. The test anchors used for resolution have been volatile.
 
@@ -15,3 +15,9 @@ Hold the exclusive file lock. Validate the entire candidate through normal bound
 ## Import boundary
 
 No automatic conversion from 0.2.0 or L/2.0–2.1 to L/2.2. Legacy command history has no authenticated closed generation or complete deterministic read manifest. Import may only validate and stage restricted history for separate review. A same-profile offline verification pass must check the independent anchor, exact ordered frames and rebuilt indexes without advancing the source epoch or issuing authority. Require a fenced owner and an immutable source throughout. No fork, restored writer, live reader switch or migration publication is implied.
+
+## Implementation and evidence
+
+[The recovery port](../../crates/li-storage/src/ledger/frame/recovery.rs) exposes `reconcile_tail` for exactly one approved successor and `inspect_import` for private same-profile counts only. The latter rechecks the head after replay. The port depends on a trusted host for separate authentication, atomic confirmation, one-time consumption, cancellation and authorization across the complete call. Approval must be invalid after revocation, cancellation or loss of the writer epoch. No automatic retry follows an uncertain confirmation. Without an independently retained proposal, leave the file quarantined.
+
+[Interruption tests](../../crates/li-storage/src/ledger/frame/interruption.rs) cover eight exits with a separate local fixture anchor. [Reconciliation tests](../../crates/li-storage/tests/history/resolution/reconciliation.rs) use a synthetic approval and compare the entire original file after refusal or confirmation. [Verus](../../crates/li-storage/proofs/README.md) checks successor arithmetic and fencing of the old epoch. None establishes physical media persistence, trusted production key custody, host availability, multi-owner safety or dispatch. Legacy conversion and import activation remain blocked.
