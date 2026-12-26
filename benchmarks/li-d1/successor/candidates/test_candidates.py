@@ -45,7 +45,9 @@ class RetrievalTests(TestCase):
         self.assertEqual(scores[0, 1], (0.0, 0.0, False, False, False))
         self.assertAlmostEqual(scores[2, 3][1], 1 / 3)
 
-    def test_every_permutation_preserves_identity_and_ignores_country(self) -> None:
+    def test_every_permutation_preserves_identity_and_ignores_country(
+        self,
+    ) -> None:
         rows = (
             Buyer(7, "umé", "a", "b", "c", "one"),
             Buyer(4, "umé", "a", "b", "c", "two"),
@@ -81,3 +83,19 @@ class RetrievalTests(TestCase):
         for invalid in (((2, 1),), ((1, 4),), ((1, 1),), ((1, 2), (1, 2))):
             with self.assertRaises(ValueError):
                 compare(rows, 3, invalid)
+
+    def test_unicode_trigrams_and_all_selective_features(self) -> None:
+        rows = tuple(
+            buyer(i, name)
+            for i, name in enumerate(
+                ("", "", "東京", "東京", "東京市", "東京市立")
+            )
+        )
+        panels = generate(rows, 15)
+        self.assertEqual(panels[2].pairs, ((4, 5),))
+        expected = compare(rows, 15)
+        for panel in panels:
+            self.assertEqual(
+                compare(rows, len(panel.pairs), panel.pairs),
+                {key: expected[key] for key in panel.pairs},
+            )
