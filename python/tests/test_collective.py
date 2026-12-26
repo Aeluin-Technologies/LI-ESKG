@@ -124,3 +124,52 @@ def test_concurrent_close_is_idempotent_and_joins_without_gil() -> None:
             pass
     with pytest.raises(licorne.ResolverClosedError):
         lane.status(ops[0])
+
+
+def test_ready_cancel_and_close_race_cannot_duplicate_delivery() -> None:
+    rows = (evidence(0), evidence(1))
+    lane = licorne.LocalCollective(rows, "model", (0.0,) * 6, 1)
+    try:
+        op = lane.submit_batch(1, rows)
+        deadline = time.monotonic() + 3
+        while lane.status(op) != "ready":
+            assert time.monotonic() < deadline
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            readers = [
+                pool.submit(lane.await_result, op, 3000) for _ in range(2)
+            ]
+            cancel = pool.submit(lane.cancel, op)
+            stop = pool.submit(lane.close)
+            stop.result(timeout=5)
+            delivered = 0
+            for reader in readers:
+                try:
+                    assert reader.result(timeout=5) == pytest.approx([0.6, 0.2])
+                    delivered += 1
+                except (licorne.ResolverClosedError, licorne.ResolutionError):
+                    pass
+            try:
+                cancel.result(timeout=5)
+                assert delivered == 0
+            except (licorne.ResolverClosedError, licorne.ResolutionError):
+                pass
+            assert delivered <= 1
+    finally:
+        lane.close()
+
+
+def test_exhausted_evidence_history_never_recycles_keys() -> None:
+    rows = (evidence(0),)
+    lane = licorne.LocalCollective(rows, "model", (0.0, 0.0), 1)
+    try:
+        for key in range(1, 1025):
+            op = lane.submit_batch(key, rows)
+            assert lane.await_result(op, 3000) == pytest.approx([0.5])
+        with pytest.raises(ValueError):
+            lane.submit_batch(1, rows)
+        pending = lane.submit_batch(1025, rows)
+        with pytest.raises(licorne.QueueFullError):
+            lane.await_result(pending, 3000)
+    finally:
+        lane.close()
