@@ -763,3 +763,19 @@ fn scalar_checks_match_independent_boundary_oracles() {
         }
     }
 }
+
+#[test]
+fn historical_membership_matches_independent_cut_ranges() {
+    let cuts = [0, 1, 2, u64::MAX - 1, u64::MAX];
+    for start in cuts {
+        for cut in cuts {
+            for end in cuts.into_iter().map(Some).chain([None]) {
+                let oracle = end.map_or_else(
+                    || (start..).contains(&cut),
+                    |limit| (start..limit).contains(&cut),
+                );
+                assert_eq!(checks::visible(start, end, cut), oracle);
+            }
+        }
+    }
+}
