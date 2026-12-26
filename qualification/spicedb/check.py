@@ -9,20 +9,94 @@ import subprocess
 import time
 import unittest
 from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event, Lock
 
 from anchor import DIGESTS, anchor
 from li_splink import Record, Refused, Scope
-from li_splink.bridge import Plan, Session, resolve, resume
+from li_splink.bridge import Plan, Session, Strategy, resolve, resume
 from test_bridge import example
 
 
 class Qualification(unittest.TestCase):
+    def test_revocation_waits_for_the_entire_local_lease(self) -> None:
+        """One cooperating writer contends from extraction through delivery."""
+        plan = replace(
+            example(),
+            strategies=(Strategy("Document", 21, 17, 1, 1),),
+            accepted=(0, 0, 1),
+        )
+        lease = Lock()
+        contended = Event()
+        phases: list[str] = []
+        feature_pin = sha256(b'[{"Document":[[11],[],[11]]}]').hexdigest()
+
+        class LockedOwner(Owner):
+            postcodes = ("110", "110", "220")
+
+            @contextmanager
+            def hold(self, plan: Plan) -> Iterator[Session]:
+                with lease, super().hold(plan) as session:
+
+                    def check(phase: str, payload: str) -> bool:
+                        phases.append(phase)
+                        if phase == "extract" and payload == feature_pin:
+                            return self.permitted(phase)
+                        return session.check(phase, payload)
+
+                    yield replace(
+                        session,
+                        check=check,
+                        features=lambda: (((11,), (), (11,)),),
+                    )
+
+        with serve() as spice, ThreadPoolExecutor(max_workers=1) as pool:
+            spice.provision(plan)
+            owner = LockedOwner(spice, plan)
+            grant = next(g for g in owner.grants if g.name == "influence")
+
+            def revoke() -> None:
+                if lease.acquire(blocking=False):
+                    lease.release()
+                    raise AssertionError("extraction outside the lease")
+                contended.set()
+                with lease:
+                    self.assertEqual(owner.effects, [plan.operation])
+                    spice.write(False, assignment(plan.tenant, grant))
+                    self.assertFalse(spice.has(plan.tenant, grant))
+
+            def extract(p: Plan) -> tuple[Record, ...]:
+                pending.append(pool.submit(revoke))
+                if not contended.wait(timeout=10):
+                    raise RuntimeError("no concurrent revocation")
+                return owner.extract(p)
+
+            pending: list[Future[None]] = []
+            with closing(sqlite3.connect(":memory:")) as db:
+                first = resolve(db, owner, plan, extract, deliver=True)
+                (writer,) = pending
+                writer.result(timeout=15)
+                self.assertIn("publish", phases)
+                self.assertIn('"rule":"supplemental"', first.exchange)
+                self.assertIn('"selectors":[21]', first.exchange)
+                self.assertEqual(
+                    phases[-3:], ["transfer", "history", "materialize"]
+                )
+                with self.assertRaises(Refused):
+                    resume(db, owner, plan, deliver=True)
+                self.assertEqual(owner.denial, ("transfer", "influence"))
+                with self.assertRaises(Refused):
+                    resolve(db, owner, plan, owner.extract)
+                self.assertEqual(owner.denial, ("extract", "influence"))
+                self.assertEqual(owner.extracted, 1)
+                self.assertEqual(owner.effects, [plan.operation])
+
     def test_identity_hypothesis_exchange(self) -> None:
         """An offline consumer must receive the authorized joint law intact."""
         initial = anchor(corrected=False)
@@ -347,6 +421,8 @@ class Spice:
 class Owner:
     """One tenant actor, sealed plans and one synchronous test lease."""
 
+    postcodes: tuple[str, str, str] = ("110", "110", "110")
+
     def __init__(self, spice: Spice, base: Plan, *reviews: Plan) -> None:
         self.spice = spice
         self.base = base
@@ -381,8 +457,10 @@ class Owner:
     def extract(self, plan: Plan) -> tuple[Record, ...]:
         self.extracted += 1
         return tuple(
-            Record(r, name, "110")
-            for r, name in zip(plan.roster, self.names(plan), strict=True)
+            Record(r, name, code)
+            for r, name, code in zip(
+                plan.roster, self.names(plan), self.postcodes, strict=True
+            )
         )
 
     def permitted(self, phase: str) -> bool:
@@ -425,8 +503,10 @@ class Owner:
                 # The preapproved roster and canonical values are fixed
                 # independently of the records supplied by the extractor.
                 expected = sha256()
-                for r, name in zip(plan.roster, self.names(plan), strict=True):
-                    row = [r.id, r.source, r.content_hash.hex(), name, "110"]
+                for r, name, code in zip(
+                    plan.roster, self.names(plan), self.postcodes, strict=True
+                ):
+                    row = [r.id, r.source, r.content_hash.hex(), name, code]
                     expected.update(
                         json.dumps(row, separators=(",", ":")).encode()
                     )
