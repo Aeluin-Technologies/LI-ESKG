@@ -123,7 +123,7 @@ pub struct CommitResult {
     pub replayed: bool,
 }
 
-/// Largest stable identifiers already present in a durable ledger snapshot.
+/// Largest identifiers ever committed, including reverted transactions.
 ///
 /// Implementations backed by checkpoints should persist these values so a
 /// runtime can resume allocation without scanning cold history.
@@ -285,6 +285,9 @@ struct CanonicalNode {
 /// In-memory reference ledger implementing  append-only semantics.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryLedger {
+    // Rebuilt from the immutable envelope stream, including inactive records.
+    issuance: LedgerHighWatermarks,
+    reverted_materializations: HashSet<MaterializationId>,
     version: CommitVersion,
     observations: HashMap<ObservationId, ObservationEnvelope>,
     observation_commits: HashMap<ObservationId, CommitVersion>,
@@ -463,6 +466,8 @@ impl MemoryLedger {
     /// Creates an empty ledger with capacities sized for expected hot indexes.
     pub fn with_capacity(records: usize, identities: usize) -> Self {
         Self {
+            issuance: LedgerHighWatermarks::default(),
+            reverted_materializations: HashSet::new(),
             observations: HashMap::with_capacity(records),
             observation_commits: HashMap::with_capacity(records),
             inferences: HashMap::with_capacity(records),
@@ -624,6 +629,7 @@ impl MemoryLedger {
                     if self.inferences.contains_key(&inference.id) ||
                         !pending_inferences.insert(inference.id) ||
                         self.decisions.contains_key(&decision.id) ||
+                        self.merges.contains_key(&decision.id) ||
                         !pending_decisions.insert(decision.id)
                     {
                         return Err(LedgerError::DuplicateRecord);
@@ -853,6 +859,8 @@ impl MemoryLedger {
                         envelope.commands().len(),
                     );
                     if self.outbox.contains_key(materialization) ||
+                        self.reverted_materializations
+                            .contains(materialization) ||
                         !pending_materializations.insert(*materialization)
                     {
                         return Err(LedgerError::DuplicateMaterialization(
@@ -916,6 +924,10 @@ impl MemoryLedger {
                     decision,
                     created_identity,
                 } => {
+                    self.issuance.inference =
+                        self.issuance.inference.max(inference.id.0);
+                    self.issuance.decision =
+                        self.issuance.decision.max(decision.id.0);
                     self.close_current(inference.observation, version);
                     self.current_inference
                         .insert(inference.observation, inference.id);
@@ -924,14 +936,11 @@ impl MemoryLedger {
                     self.inferences.insert(inference.id, inference.clone());
                     self.decisions.insert(decision.id, decision.clone());
                     if let Some(identity) = created_identity {
-                        self.identities
-                            .insert(*identity, IdentityStatus::Active);
-                        self.insert_canonical(*identity);
+                        self.create_identity(*identity);
                     }
                 },
                 ResolutionCommand::CreateIdentity { identity, .. } => {
-                    self.identities.insert(*identity, IdentityStatus::Active);
-                    self.insert_canonical(*identity);
+                    self.create_identity(*identity);
                 },
                 ResolutionCommand::Promote { identity, target } => {
                     self.identities
@@ -946,6 +955,8 @@ impl MemoryLedger {
                     policy_version,
                     loss_version,
                 } => {
+                    self.issuance.decision =
+                        self.issuance.decision.max(decision.0);
                     self.merges.insert(
                         *decision,
                         MergeRecord {
@@ -1013,6 +1024,8 @@ impl MemoryLedger {
                     decision,
                     relation,
                 } => {
+                    self.issuance.materialization =
+                        self.issuance.materialization.max(materialization.0);
                     self.outbox.insert(
                         *materialization,
                         MaterializationOutbox {
@@ -1041,6 +1054,8 @@ impl MemoryLedger {
         }
 
         let transaction = envelope.transaction();
+        self.issuance.transaction =
+            self.issuance.transaction.max(transaction.0);
         let idempotency = envelope.idempotency();
         for dependency in envelope.depends_on() {
             self.dependents
@@ -1171,6 +1186,7 @@ impl MemoryLedger {
                     ..
                 } => {
                     self.outbox.remove(&materialization);
+                    self.reverted_materializations.insert(materialization);
                 },
                 _ => {},
             }
@@ -1202,6 +1218,12 @@ impl MemoryLedger {
                 self.identities.insert(identity, IdentityStatus::Merged);
             }
         }
+    }
+
+    fn create_identity(&mut self, identity: IdentityId) {
+        self.issuance.identity = self.issuance.identity.max(identity.0);
+        self.identities.insert(identity, IdentityStatus::Active);
+        self.insert_canonical(identity);
     }
 
     fn insert_canonical(&mut self, identity: IdentityId) {
@@ -1268,36 +1290,9 @@ impl MemoryLedger {
         self.version
     }
 
-    /// Computes allocation high-water marks for runtime restart safety.
-    pub fn high_watermarks(&self) -> LedgerHighWatermarks {
-        LedgerHighWatermarks {
-            transaction: self
-                .transactions
-                .iter()
-                .map(|record| record.envelope.transaction().0)
-                .max()
-                .unwrap_or(0),
-            inference: self
-                .inferences
-                .keys()
-                .map(|id| id.0)
-                .max()
-                .unwrap_or(0),
-            decision: self
-                .decisions
-                .keys()
-                .map(|id| id.0)
-                .chain(self.merges.keys().map(|id| id.0))
-                .max()
-                .unwrap_or(0),
-            identity: self.identities.keys().map(|id| id.0).max().unwrap_or(0),
-            materialization: self
-                .outbox
-                .keys()
-                .map(|id| id.0)
-                .max()
-                .unwrap_or(0),
-        }
+    /// Returns all-time committed maxima for runtime restart safety.
+    pub const fn high_watermarks(&self) -> LedgerHighWatermarks {
+        self.issuance
     }
 
     /// Borrows immutable evidence by stable identifier.
@@ -1389,6 +1384,7 @@ impl MemoryLedger {
 
 #[cfg(test)]
 mod tests {
+    mod recovery;
     use bytes::Bytes;
     use li_core::{
         AssociationOutcome, BoundaryTreatment, ContentHash, DecisionAction,
