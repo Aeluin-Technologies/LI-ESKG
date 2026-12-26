@@ -12,6 +12,7 @@ publish = false
 blake3 = "=1.8.6"
 cedar-policy = { version = "=4.14.0", default-features = false }
 galadril-ontology = { path = "../../gol-source/rust", version = "=0.3.0" }
+li-inference = { path = "../../crates/li-inference" }
 li-core = { path = "../../crates/li-core" }
 li-storage = { path = "../../crates/li-storage", default-features = false }
 serde_json = "=1.0.157"

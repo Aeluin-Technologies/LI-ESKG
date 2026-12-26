@@ -251,3 +251,61 @@ fn registered_prior_is_scoped_and_transferred_with_the_seal() -> Test {
     assert_eq!(journal.commit(p), Err(Error::Denied));
     Ok(())
 }
+
+#[test]
+fn population_requires_closed_authority_on_every_action() -> Test {
+    use li_storage::ledger::population::Journal;
+    use support::population::PopulationOwner;
+    let owner = PopulationOwner::independent()?;
+    let p = owner.reviewed.clone();
+    let m = &p.manifest;
+    let mut journal = Journal::open(
+        MemoryKvBackend::new(),
+        m.generation.scope().clone(),
+        &owner,
+    )?;
+    let leaked = Cell::new(false);
+    for right in [Right::Read, Right::Contribute, Right::Influence] {
+        owner.gate.revoke(Some(right))?;
+        assert_eq!(
+            journal.with_projection(m, || leaked.set(true)),
+            Err(Error::Denied)
+        );
+        assert_eq!(
+            journal.with_evidence(m, &p.basis, || leaked.set(true)),
+            Err(Error::Denied)
+        );
+        assert_eq!(journal.commit(p.clone()), Err(Error::Denied));
+    }
+    owner.gate.revoke(None)?;
+    let mut edited = p.clone();
+    edited.basis.providers[0].calibration_id += 1;
+    assert_eq!(
+        journal.with_evidence(m, &edited.basis, || leaked.set(true)),
+        Err(Error::Denied)
+    );
+    let mut modified = m.clone();
+    modified.observations[0] =
+        reference("tenantA", Kind::Observation, "not-authorized")?;
+    assert_eq!(
+        journal.with_projection(&modified, || leaked.set(true)),
+        Err(Error::Denied)
+    );
+    let version = journal.commit(p.clone())?.version;
+    owner.gate.revoke(Some(Right::Influence))?;
+    assert_eq!(
+        journal.export(&m.question, 1, version, |_| leaked.set(true)),
+        Err(Error::Denied)
+    );
+    assert!(!leaked.get());
+    owner.gate.revoke(Some(Right::Read))?;
+    assert!(matches!(
+        Journal::open(
+            journal.into_backend(),
+            m.generation.scope().clone(),
+            &owner
+        ),
+        Err(Error::Denied)
+    ));
+    Ok(())
+}
