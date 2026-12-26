@@ -12,6 +12,12 @@ event-state knowledge graph. The implementation separates three planes:
 
 ## Identity hypotheses
 
+The experimental [global population route](docs/v3/Population.md) keeps
+all occurrences in a single question. Read the [qualification report](docs/v3/Qualification.md)
+before using the measured probabilities and the [handoff contract](docs/v3/Consumer.md)
+before preparing any one-way scientific integration. No default family or
+automatic materialization is enabled.
+
 The [operating guide](docs/v2/Identity-Resolution.md) covers the optional
 Splink 5 bridge, multimodal candidate union, competing partitions, private
 history, review and delivery. See the [reproducible BuildBuddy results](docs/v2/Identity-Qualification.md)

@@ -289,3 +289,14 @@ qualification_test(
     runner = "qualification/scale/run.sh",
     timeout = "long",
 )
+
+qualification_test(
+    name = "population_evidence",
+    args = [],
+    inputs = glob(["docs/v3/evidence/*"]),
+    runner = "qualification/population/check.py",
+    exec_properties = {
+        "container-image": "docker://docker.io/library/python:3.13-slim-bookworm",
+    },
+    timeout = "short",
+)

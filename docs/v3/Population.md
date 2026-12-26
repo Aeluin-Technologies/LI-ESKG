@@ -101,3 +101,89 @@ from network partitions and arbitrary writers. Only after qualification,
 prepare a versioned, one-way consumer contract. No causal feedback or
 changes to Amarth. Require independent mathematical and security review
 and record exact BuildBuddy revisions before acceptance.
+
+## Implemented contracts
+
+The [operating and transfer contract](Consumer.md) and
+[results](Qualification.md) supplement this original design. The
+[public sampler](../../crates/li-inference/src/population.rs) accepts
+`Selection, n, background, edges, queries, Budget, live`. Edges carry
+absolute energies. Use lexicographically sorted, unique pairs i < j.
+Queries are independent of edge selection and cannot influence sampled
+worlds. A request can omit all pair queries. No dense matrix is allocated
+by default. The kernel randomly permutes sites each sweep, removes a row,
+accumulates sparse corrections by current destination and samples from
+all occupied blocks plus one birth. Its log target at a retained world
+is the product of successive prior ratios in log space plus the energy.
+Every conditional is the joint weight with that site reinserted, up to a
+common factor. In exact arithmetic finite energies and positive ratios
+give a path through singletons between any two worlds. This establishes
+the invariant target and reachability, without a mixing-time bound.
+
+The 53-bit categorical generator can miss events below its resolution.
+Refuse unrepresentable exponential weights, zero conditional tails,
+invalid budgets and interrupted runs. Keep the non-mode sum separately
+so rounding near one does not erase the opposite tail. Integrate both
+endpoint conditionals during each saved sweep, sum the two orientations
+and normalize the two tails together. The maximum difference between
+chain means uses only requested pairs. A zero gap with no queries is a
+sentinel and supplies no convergence information. The bounded report
+has only an uncertified sample interpretation. Qualification diagnostics
+are external and confer no approval.
+
+The [reservation](../../crates/li-core/src/population.rs) charges
+S(n² + 8n + 4m + 2q) work units and reserves at most
+4096 + 224n + 96m + 128q + (8n + 32)D bytes for solver vector payloads
+on the tested 64-bit platform. A slot unit covers a bounded number of
+passes. This is a deterministic admission metric, not an instruction
+count. The caller budgets codecs, allocation overhead, stack, authority
+state, the journal and downstream evaluation separately. Per run the
+hard limits are one million measured edges and one million queries,
+100 billion work units and 512 MiB. The journal additionally limits
+scores to 131,072, serialized events to 32 MiB and a scope to 128 MiB
+and 4,096 events. Decoded histories can be appreciably larger in RAM.
+Trusted backend reads must enforce their own caps. The protected owner
+must prevent whole-namespace rollback and conflicting writers.
+
+### Evidence studies
+
+For a fixed development roster let r be its annotated link count divided
+by all possible pairs. Use Splink 5 and the existing document and context
+comparison levels. Fit the odds of a joint comparison level with two
+pseudo-observations at rate r and remove log(r/(1−r)) once. Unseen levels
+receive zero. Fit the absent level from exact complement counts. Merging
+records with no direct edge always remains possible. Calibration uses
+only training labels. The studies do not model every dependence between
+levels or observations.
+
+* `full-population/v1` uses each fitted energy unchanged.
+* `endpoint-budget/v1` sets C = log((1−r)/r). For every positive energy w,
+  compute sᵢ as the sum of positive energies at endpoint i. Use
+  w C / max(C, sᵢ, sⱼ). This limits cumulative attraction at either end.
+* `endpoint-budget/v2` sets C = log(9(1−r)/r). Use a = exp(w)−1 and
+  sums of a for sᵢ. Use min(w, C a / max(sᵢ,sⱼ)) for each positive edge.
+  For both budgets summing over edges incident to i gives at most C.
+  Both require nonpositive background. Negative scores stay unchanged.
+  The second study changes capacity and allocation together. It cannot
+  isolate the effect of either change. No cap applies to posterior odds
+  after conditioning on other records.
+
+These are separately named experimental composite energies. They never
+change `roster-llr/v2` or the unprofiled route. The
+[benchmark adapter](../../benchmarks/identity/population.py) operates on
+public data. The joint training table, development projection, provider
+configuration and the choice of energy transform belong to the scientific
+basis. Authenticate all of them before using a private population.
+
+### Matching priors
+
+Match development pair rates to within 1e−7. Use d=0 or .5, with
+θ=(1−d)/r−1 and λ=θ/n_train. At a fixed count k the conditional ordered
+geometric size compositions are uniform. Each has the same product
+p^k (1−p)^(n−k). Multiply by choose(n−1,k−1) and, for Kolchin only,
+by n^k/k! before normalizing k. For a uniform composition the expected
+ordered pair fraction is 2(n−k)/((n−1)(k+1)). Average over k and solve
+for p by integer bisection. The oracle checks every world through n=6.
+Then freeze the parameters for the full roster and both revisions.
+PY and M-EP coincide when training and evaluation sizes agree.
+Never infer a family preference from this equivalence.
