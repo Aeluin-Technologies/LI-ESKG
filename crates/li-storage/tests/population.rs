@@ -286,6 +286,7 @@ fn fixture(name: &str) -> Test<Revision> {
         },
         candidates: vec![],
         unresolved: vec![],
+        noise: vec![],
         basis: Basis {
             assumptions: "finite background".into(),
             population: "snapshot".into(),
@@ -312,4 +313,40 @@ fn fixture(name: &str) -> Test<Revision> {
             bytes: 81_024,
         },
     })
+}
+
+#[test]
+#[cfg(feature = "rocksdb")]
+fn physical_reopen_requires_original_external_approval() -> Test {
+    let dir = tempfile::tempdir()?;
+    let gate = Gate::default();
+    let original = fixture("physical")?;
+    let key = original.manifest.operation.clone();
+    gate.approved.borrow_mut().insert(original.digest()?);
+    {
+        let mut j = Journal::open(
+            li_storage::RocksDbBackend::open(dir.path())?,
+            scope()?,
+            gate.clone(),
+        )?;
+        j.commit(original.clone())?;
+    }
+    {
+        let j = Journal::open(
+            li_storage::RocksDbBackend::open(dir.path())?,
+            scope()?,
+            gate.clone(),
+        )?;
+        assert_eq!(j.operation(&key)?.1, &original);
+    }
+    gate.approved.borrow_mut().clear();
+    assert!(matches!(
+        Journal::open(
+            li_storage::RocksDbBackend::open(dir.path())?,
+            scope()?,
+            gate
+        ),
+        Err(Error::Denied)
+    ));
+    Ok(())
 }

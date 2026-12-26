@@ -42,6 +42,8 @@ pub enum Access<'a> {
     History(&'a Ref),
     /// Authorize the exact manifest before extraction and statistics.
     Extract(&'a Manifest),
+    /// Reauthorize the exact measured evidence before it affects inference.
+    Influence(&'a Manifest, &'a super::proposals::Basis),
     /// Require independent approval of this exact result before persistence.
     Publish(&'a Revision, [u8; 32]),
     /// Authenticate a historical record against the owner's approved digest.
@@ -122,6 +124,45 @@ impl<B: KvBackend, A: Authority> Journal<B, A> {
         manifest.validate(&self.scope)?;
         self.authority
             .with_access(Access::Extract(manifest), || {
+                self.store.history()?;
+                Ok(action())
+            })
+            .ok_or(Error::Denied)?
+    }
+
+    /// Check the provider output and authenticate its complete lineage before
+    /// any solve. The Extract grant covers all upstream statistics.
+    pub fn with_evidence<T>(
+        &self,
+        m: &Manifest,
+        basis: &super::proposals::Basis,
+        action: impl FnOnce() -> T,
+    ) -> Result<T, Error> {
+        m.validate(&self.scope)?;
+        let n = m.observations.len();
+        if basis.scores.len() > 131072 ||
+            basis.scores.iter().any(|s| {
+                s.left >= s.right ||
+                    s.right >= n ||
+                    s.log_potential.abs() > 256.
+            }) ||
+            basis.scores.windows(2).any(
+                |p| !matches!(p,[a,b] if (a.left,a.right)<(b.left,b.right)),
+            ) ||
+            basis.dependencies.iter().any(|r| {
+                r.kind() == Kind::Model &&
+                    r.key().starts_with("li/partition-model/")
+            }) ||
+            !basis.valid_with_limit(
+                self.scope.tenant(),
+                &basis.scores.iter().map(|s| (s.left, s.right)).collect(),
+                131072,
+            )
+        {
+            return Err(Error::Invalid);
+        }
+        self.authority
+            .with_access(Access::Influence(m, basis), || {
                 self.store.history()?;
                 Ok(action())
             })

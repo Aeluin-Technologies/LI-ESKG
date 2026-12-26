@@ -7,6 +7,7 @@
 
 pub mod identity;
 pub mod pipeline;
+pub mod population;
 pub mod sealed;
 
 pub use pipeline::{

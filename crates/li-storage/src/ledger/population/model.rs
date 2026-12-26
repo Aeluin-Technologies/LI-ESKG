@@ -110,10 +110,14 @@ pub struct Revision {
     pub report: Report,
     /// Ordered, unique deferred occurrence indices still present in draws.
     pub unresolved: Vec<usize>,
+    /// Suspected noise. Always deferred for assignment and kept in the
+    /// roster.
+    pub noise: Vec<usize>,
 }
 
 impl Revision {
-    fn validate(&self) -> Result<(), Error> {
+    /// Verify shape and solver accounting. Approval is separate.
+    pub fn validate(&self) -> Result<(), Error> {
         let m = &self.manifest;
         let scope = m.generation.scope();
         m.validate(scope)?;
@@ -133,6 +137,11 @@ impl Revision {
                         (a, b) != (s.left, s.right)
                 },
             ) ||
+            self.noise.len() > self.unresolved.len() ||
+            self.noise.windows(2).any(|p| !matches!(p,[a,b] if a<b)) ||
+            self.noise
+                .iter()
+                .any(|i| self.unresolved.binary_search(i).is_err()) ||
             self.unresolved.iter().any(|&i| i >= n) ||
             self.unresolved
                 .windows(2)
