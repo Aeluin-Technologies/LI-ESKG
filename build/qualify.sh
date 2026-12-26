@@ -82,7 +82,7 @@ if [[ "$1" == spicedb || "$1" == publication ]]; then
     "$PYO3_PYTHON" -B qualification/spicedb/publication.py
     exit 0
 fi
-if [[ "$1" == stability || "$1" == exchangeable ]]; then
+if [[ "$1" == stability || "$1" == exchangeable || "$1" == temperature ]]; then
     export OPENBLAS_NUM_THREADS=1
     export PYTHONPATH="$PWD/benchmarks/li-d1:$PYTHONPATH"
     uv pip install --python "$PYO3_PYTHON" --no-build numpy==2.3.5
