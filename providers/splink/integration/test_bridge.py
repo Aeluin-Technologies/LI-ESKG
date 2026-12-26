@@ -4,12 +4,12 @@ import sqlite3
 import tempfile
 import unittest
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 
 from li_splink import Field, FuzzyCalibration, Record, Reference, Refused, Scope
-from li_splink.bridge import Definition, Plan, Session, resolve
+from li_splink.bridge import Definition, Plan, Session, resolve, resume
 
 
 def example() -> Plan:
@@ -44,7 +44,7 @@ class Authority:
     def __init__(self) -> None:
         self.denied = ""
         self.calls = 0
-        self.effects: set[str] = set()
+        self.effects: list[str] = []
 
     @contextmanager
     def hold(self, plan: Plan) -> Iterator[Session]:
@@ -58,7 +58,7 @@ class Authority:
         return phase != self.denied
 
     def replace(self, operation: str, timeline: str) -> bool:
-        self.effects.add(operation)
+        self.effects.append(operation)
         return True
 
     def extract(self, plan: Plan) -> tuple[Record, ...]:
@@ -72,7 +72,7 @@ class Authority:
 class Bridge(unittest.TestCase):
     def test_denial_precedes_extraction(self) -> None:
         owner = Authority()
-        with sqlite3.connect(":memory:") as db:
+        with closing(sqlite3.connect(":memory:")) as db:
             for denied in ("extract", "recover"):
                 owner.denied = denied
                 with self.assertRaises(Refused):
@@ -118,5 +118,42 @@ class Bridge(unittest.TestCase):
                 owner.denied = ""
                 resolve(db, owner, reviewed, owner.extract, deliver=True)
                 resolve(db, owner, reviewed, owner.extract, deliver=True)
-                self.assertEqual(owner.effects, {"review"})
+                self.assertEqual(owner.effects, ["review"])
             db.close()
+
+    def test_snapshot_and_realized_projection_are_immutable(self) -> None:
+        owner, plan = Authority(), example()
+        with closing(sqlite3.connect(":memory:")) as db:
+            resolve(db, owner, plan, owner.extract)
+            for stale in (
+                replace(plan.scope, host_snapshot=2),
+                replace(plan.scope, candidate_snapshot=3),
+            ):
+                with self.assertRaises(Refused):
+                    resolve(
+                        db, owner, replace(plan, scope=stale), owner.extract
+                    )
+            with self.assertRaises(Refused):
+                resolve(
+                    db,
+                    owner,
+                    plan,
+                    lambda p: tuple(
+                        replace(r, postcode="111") for r in owner.extract(p)
+                    ),
+                )
+
+    def test_outbox_does_not_depend_on_rerunning_splink(self) -> None:
+        owner, plan = Authority(), replace(example(), accepted=(0, 0, 1))
+        with closing(sqlite3.connect(":memory:")) as db:
+            first = resolve(db, owner, plan, owner.extract)
+            for _ in range(2):
+                result = resume(db, owner, plan, deliver=True)
+                self.assertEqual(result.exchange, first.exchange)
+                self.assertTrue(result.replayed)
+            self.assertEqual(owner.calls, 1)
+            self.assertEqual(owner.effects, ["first"])
+            with self.assertRaises(Refused):
+                resume(
+                    db, owner, replace(plan, accepted=(0, 1, 1)), deliver=True
+                )

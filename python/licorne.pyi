@@ -445,11 +445,11 @@ class IdentityHost(Protocol):
     def write(self, records: list[tuple[bytes, bytes]]) -> None: ...
     def predict(
         self,
-    ) -> tuple[float, list[tuple[int, int, str, float, float]]]: ...
+    ) -> tuple[float, bytes, list[tuple[int, int, str, float, float]]]: ...
     def replace(self, operation: str, timeline: str) -> bool: ...
 
 def resolve_identity(
-    spec: str, owner: IdentityHost, deliver: bool
+    spec: str, owner: IdentityHost, deliver: bool, resume: bool
 ) -> tuple[
     int,
     bool,

@@ -114,6 +114,7 @@ fn batch(prior: f64, ratio: f64) -> Batch<'static> {
     Batch {
         provider: ProviderId(1),
         prior,
+        projection_digest: [7; 32],
         links: vec![Link {
             left: 0,
             right: 1,
@@ -221,5 +222,45 @@ fn refuse_feedback_before_extraction_and_recheck_before_commit() -> Test {
     assert!(called.get());
     denied.set(None);
     assert_eq!(before, journal.version()?);
+    Ok(())
+}
+
+#[test]
+fn validate_routing_before_opening_any_projected_record() -> Test {
+    let denied = Cell::new(None);
+    let mut journal = ProposalJournal::open(
+        MemoryKvBackend::new(),
+        pin(Kind::Scope, "scope")?,
+        Gatekeeper(&denied),
+    )?;
+    let called = Cell::new(false);
+    for kind in [Kind::Operation, Kind::Identity, Kind::Payload] {
+        let mut bad = request(2)?;
+        let other = Ref::new(
+            "other",
+            bad.operation.issuer().clone(),
+            kind,
+            "wrong",
+            "r1",
+        )?;
+        match kind {
+            Kind::Operation => bad.operation = other,
+            Kind::Identity => bad.question = other,
+            _ => bad.previous = Some(other),
+        }
+        assert!(
+            resolve(
+                &mut journal,
+                bad,
+                || {
+                    called.set(true);
+                    Ok(batch(0.5, 1.0))
+                },
+                || true
+            )
+            .is_err()
+        );
+    }
+    assert!(!called.get());
     Ok(())
 }

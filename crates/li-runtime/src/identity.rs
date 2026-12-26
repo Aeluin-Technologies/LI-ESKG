@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use li_core::ProviderId;
-use li_core::scoped::Ref;
+use li_core::scoped::{Kind, Ref};
 use li_factors::admission::{AdmissionError, Gate, Projection, Term};
 use li_factors::candidates::{CandidateLimits, Channel, Signal, collect};
 use li_inference::finite::SolveError;
@@ -92,6 +92,8 @@ pub struct Batch<'a> {
     pub provider: ProviderId,
     /// Model probability for a random pair before comparison.
     pub prior: f64,
+    /// Realized normalized projection commitment, including missing rows.
+    pub projection_digest: [u8; 32],
     /// Unique unordered predictions, including negative evidence.
     pub links: Vec<Link>,
     /// Other authorized retrieval strategies with explicit provenance.
@@ -101,7 +103,19 @@ pub struct Batch<'a> {
 impl Question {
     fn validate(&self, rows: &[Ref]) -> Result<(), AdmissionError> {
         let p = &self.projection;
-        if self.constraints.size != rows.len() ||
+        let scope = p.generation.scope();
+        let scoped = |r: &Ref, kind| {
+            r.tenant() == scope.tenant() &&
+                r.issuer() == scope.issuer() &&
+                r.kind() == kind
+        };
+        if !scoped(&self.operation, Kind::Operation) ||
+            !scoped(&self.question, Kind::Identity) ||
+            self.previous.as_ref().is_some_and(|r| {
+                !scoped(r, Kind::Operation) || r == &self.operation
+            }) ||
+            self.valid.0 >= self.valid.1 ||
+            self.constraints.size != rows.len() ||
             !self.constraints.pairs.is_empty() ||
             p.declarations.len() != 1 ||
             !p.relations.is_empty() ||
@@ -134,7 +148,10 @@ impl Question {
 }
 
 fn transform(batch: &Batch<'_>) -> Result<Vec<PairScore>, AdmissionError> {
-    if batch.links.len() > 32640 || !(0.0 < batch.prior && batch.prior < 1.0) {
+    if batch.projection_digest == [0; 32] ||
+        batch.links.len() > 32640 ||
+        !(0.0 < batch.prior && batch.prior < 1.0)
+    {
         return Err(AdmissionError::Provider);
     }
     let prior = batch.prior.ln() - (-batch.prior).ln_1p();
@@ -258,7 +275,25 @@ fn stage(
         Policy::Reviewed(_) => "reviewed-exact/v1",
         Policy::Contest => "contest/v1",
     };
+    let digest = batch.projection_digest.iter().try_fold(
+        String::with_capacity(64),
+        |mut s, b| {
+            use std::fmt::Write;
+            write!(&mut s, "{b:02x}")
+                .map_err(|_| AdmissionError::Projection)?;
+            Ok::<_, AdmissionError>(s)
+        },
+    )?;
+    let projection = Ref::new(
+        p.generation.scope().tenant(),
+        p.generation.scope().issuer().clone(),
+        Kind::Payload,
+        "structured-projection/sha256",
+        &digest,
+    )
+    .map_err(|_| AdmissionError::Projection)?;
     let mut dependencies = vec![
+        projection,
         p.generation.bundle().clone(),
         declaration.model.clone(),
         factor.clone(),
@@ -268,12 +303,28 @@ fn stage(
             .into_keys()
             .filter(|r| r.kind() == li_core::scoped::Kind::Payload),
     );
-    let basis=Basis{
-        assumptions:format!("closed births, log pool 1/max(1,{}), log block weight {}, {} required, {} excluded, {} patterns, {:?}. Full constraints bound by model.",scores.len(),q.constraints.log_block_weight,q.constraints.must_link.len(),q.constraints.cannot_link.len(),q.constraints.patterns.len(),q.search),
-        population:q.population,providers:p.providers.values().cloned().collect(),scores,
-        evidence:p.origins.keys().cloned().collect(),dependencies,
-        calibration_limits:"Within the pinned projection only. Shared observations and frequencies yield composite energies. Missing pairs are neutral. Approximation conditions on retained support.".into(),
-        refutation:q.refutation,policy:policy.into(),
+    let assumptions = format!(
+        "Closed births, shared pool 1/max(1,{}), log block weight {}, {} required, {} excluded, {} patterns, {:?}. Full constraints bound by model.",
+        scores.len(),
+        q.constraints.log_block_weight,
+        q.constraints.must_link.len(),
+        q.constraints.cannot_link.len(),
+        q.constraints.patterns.len(),
+        q.search
+    );
+    let basis = Basis {
+        assumptions,
+        population: q.population,
+        providers: p.providers.values().cloned().collect(),
+        scores,
+        evidence: p.origins.keys().cloned().collect(),
+        dependencies,
+        calibration_limits: concat!(
+            "Scoped composite energy with shared observations and frequencies. ",
+            "Missing pairs are neutral. Approximation conditions on retained support."
+        ).into(),
+        refutation: q.refutation,
+        policy: policy.into(),
     };
     Ok(Proposal {
         generation: q.projection.generation,

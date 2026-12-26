@@ -255,6 +255,21 @@ impl<B: KvBackend, A: Authority> ProposalJournal<B, A> {
             .ok_or(Error::Denied)?
     }
 
+    /// Recover an immutable operation inside the private owner. Use
+    /// [Self::export] before transferring any historical data.
+    pub fn operation(
+        &self,
+        key: &Ref,
+    ) -> Result<(CommitVersion, &Proposal), Error> {
+        self.authority
+            .with_access(Access::History(&self.scope), || {
+                let history = self.store.history()?;
+                let version = history.lookup(key)?;
+                Ok((version, history.get(version)?.as_ref()))
+            })
+            .ok_or(Error::Denied)?
+    }
+
     /// Export the complete authorized cut to the bound consumer under the
     /// same live authority. The callback must finish before the fence exits.
     pub fn export<T>(

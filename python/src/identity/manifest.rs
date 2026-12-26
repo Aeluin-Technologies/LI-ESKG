@@ -60,7 +60,7 @@ fn digest(input: &str) -> Result<[u8; 32], ScopeError> {
 }
 
 impl Manifest {
-    pub(super) fn admit(self) -> Result<Question, ScopeError> {
+    pub(super) fn admit(self, request: &str) -> Result<Question, ScopeError> {
         let (owner, installation, workspace, collection) = self.issuer;
         let issuer =
             Issuer::new(&owner, &installation, &workspace, &collection)?;
@@ -77,7 +77,7 @@ impl Manifest {
             symbol_key: "ProposalEnvelope",
             generation: &d.generation,
             deployment: &d.deployment,
-            profile: "gol.science/1.0.0",
+            profile: "gol-scientific-read-v1",
             archive: digest(&d.archive)?,
             compiled: digest(&d.compiled)?,
             required: 1,
@@ -89,7 +89,7 @@ impl Manifest {
             pin(Kind::Scope, &self.view, &self.epoch)?,
             pin(Kind::Generation, "splink-5/full/v2", &self.scope)?,
         )?
-        .with_definition(definition, "gol.science/1.0.0", 1)?;
+        .with_definition(definition, "gol-scientific-read-v1", 1)?;
         if !(1..=256).contains(&self.roster.len()) ||
             self.roster
                 .windows(2)
@@ -142,7 +142,7 @@ impl Manifest {
             model,
             roots,
         };
-        let factor = pin(Kind::Factor, "pooled-llr/v1", &self.scope)?;
+        let factor = pin(Kind::Factor, "pooled-llr/v1", request)?;
         let constraints = Problem {
             size: observations.len(),
             must_link: self.must_link,

@@ -13,7 +13,7 @@ use self::host::Host;
 use self::manifest::Manifest;
 use crate::errors::ResolutionError;
 
-type Predictions = (f64, Vec<(usize, usize, String, f64, f64)>);
+type Predictions = (f64, [u8; 32], Vec<(usize, usize, String, f64, f64)>);
 type Joint = Vec<(Vec<usize>, f64)>;
 type Marginals = Vec<(usize, usize, f64)>;
 type Answer = (u64, bool, String, String, Joint, Marginals);
@@ -29,13 +29,14 @@ pub(crate) fn resolve_identity(
     spec: &str,
     owner: &Bound<'_, PyAny>,
     deliver: bool,
+    resume: bool,
 ) -> PyResult<Answer> {
     if spec.len() > 262_144 {
         return Err(refused());
     }
     let q = serde_json::from_str::<Manifest>(spec)
         .map_err(|_| refused())?
-        .admit()
+        .admit(blake3::hash(spec.as_bytes()).to_hex().as_str())
         .map_err(|_| refused())?;
     let host = Host(owner);
     let mut journal = ProposalJournal::open(
@@ -50,7 +51,7 @@ pub(crate) fn resolve_identity(
     let operation = q.operation.clone();
     let at = q.valid.0;
     let extract = || {
-        let (prior, pairs): Predictions = owner
+        let (prior, projection_digest, pairs): Predictions = owner
             .call_method0("predict")
             .and_then(|v| v.extract())
             .map_err(|_| AdmissionError::Provider)?;
@@ -67,12 +68,32 @@ pub(crate) fn resolve_identity(
         Ok(Batch {
             provider,
             prior,
+            projection_digest,
             links,
             additional: vec![],
         })
     };
-    let result =
-        resolve(&mut journal, q, extract, || true).map_err(|_| refused())?;
+    let result = if resume {
+        let (version, stored) =
+            journal.operation(&operation).map_err(|_| refused())?;
+        let (factor, _) = q
+            .projection
+            .declarations
+            .first_key_value()
+            .ok_or_else(refused)?;
+        if stored.question != q.question ||
+            stored.generation != q.projection.generation ||
+            !stored.basis.dependencies.contains(factor)
+        {
+            return Err(refused());
+        }
+        li_storage::CommitResult {
+            version,
+            replayed: true,
+        }
+    } else {
+        resolve(&mut journal, q, extract, || true).map_err(|_| refused())?
+    };
     let answer = journal
         .export(&question, at, result.version, |exchange| {
             let p = exchange.proposal;
@@ -87,8 +108,7 @@ pub(crate) fn resolve_identity(
                 .iter()
                 .map(|part| (part.labels.clone(), part.probability))
                 .collect();
-            let json =
-                serde_json::to_string(&exchange).map_err(|_| refused())?;
+            let json = host::encode(&exchange).ok_or_else(refused)?;
             Ok::<Answer, PyErr>((
                 result.version.get(),
                 result.replayed,
@@ -103,7 +123,7 @@ pub(crate) fn resolve_identity(
     if deliver {
         journal
             .reconcile(&operation, |p, slices| {
-                let Ok(timeline) = serde_json::to_string(slices) else {
+                let Some(timeline) = host::encode(slices) else {
                     return false;
                 };
                 owner

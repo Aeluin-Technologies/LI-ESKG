@@ -17,6 +17,7 @@ from typing import Protocol
 
 import licorne
 
+from .adapter import project
 from .contracts import FuzzyCalibration, Record, Reference, Refused, Scope
 from .fuzzy import predict_batch
 
@@ -94,6 +95,14 @@ def _wire(plan: Plan) -> str:
     model = plan.model
     train = model.training
     params = (
+        "splink-5.0.0/duckdb-2.0.0",
+        "li-splink/jw88-postcode/full/v2",
+        plan.scope.host_snapshot,
+        plan.scope.candidate_snapshot,
+        plan.must_link,
+        plan.cannot_link,
+        plan.beam,
+        plan.block_weight,
         model.prior,
         model.name.m,
         model.name.u,
@@ -192,7 +201,9 @@ class _Host:
                 self.db.execute("ROLLBACK")
             raise
 
-    def predict(self) -> tuple[float, list[tuple[int, int, str, float, float]]]:
+    def predict(
+        self,
+    ) -> tuple[float, bytes, list[tuple[int, int, str, float, float]]]:
         p = self.plan
         records = self.extract(p)
         if type(records) is not tuple or len(records) != len(p.roster):
@@ -205,34 +216,46 @@ class _Host:
             if Reference(obs.id, obs.source, obs.content_hash) != ref:
                 raise Refused("roster")
             frozen.append(Record(ref, record.name, record.postcode))
+        _, _, digest = project(tuple(frozen))
+        if not self.check("extract", digest.hex()):
+            raise Refused("projection")
         evidence = predict_batch(
             p.scope, tuple(frozen), p.model, self.session.active
         )
-        if evidence.inputs != p.roster or evidence.incoming_ids:
+        if (
+            evidence.inputs != p.roster
+            or evidence.incoming_ids
+            or digest != evidence.projection_sha256
+        ):
             raise Refused("projection")
         idx = {r: i for i, r in enumerate(p.roster)}
-        return p.model.prior, [
-            (
-                idx[pair.left],
-                idx[pair.right],
-                pair.rule,
-                pair.probability,
-                pair.weight,
-            )
-            for pair in evidence.pairs
-        ]
+        return (
+            p.model.prior,
+            digest,
+            [
+                (
+                    idx[pair.left],
+                    idx[pair.right],
+                    pair.rule,
+                    pair.probability,
+                    pair.weight,
+                )
+                for pair in evidence.pairs
+            ],
+        )
 
     def replace(self, operation: str, timeline: str) -> bool:
         return self.session.replace(operation, timeline) is True
 
 
-def resolve(
+def _run(
     db: sqlite3.Connection,
     authority: Authority,
     plan: Plan,
     extract: Callable[[Plan], tuple[Record, ...]],
     *,
-    deliver: bool = False,
+    deliver: bool,
+    replay: bool,
 ) -> Result:
     """Resolve one authenticated cohort. Failures after commit require replay.
 
@@ -251,7 +274,36 @@ def resolve(
                 "CREATE TABLE IF NOT EXISTS li_proposals "
                 "(k BLOB PRIMARY KEY NOT NULL, v BLOB NOT NULL) WITHOUT ROWID"
             )
-            return Result(*licorne.resolve_identity(_wire(plan), host, deliver))
+            return Result(
+                *licorne.resolve_identity(_wire(plan), host, deliver, replay)
+            )
     except Exception:
         pass
     raise Refused("resolution")
+
+
+def resolve(
+    db: sqlite3.Connection,
+    authority: Authority,
+    plan: Plan,
+    extract: Callable[[Plan], tuple[Record, ...]],
+    *,
+    deliver: bool = False,
+) -> Result:
+    """Resolve and journal under exclusive authority. Delivery is opt-in."""
+    return _run(db, authority, plan, extract, deliver=deliver, replay=False)
+
+
+def resume(
+    db: sqlite3.Connection,
+    authority: Authority,
+    plan: Plan,
+    *,
+    deliver: bool = False,
+) -> Result:
+    """Reauthorize the exact historical plan without opening the provider."""
+
+    def unavailable(_: Plan) -> tuple[Record, ...]:
+        raise Refused("provider")
+
+    return _run(db, authority, plan, unavailable, deliver=deliver, replay=True)

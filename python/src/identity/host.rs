@@ -27,12 +27,10 @@ impl Authority for &Host<'_, '_> {
             Access::Recover(_) => ("recover", String::new()),
             Access::History(_) => ("history", String::new()),
             Access::Extract(..) => ("extract", String::new()),
-            Access::Publish(p) => ("publish", serde_json::to_string(p).ok()?),
-            Access::Transfer(exchange) => {
-                ("transfer", serde_json::to_string(exchange).ok()?)
-            },
+            Access::Publish(p) => ("publish", encode(p)?),
+            Access::Transfer(exchange) => ("transfer", encode(exchange)?),
             Access::Materialize(p, slices) => {
-                ("materialize", serde_json::to_string(&(p, slices)).ok()?)
+                ("materialize", encode(&(p, slices))?)
             },
         };
         self.check(phase, &payload).then(action)
@@ -72,5 +70,41 @@ impl KvBackend for &Host<'_, '_> {
             .call_method1("write", (writes,))
             .map_err(|_| StorageError::TransactionFailed)?;
         Ok(())
+    }
+}
+
+/// Stop before expanding a large fragmented history into an unbounded payload.
+pub(super) fn encode<T: serde::Serialize + ?Sized>(
+    value: &T,
+) -> Option<String> {
+    use std::io::Write;
+    struct Buffer(Vec<u8>);
+    impl Write for Buffer {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.0.len().saturating_add(bytes.len()) > 16 << 20 {
+                return Err(std::io::Error::other("transfer limit"));
+            }
+            self.0
+                .try_reserve(bytes.len())
+                .map_err(std::io::Error::other)?;
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut buffer = Buffer(Vec::new());
+    serde_json::to_writer(&mut buffer, value).ok()?;
+    String::from_utf8(buffer.0).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn oversized_transfer_is_not_partially_released() {
+        let fragment = "x".repeat(8192);
+        assert!(super::encode(&vec![fragment.as_str(); 2048]).is_none());
     }
 }
