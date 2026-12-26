@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from hashlib import sha256
 from json import dumps
 from math import comb, exp2, isclose, isfinite, ulp
-from typing import Protocol
+from typing import Literal, Protocol
 
 import duckdb
 import splink
@@ -27,11 +27,30 @@ _MAX_ROWS = 256
 type Values = tuple[str | None, str | None]
 
 
-class _Reject(Exception):
+class Rejection(Exception):
     """Private adapter refusal, distinct from untrusted callback failures."""
 
-    def __init__(self, reason: str):
-        self.reason = reason
+    @property
+    def reason(self) -> str:
+        """Limit public diagnostics even if a callback raises this class."""
+        code: object = self.args[0] if self.args else None
+        if type(code) is str and code in {
+            "analysis",
+            "budget",
+            "field",
+            "inactive",
+            "incomplete",
+            "model",
+            "observation",
+            "overlap",
+            "prediction",
+            "scope",
+            "support",
+            "training",
+            "version",
+        }:
+            return code
+        return "provider"
 
 
 class _Registry[T](Protocol):
@@ -40,33 +59,43 @@ class _Registry[T](Protocol):
     def register(self, table: str) -> T: ...
 
 
-def register_projection[T](source: _Registry[T]) -> T:
+def register_projection[T](
+    source: _Registry[T],
+    table: Literal["projected", "recent", "prior_rows"] = "projected",
+) -> T:
     """Use only the fixed table-name overload, including in native checks."""
-    return source.register("projected")
+    return source.register(table)
 
 
-def _unsigned(value: int) -> bool:
+def unsigned(value: int) -> bool:
+    """Accept only native integer coordinates from the u64 domain."""
     return type(value) is int and 0 <= value < 2**64
 
 
-def _validate(scope: Scope, model: Calibration) -> None:
+def validate(scope: Scope, model: Calibration) -> None:
+    """Check host pins and the shared probability domains."""
     if (
-        type(scope.pin) is not bytes
+        type(scope) is not Scope
+        or type(scope.pin) is not bytes
         or len(scope.pin) != 32
         or not any(scope.pin)
-        or not _unsigned(scope.host_snapshot)
-        or not _unsigned(scope.candidate_snapshot)
+        or not unsigned(scope.host_snapshot)
+        or not unsigned(scope.candidate_snapshot)
     ):
-        raise _Reject("scope")
+        raise Rejection("scope")
     for number in (
         model.provider_id,
         model.model_version,
         model.calibration_id,
     ):
-        if not _unsigned(number) or number == 0:
-            raise _Reject("model")
-    if type(model.name_frequency_adjustment) is not bool:
-        raise _Reject("model")
+        if not unsigned(number) or number == 0:
+            raise Rejection("model")
+    if (
+        type(model.name_frequency_adjustment) is not bool
+        or type(model.name) is not Field
+        or type(model.postcode) is not Field
+    ):
+        raise Rejection("model")
     for p in (
         model.prior,
         model.name.m,
@@ -75,34 +104,37 @@ def _validate(scope: Scope, model: Calibration) -> None:
         model.postcode.u,
     ):
         if type(p) is not float or not 0 < p < 1 or 1 - p == 1:
-            raise _Reject("model")
+            raise Rejection("model")
 
 
 def _value(value: str | None) -> str | None:
     if value is None:
         return None
     if type(value) is not str or len(value) > 512 or "\x00" in value:
-        raise _Reject("field")
+        raise Rejection("field")
     return value.strip() or None
 
 
-def _project(
+def project(
     records: tuple[Record, ...],
+    *,
+    limit: int = _MAX_ROWS,
 ) -> tuple[tuple[Reference, ...], tuple[Values, ...], bytes]:
-    if type(records) is not tuple or len(records) > _MAX_ROWS:
-        raise _Reject("budget")
+    """Snapshot getter values once and bind sorted references to fields."""
+    if type(records) is not tuple or len(records) > limit:
+        raise Rejection("budget")
     rows: dict[int, tuple[Reference, Values]] = {}
     for record in records:
         obs = record.observation
         ref = Reference(obs.id, obs.source, obs.content_hash)
         if (
-            not _unsigned(ref.id)
-            or not _unsigned(ref.source)
+            not unsigned(ref.id)
+            or not unsigned(ref.source)
             or type(ref.content_hash) is not bytes
             or len(ref.content_hash) != 32
             or ref.id in rows
         ):
-            raise _Reject("observation")
+            raise Rejection("observation")
         rows[ref.id] = (ref, (_value(record.name), _value(record.postcode)))
     ordered = [rows[i] for i in sorted(rows)]
     digest = sha256()
@@ -146,15 +178,7 @@ def _predictions(
 ) -> Sequence[Mapping[str, object]]:
     if len(fields) < 2:
         return ()
-    with duckdb.connect(
-        ":memory:",
-        config={
-            "threads": 1,
-            "memory_limit": "128MB",
-            "max_temp_directory_size": "0B",
-            "enable_external_access": "false",
-        },
-    ) as db:
+    with database() as db:
         db.execute(
             """CREATE TABLE projected AS SELECT
             unnest(?::BIGINT[]) AS unique_id,
@@ -170,7 +194,20 @@ def _predictions(
         return linker.inference.predict().as_record_list()
 
 
-def _consistent_odds(probability: float, weight: float) -> bool:
+def database() -> duckdb.DuckDBPyConnection:
+    """Open one isolated in-memory connection with no external access."""
+    return duckdb.connect(
+        ":memory:",
+        config={
+            "threads": 1,
+            "memory_limit": "128MB",
+            "max_temp_directory_size": "0B",
+            "enable_external_access": "false",
+        },
+    )
+
+
+def consistent_odds(probability: float, weight: float) -> bool:
     """Check only the two representations of one returned prediction."""
     tail = exp2(-abs(weight))
     expected = (1.0 if weight >= 0 else tail) / (1.0 + tail)
@@ -227,16 +264,16 @@ def _decode(
             or not 0 <= p <= 1
             or type(w) is not float
             or not isfinite(w)
-            or not _consistent_odds(p, w)
+            or not consistent_odds(p, w)
         ):
-            raise _Reject("prediction")
+            raise Rejection("prediction")
         pairs[i, j] = Pair(
             refs[i], refs[j], "name" if rule == "0" else "postcode", p, w
         )
     # Each returned key is already unique and eligible. Matching cardinality
     # therefore proves equality with the full set of eligible keys.
     if len(pairs) != _expected_pairs(fields):
-        raise _Reject("incomplete")
+        raise Rejection("incomplete")
     return tuple(pairs[k] for k in sorted(pairs))
 
 
@@ -252,19 +289,21 @@ def predict(
     checks its generation via active. Fence publication separately.
     """
     try:
-        _validate(scope, model)
+        if type(model) is not Calibration:
+            raise Rejection("model")
+        validate(scope, model)
         if active(scope) is not True:
-            raise _Reject("inactive")
+            raise Rejection("inactive")
         if splink.__version__ != "5.0.0" or duckdb.__version__ != "2.0.0":
-            raise _Reject("version")
-        refs, fields, digest = _project(records)
+            raise Rejection("version")
+        refs, fields, digest = project(records)
         pairs = _decode(refs, fields, _predictions(fields, model))
         if active(scope) is not True:
-            raise _Reject("inactive")
+            raise Rejection("inactive")
         return Evidence(
             scope, model, refs, digest, pairs, "splink-5.0.0/duckdb-2.0.0"
         )
-    except _Reject as rejection:
+    except Rejection as rejection:
         reason = rejection.reason
     except Exception:
         # Raise outside the handler. Backend diagnostics can contain field data.

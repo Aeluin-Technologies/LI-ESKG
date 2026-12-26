@@ -52,13 +52,13 @@ class Record:
 
 @dataclass(frozen=True, slots=True)
 class Field:
-    """Exact agreement probabilities conditional on match and nonmatch."""
+    """One comparison level conditional on match and nonmatch."""
 
     m: float
     u: float
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class Calibration:
     """Host-approved population, extraction and blocking parameters."""
 
@@ -106,3 +106,29 @@ class Evidence:
 
 class Refused(Exception):
     """Whole-batch rejection. Arguments contain only a stable reason code."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Training:
+    """Private, reauthorizable lineage of a fully labelled projection."""
+
+    scope: Scope
+    sha256: bytes
+    observations: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
+class FuzzyCalibration(Calibration):
+    """Exclusive exact and near-name masses under both hypotheses."""
+
+    name_near: Field
+    population: str
+    training: Training | None = None
+
+
+@dataclass(frozen=True, slots=True, repr=False, kw_only=True)
+class BatchEvidence(Evidence):
+    """Full projection dependencies and marginal counts in rule order."""
+
+    rule_counts: tuple[int, ...]
+    incoming_ids: tuple[int, ...]

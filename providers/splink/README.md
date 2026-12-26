@@ -7,6 +7,10 @@ SHA-256 `4b4b99a9d9d59f313a6bee766832d5632d33ff39083d153f5e9a5ab505325a1c`.
 The isolated project pins DuckDB 2.0.0, PyArrow 27.0.0 and SQLGlot 30.41.0.
 Use the committed uv lock. No dependency is added to the native resolver.
 
+For the optional fuzzy, supervised and incremental profile see the
+[v2 model and data contract](PROFILES.md). The following sections describe
+the original exact profile.
+
 ## Input and authority
 
 Run in a reusable trusted Python worker. For each request the host supplies
@@ -92,7 +96,7 @@ and frequency statistics. Do not count them as independent votes or apply
 the prior twice. Omitted pairs have unknown status. Transitivity and
 cluster decisions require separate collective inference.
 
-The adapter stops before `AnalysisProvider.generate_candidates`, which
+The v1 pair prediction function stops before `AnalysisProvider.generate_candidates`, which
 expects **identity** references, and before factor emission, journaling or
 publication. There is no automatic conversion to calibrated LI evidence.
 Retain the model, scope and projection digest alongside all pair outputs.
