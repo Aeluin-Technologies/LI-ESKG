@@ -35,6 +35,7 @@ use smallvec::smallvec;
 
 #[derive(Default)]
 struct Fixture {
+    supplied: Option<ProviderArtifact>,
     reverse: bool,
     unsupported: bool,
     calls: AtomicUsize,
@@ -45,12 +46,12 @@ const ID: ProviderId = ProviderId(1);
 
 impl FactorProvider for Fixture {
     fn artifact(&self) -> ProviderArtifact {
-        ProviderArtifact {
+        self.supplied.clone().unwrap_or(ProviderArtifact {
             provider: ID,
             schema: SchemaId(1),
             model_version: 1,
             calibration_id: 1,
-        }
+        })
     }
 
     fn scoped(&self) -> Option<&dyn ScopedProvider> {
@@ -165,6 +166,10 @@ fn batch() -> Result<Projection, ScopeError> {
             .collect(),
         relations: vec![],
         providers: BTreeMap::from([(ID, Fixture::default().artifact())]),
+        origins: BTreeMap::from([(
+            pin(Kind::Root, "photo")?,
+            pin(Kind::Root, "photo")?,
+        )]),
         declarations: BTreeMap::from([(
             pin(Kind::Factor, "image")?,
             contract,
@@ -232,7 +237,11 @@ fn layout_support_and_aggregate_budget_are_mandatory()
         .next()
         .ok_or("missing fixture")?
         .clone();
-    extra.roots = vec![pin(Kind::Root, "new capture")?];
+    let independent = pin(Kind::Root, "new capture")?;
+    overload
+        .origins
+        .insert(independent.clone(), independent.clone());
+    extra.roots = vec![independent];
     overload
         .declarations
         .insert(pin(Kind::Factor, "second")?, extra);
@@ -252,5 +261,119 @@ fn layout_support_and_aggregate_budget_are_mandatory()
         Some(AdmissionError::Unsupported)
     );
     assert_eq!(run(batch()?, &provider)?.factors().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn matching_incomplete_roster_is_refused_before_candidates()
+-> Result<(), Box<dyn std::error::Error>> {
+    for (provider, schema, model_version, calibration_id) in [
+        (0, 0, 0, 0),
+        (0, 1, 1, 1),
+        (1, 0, 1, 1),
+        (1, 1, 0, 1),
+        (1, 1, 1, 0),
+    ] {
+        let id = ProviderId(provider);
+        let artifact = ProviderArtifact {
+            provider: id,
+            schema: SchemaId(schema),
+            model_version,
+            calibration_id,
+        };
+        let fixture = Fixture {
+            supplied: Some(artifact.clone()),
+            ..Fixture::default()
+        };
+        let mut projection = batch()?;
+        projection.providers = BTreeMap::from([(id, artifact)]);
+        for factor in projection.declarations.values_mut() {
+            factor.provider = id;
+        }
+        let callback: &dyn FactorProvider = &fixture;
+        let result = admit(
+            projection,
+            &BTreeMap::from([(id, callback)]),
+            LIMIT,
+            || true,
+        );
+        assert_eq!(result.err(), Some(AdmissionError::Projection));
+        assert_eq!(fixture.calls.load(Ordering::Relaxed), 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn copied_root_under_another_issuer_cannot_vote_twice()
+-> Result<(), Box<dyn std::error::Error>> {
+    let provider = Fixture::default();
+    let mut projection = batch()?;
+    let copied = Ref::new(
+        "one",
+        Issuer::new("ocr", "local", "view", "text")?,
+        Kind::Root,
+        "copy",
+        "1",
+    )?;
+    let mut extra = projection
+        .declarations
+        .values()
+        .next()
+        .ok_or("missing fixture")?
+        .clone();
+    projection
+        .origins
+        .insert(copied.clone(), pin(Kind::Root, "photo")?);
+    extra.roots = vec![copied];
+    projection
+        .declarations
+        .insert(pin(Kind::Factor, "ocr")?, extra);
+    let callback: &dyn FactorProvider = &provider;
+    let result = admit(
+        projection,
+        &BTreeMap::from([(ID, callback)]),
+        Budget {
+            cells: 8,
+            tensor_bytes: 72,
+            ..LIMIT
+        },
+        || true,
+    );
+    assert_eq!(result.err(), Some(AdmissionError::Lineage));
+    assert_eq!(provider.calls.load(Ordering::Relaxed), 0);
+    Ok(())
+}
+
+#[test]
+fn rejects_missing_cyclic_foreign_and_mixed_revision_origins_before_callbacks()
+-> Result<(), Box<dyn std::error::Error>> {
+    let provider = Fixture::default();
+    let root = pin(Kind::Root, "photo")?;
+    let copy = pin(Kind::Root, "copy")?;
+    let newer =
+        Ref::new("one", root.issuer().clone(), Kind::Root, "photo", "2")?;
+    let foreign =
+        Ref::new("two", root.issuer().clone(), Kind::Root, "photo", "1")?;
+    for origins in [
+        BTreeMap::new(),
+        BTreeMap::from([(root.clone(), copy.clone())]),
+        BTreeMap::from([
+            (root.clone(), copy.clone()),
+            (copy.clone(), root.clone()),
+        ]),
+        BTreeMap::from([
+            (root.clone(), foreign.clone()),
+            (foreign.clone(), foreign),
+        ]),
+        BTreeMap::from([(root.clone(), root.clone()), (newer.clone(), newer)]),
+    ] {
+        let mut projection = batch()?;
+        projection.origins = origins;
+        assert_eq!(
+            run(projection, &provider).err(),
+            Some(AdmissionError::Lineage)
+        );
+    }
+    assert_eq!(provider.calls.load(Ordering::Relaxed), 0);
     Ok(())
 }

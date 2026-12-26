@@ -178,8 +178,10 @@ fn revocation_in_callback_prevents_release() -> Test {
     let g = generation("t", "1")?;
     let gate = Gate::default();
     let revoke = gate.clone();
-    let lane = Lane::start(g.clone(), 1, gate, move |b, c| {
-        *revoke.0.lock().map_err(|_| Failure::Provider)? = true;
+    let lane = Lane::start(g.clone(), 1, gate.clone(), move |b, c| {
+        if b.operation().get() == 1 {
+            *revoke.0.lock().map_err(|_| Failure::Provider)? = true;
+        }
         paired(b, c)
     })?;
     let op = lane.submit_batch(batch(&g, 1)?)?;
@@ -188,6 +190,28 @@ fn revocation_in_callback_prevents_release() -> Test {
         Err(Failure::Denied)
     );
     assert_eq!(lane.status(&op), Err(Failure::Denied));
+    *gate.0.lock().map_err(|_| Failure::Closed)? = false;
+    assert_eq!(lane.await_result(&op, Duration::ZERO), Err(Failure::Denied));
+    Ok(())
+}
+
+#[test]
+fn denial_after_settlement_discards_output_and_reclaims_slot() -> Test {
+    let g = generation("t", "1")?;
+    let gate = Gate::default();
+    let lane = Lane::start(g.clone(), 1, gate.clone(), paired)?;
+    let op = lane.submit_batch(batch(&g, 1)?)?;
+    let start = std::time::Instant::now();
+    while lane.status(&op)? != Status::Ready {
+        assert!(start.elapsed() < Duration::from_secs(2));
+        std::thread::yield_now();
+    }
+    *gate.0.lock().map_err(|_| Failure::Closed)? = true;
+    assert_eq!(lane.await_result(&op, Duration::ZERO), Err(Failure::Denied));
+    *gate.0.lock().map_err(|_| Failure::Closed)? = false;
+    assert_eq!(lane.await_result(&op, Duration::ZERO), Err(Failure::Denied));
+    let next = lane.submit_batch(batch(&g, 2)?)?;
+    assert_eq!(lane.await_result(&next, Duration::from_secs(2))?.len(), 2);
     Ok(())
 }
 

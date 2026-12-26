@@ -289,6 +289,7 @@ struct CanonicalNode {
 pub struct MemoryLedger {
     // Rebuilt from the immutable envelope stream, including inactive records.
     issuance: LedgerHighWatermarks,
+    recovery_required: bool,
     reverted_materializations: HashSet<MaterializationId>,
     version: CommitVersion,
     observations: HashMap<ObservationId, ObservationEnvelope>,
@@ -321,7 +322,6 @@ pub struct MemoryLedger {
 pub struct DurableLedger<B> {
     backend: B,
     memory: MemoryLedger,
-    recovery_required: bool,
 }
 
 /// Durable ledger boundary required by the transactional  runtime.
@@ -382,12 +382,6 @@ impl<B: KvBackend> ResolutionLedger for DurableLedger<B> {
         &mut self,
         envelope: CommandEnvelope,
     ) -> Result<CommitResult, LedgerError> {
-        if self.recovery_required {
-            return Err(StorageError::BackendError(
-                "unknown append outcome, reopen the ledger",
-            )
-            .into());
-        }
         let validated = match self.memory.prepare(&envelope)? {
             CommitPreparation::Replay(result) => return Ok(result),
             CommitPreparation::Apply(validated) => validated,
@@ -399,7 +393,7 @@ impl<B: KvBackend> ResolutionLedger for DurableLedger<B> {
         let key = durable_key(validated.next_version);
         let value = serialize(&envelope)?;
         // An error may follow persistence. Never overwrite this version.
-        self.recovery_required = true;
+        self.memory.recovery_required = true;
         self.backend.apply_transaction(&[KvOp::Put {
             cf: ColumnFamily::ResolutionLedger,
             key: key.to_vec(),
@@ -407,7 +401,7 @@ impl<B: KvBackend> ResolutionLedger for DurableLedger<B> {
         }])?;
         self.memory
             .apply(Arc::new(envelope), validated.next_version);
-        self.recovery_required = false;
+        self.memory.recovery_required = false;
         Ok(result)
     }
 
@@ -415,9 +409,6 @@ impl<B: KvBackend> ResolutionLedger for DurableLedger<B> {
         &self,
         id: MaterializationId,
     ) -> Option<&MaterializationOutbox> {
-        if self.recovery_required {
-            return None;
-        }
         self.memory.materialization(id)
     }
 }
@@ -456,14 +447,11 @@ impl<B: KvBackend> DurableLedger<B> {
                 return Err(LedgerError::CorruptDurableLog);
             }
         }
-        Ok(Self {
-            backend,
-            memory,
-            recovery_required: false,
-        })
+        Ok(Self { backend, memory })
     }
 
-    /// Borrows the reconstructed  ledger indexes.
+    /// Borrows the acknowledged prefix. Pending outbox reads are fenced
+    /// after an ambiguous write until the backend is reopened.
     pub const fn memory(&self) -> &MemoryLedger {
         &self.memory
     }
@@ -494,6 +482,7 @@ impl MemoryLedger {
     pub fn with_capacity(records: usize, identities: usize) -> Self {
         Self {
             issuance: LedgerHighWatermarks::default(),
+            recovery_required: false,
             reverted_materializations: HashSet::new(),
             observations: HashMap::with_capacity(records),
             observation_commits: HashMap::with_capacity(records),
@@ -546,6 +535,12 @@ impl MemoryLedger {
         &self,
         envelope: &CommandEnvelope,
     ) -> Result<CommitPreparation, LedgerError> {
+        if self.recovery_required {
+            return Err(StorageError::BackendError(
+                "unknown append outcome, reopen the ledger",
+            )
+            .into());
+        }
         if envelope.commands().is_empty() ||
             IdempotencyKey::new(*envelope.idempotency().as_bytes()).is_err()
         {
@@ -611,6 +606,9 @@ impl MemoryLedger {
         );
         let mut pending_inferences = HashSet::new();
         let mut pending_decisions = HashSet::new();
+        let mut pending_merges = HashSet::new();
+        let mut resolved_observations = HashSet::new();
+        let mut closing_decisions = HashSet::new();
         let mut pending_materializations = HashSet::new();
         let mut pending_receipts = HashSet::new();
 
@@ -663,11 +661,18 @@ impl MemoryLedger {
                         !pending_inferences.insert(inference.id) ||
                         self.decisions.contains_key(&decision.id) ||
                         self.merges.contains_key(&decision.id) ||
+                        pending_merges.contains(&decision.id) ||
                         !pending_decisions.insert(decision.id)
                     {
                         return Err(LedgerError::DuplicateRecord);
                     }
-                    if decision.inference != inference.id ||
+                    if let Some(prior) =
+                        self.current_decision.get(&inference.observation)
+                    {
+                        closing_decisions.insert(*prior);
+                    }
+                    if !resolved_observations.insert(inference.observation) ||
+                        decision.inference != inference.id ||
                         inference.validity.begin() != next_version ||
                         inference.validity.end().is_some() ||
                         decision.validity.begin() != next_version ||
@@ -765,13 +770,14 @@ impl MemoryLedger {
                     ..
                 } => {
                     reserve_once(
-                        &mut pending_decisions,
+                        &mut pending_merges,
                         envelope.commands().len(),
                     );
                     if left == right ||
                         self.decisions.contains_key(decision) ||
                         self.merges.contains_key(decision) ||
-                        !pending_decisions.insert(*decision)
+                        pending_decisions.contains(decision) ||
+                        !pending_merges.insert(*decision)
                     {
                         return Err(LedgerError::InvalidMerge);
                     }
@@ -790,7 +796,8 @@ impl MemoryLedger {
                     }
                     if support.iter().any(|id| {
                         !self.decisions.contains_key(id) &&
-                            !pending_decisions.contains(id)
+                            !pending_decisions.contains(id) &&
+                            !pending_merges.contains(id)
                     }) {
                         return Err(LedgerError::InvalidMerge);
                     }
@@ -900,7 +907,7 @@ impl MemoryLedger {
                             *materialization,
                         ));
                     }
-                    if !self.decisions.contains_key(decision) &&
+                    if !self.is_current_decision(*decision) &&
                         !pending_decisions.contains(decision)
                     {
                         return Err(LedgerError::InvalidLineage);
@@ -921,7 +928,56 @@ impl MemoryLedger {
                 },
             }
         }
+        if !pending_materializations.is_empty() {
+            self.validate_intent_closures(envelope, closing_decisions)?;
+        }
         Ok(ValidatedBatch { next_version })
+    }
+
+    // A later reversal or replacement can invalidate an earlier intent.
+    fn validate_intent_closures(
+        &self,
+        envelope: &CommandEnvelope,
+        mut closing: HashSet<DecisionId>,
+    ) -> Result<(), LedgerError> {
+        for command in envelope.commands() {
+            let ResolutionCommand::Revert { transaction, mode } = command
+            else {
+                continue;
+            };
+            if *mode == RevertMode::Compensating {
+                continue;
+            }
+            for target in self.revert_targets(*transaction, *mode) {
+                let record = self
+                    .transaction_indexes
+                    .get(&target)
+                    .and_then(|index| self.transactions.get(*index))
+                    .ok_or(LedgerError::InvalidRevert)?;
+                for command in record.envelope.commands() {
+                    if let ResolutionCommand::CommitResolution {
+                        decision,
+                        ..
+                    } = command
+                    {
+                        closing.insert(decision.id);
+                    }
+                }
+            }
+        }
+        if !closing.is_empty() {
+            for command in envelope.commands() {
+                if let ResolutionCommand::EnqueueMaterialization {
+                    decision,
+                    ..
+                } = command &&
+                    closing.contains(decision)
+                {
+                    return Err(LedgerError::InvalidLineage);
+                }
+            }
+        }
+        Ok(())
     }
 
     fn validate_lifecycle(
@@ -1182,25 +1238,15 @@ impl MemoryLedger {
         };
         for command in commands {
             match command {
-                ResolutionCommand::CommitResolution {
-                    inference,
-                    decision,
-                    ..
-                } => {
+                ResolutionCommand::CommitResolution { inference, .. } => {
+                    // Supersession already closed both records at the earlier
+                    // cut.
                     if self.current_inference.get(&inference.observation) ==
                         Some(&inference.id)
                     {
                         self.close_current(inference.observation, end);
                         self.current_inference.remove(&inference.observation);
                         self.current_decision.remove(&inference.observation);
-                    }
-                    if let Some(record) = self.decisions.get_mut(&decision.id) &&
-                        let Ok(validity) = VersionInterval::new(
-                            record.validity.begin(),
-                            Some(end),
-                        )
-                    {
-                        Arc::make_mut(record).validity = validity;
                     }
                 },
                 ResolutionCommand::Merge { decision, .. } => {
@@ -1369,12 +1415,27 @@ impl MemoryLedger {
         self.canonical.get(&root).map(|node| node.minimum)
     }
 
-    /// Borrows one outbox entry for idempotent host delivery.
+    fn is_current_decision(&self, id: DecisionId) -> bool {
+        self.decisions
+            .get(&id)
+            .and_then(|decision| self.inferences.get(&decision.inference))
+            .and_then(|inference| {
+                self.current_decision.get(&inference.observation)
+            }) ==
+            Some(&id)
+    }
+
+    /// Returns completed entries for inspection. Pending entries are visible
+    /// only while the decision is current and the ledger needs no recovery.
     pub fn outbox(
         &self,
         id: MaterializationId,
     ) -> Option<&MaterializationOutbox> {
-        self.outbox.get(&id)
+        self.outbox.get(&id).filter(|entry| {
+            entry.completed ||
+                (!self.recovery_required &&
+                    self.is_current_decision(entry.decision))
+        })
     }
 
     /// Appends observations visible by commit and event-time bounds into

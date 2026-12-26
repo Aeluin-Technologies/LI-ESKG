@@ -59,6 +59,7 @@ impl Fixture {
                 observations,
                 relations: vec![],
                 providers: BTreeMap::from([(ID, artifact())]),
+                origins: BTreeMap::new(),
                 declarations: BTreeMap::new(),
             },
             tables: BTreeMap::new(),
@@ -89,6 +90,8 @@ impl Fixture {
                 Ok((*variables.get(i).ok_or("axis")?).clone())
             })
             .collect::<Result<Vec<_>, Error>>()?;
+        let root = pin(Kind::Root, key)?;
+        self.projection.origins.insert(root.clone(), root.clone());
         self.projection.declarations.insert(
             factor.clone(),
             Declaration {
@@ -100,7 +103,7 @@ impl Fixture {
                 } else {
                     Term::Energy
                 },
-                roots: vec![pin(Kind::Root, key)?],
+                roots: vec![root],
             },
         );
         let mask = support
