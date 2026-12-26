@@ -274,3 +274,140 @@ fn named_candidates_survive_symmetry_and_time_overflow() -> Result<(), Error> {
     assert!(Caption::new(&"a".repeat(4097)).is_err());
     Ok(())
 }
+
+#[derive(Default)]
+struct Score {
+    tp: u32,
+    fp: u32,
+    tn: u32,
+    fneg: u32,
+    loss: f64,
+    brier: f64,
+}
+
+impl Score {
+    fn record(&mut self, truth: bool, p: f64, n: u32) {
+        let count = match (truth, p > 0.5) {
+            (true, true) => &mut self.tp,
+            (false, true) => &mut self.fp,
+            (true, false) => &mut self.fneg,
+            (false, false) => &mut self.tn,
+        };
+        *count += n;
+        let correct = if truth { p } else { 1.0 - p };
+        self.loss -= f64::from(n) * correct.ln();
+        self.brier += f64::from(n) * (1.0 - correct).powi(2);
+    }
+
+    fn report(&self, panel: &str, mask: u8, expected: u32) {
+        let n = self.tp + self.fp + self.tn + self.fneg;
+        assert_eq!(n, expected);
+        assert!(self.loss.is_finite() && self.brier.is_finite());
+        println!(
+            "metric,{panel},{mask},{n},{},{},{},{},{:.12},{:.12}",
+            self.tp,
+            self.fp,
+            self.tn,
+            self.fneg,
+            self.brier / f64::from(n),
+            self.loss / f64::from(n)
+        );
+    }
+}
+
+#[test]
+fn score_exact_population() -> Result<(), Error> {
+    for mask in [1, 2, 4, 7] {
+        let mut score = Score::default();
+        for (i, (positive, negative)) in
+            SAME.into_iter().zip(OTHER).enumerate()
+        {
+            let p = probability(evidence(u8::try_from(i)?, mask)?)?;
+            score.record(true, p, positive);
+            score.record(false, p, 4 * negative);
+            println!(
+                "score,synthetic,{mask},{i},{positive},{},{p:.12}",
+                4 * negative
+            );
+        }
+        score.report("synthetic", mask, 5000);
+    }
+    Ok(())
+}
+
+struct Frame<'a> {
+    mode: &'a str,
+    key: &'a str,
+    seconds: i64,
+    grid: [u8; 64],
+    caption: Caption,
+}
+
+impl<'a> Frame<'a> {
+    fn parse(line: &'a str) -> Result<Self, Error> {
+        let fields = line.split('\t').collect::<Vec<_>>();
+        let [mode, key, seconds, caption, hex, digest] = fields.as_slice()
+        else {
+            return Err("frame".into());
+        };
+        if digest.len() != 64 || hex.len() != 128 {
+            return Err("digest or shape".into());
+        }
+        let mut grid = [0u8; 64];
+        for (output, byte) in
+            grid.iter_mut().zip(hex.as_bytes().as_chunks::<2>().0)
+        {
+            *output = u8::from_str_radix(std::str::from_utf8(byte)?, 16)?;
+        }
+        Ok(Self {
+            mode,
+            key,
+            seconds: seconds.parse()?,
+            grid,
+            caption: Caption::new(caption)?,
+        })
+    }
+
+    fn capture(&self, slot: &str, mask: u8) -> Result<Capture, Error> {
+        Ok(Capture {
+            observation: pin(Kind::Observation, slot)?,
+            // One common archive source for every pair. No answer-specific
+            // key or provenance overlap enters the inference path.
+            root: pin(Kind::Root, "archive-day")?,
+            luma: (mask & 1 != 0).then_some(self.grid),
+            caption: (mask & 2 != 0).then_some(self.caption.clone()),
+            utc: (mask & 4 != 0).then_some(Timestamp::from_secs(self.seconds)),
+        })
+    }
+}
+
+#[test]
+fn score_public_epic_frames() -> Result<(), Error> {
+    let frames = include_str!("multimodal/epic.tsv")
+        .lines()
+        .map(Frame::parse)
+        .collect::<Result<Vec<_>, _>>()?;
+    for mask in [1, 2, 4, 7] {
+        let mut score = Score::default();
+        for (i, a) in frames.iter().filter(|x| x.mode == "natural").enumerate()
+        {
+            for (j, b) in
+                frames.iter().filter(|x| x.mode == "enhanced").enumerate()
+            {
+                let mut pair = [a.capture("a", mask)?, b.capture("b", mask)?];
+                let p = probability(pair.clone())?;
+                pair.reverse();
+                assert_eq!(p, probability(pair)?);
+                score.record(a.key == b.key, p, 1);
+                println!(
+                    "score,epic,{mask},{i}-{j},{},{},{p:.12}",
+                    u8::from(a.key == b.key),
+                    u8::from(a.key != b.key)
+                );
+            }
+        }
+        score.report("epic", mask, 16);
+        assert_eq!(score.tp + score.fneg, 4);
+    }
+    Ok(())
+}
