@@ -97,3 +97,40 @@ class Profiles(unittest.TestCase):
                         resume(db, owner, wrong, deliver=True)
             self.assertEqual(owner.calls, 2)
             self.assertEqual(owner.effects, [])
+
+    def test_exact_review_reports_asymmetry_and_abstention(self) -> None:
+        selection = PartitionSpec(
+            "ep-v1",
+            profile="general_clustering",
+            theta_ppm=1_000_000,
+            discount_ppm=0,
+        )
+        request: dict[str, object] = {
+            "selection": selection.wire(),
+            "n": 2,
+            "pairs": [],
+            "merge_cost": 4,
+            "defer": 1.0,
+        }
+        tie = json.loads(licorne.partition_review(json.dumps(request)))
+        self.assertIsNone(tie["decisions"]["map"]["recommendation"])
+        self.assertEqual(tie["decisions"]["map"]["optional"], [[0, 1]])
+        self.assertEqual(tie["decisions"]["asymmetric"]["forced"], [])
+        for invalid in (
+            {"n": 7},
+            {"merge_cost": 0},
+            {"defer": 2.0},
+            {
+                "selection": {
+                    "profile": "general_clustering",
+                    "prior": {
+                        "family": "ep-v2",
+                        "theta_ppm": 1,
+                        "discount_ppm": 0,
+                    },
+                }
+            },
+            {"pairs": [[0, 1, 1.0], [0, 1, 1.0]]},
+        ):
+            with self.assertRaises(ValueError):
+                licorne.partition_review(json.dumps(request | invalid))

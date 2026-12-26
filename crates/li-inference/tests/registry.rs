@@ -254,3 +254,58 @@ fn reuse_requires_an_unchanged_projective_law_and_frozen_prefix() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn plans_preserve_equality_under_relabeling_and_bound_beam_error() -> Test {
+    for prior in [DP, ME, ESC, KP] {
+        let law = Registered::new(select(prior), 5)?;
+        let problem = Problem {
+            size: 5,
+            pairs: vec![(0, 1, 1.), (1, 2, -0.5), (1, 4, 0.2)],
+            cannot_link: vec![(0, 2)],
+            ..Problem::default()
+        };
+        let full =
+            infer(&problem, &law, Search::Exact { work: 10_000 }, || true)?;
+        let reversed = Problem {
+            size: 5,
+            pairs: vec![(4, 3, 1.), (3, 2, -0.5), (3, 0, 0.2)],
+            cannot_link: vec![(4, 2)],
+            ..Problem::default()
+        };
+        let reordered =
+            infer(&reversed, &law, Search::Exact { work: 10_000 }, || true)?;
+        for &(i, j, p) in &full.marginals {
+            let (_, _, q) = reordered
+                .marginals
+                .iter()
+                .find(|&&(u, v, _)| (u, v) == (4 - j, 4 - i))
+                .ok_or("missing pair")?;
+            assert!((p - q).abs() < 1e-12);
+        }
+        let approximate = infer(
+            &problem,
+            &law,
+            Search::Beam {
+                width: 3,
+                work: 10_000,
+                tolerance: 1e-6,
+            },
+            || true,
+        )?;
+        let retained = full
+            .partitions
+            .iter()
+            .filter(|w| {
+                approximate.partitions.iter().any(|a| a.labels == w.labels)
+            })
+            .map(|w| w.probability)
+            .sum::<f64>();
+        assert!(1. - retained <= approximate.omitted_mass_bound + 1e-12);
+        assert!(
+            infer(&problem, &law, Search::Exact { work: 10_000 }, || false)
+                .is_err()
+        );
+    }
+    Ok(())
+}

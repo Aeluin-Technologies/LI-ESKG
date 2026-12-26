@@ -256,3 +256,64 @@ impl ModelPin {
         Ok(pin)
     }
 }
+
+/// Discover all versioned routes. Derive wire keys from validated variant
+/// shapes so discovery never supplies parameter values or chooses a family.
+pub fn catalog() -> Result<serde_json::Value, ScopeError> {
+    use Profile::*;
+    use serde_json::json;
+    let profiles = [
+        StandardEntityResolution,
+        GeneralClustering,
+        MultiFileLinkage,
+        LongitudinalIdentity,
+        CustomPartitionModel,
+    ];
+    let mut families = Vec::new();
+    for prior in [
+        Prior::EwensPitman {
+            theta_ppm: 1,
+            discount_ppm: 0,
+        },
+        Prior::MicroEp {
+            lambda_ppm: 1,
+            discount_ppm: 0,
+        },
+        Prior::Esc { success_ppm: 1 },
+        Prior::Kolchin {
+            rate_ppm: 1,
+            success_ppm: 1,
+        },
+        Prior::Ordered,
+        Prior::Block { bits: 0 },
+    ] {
+        let mut wire = serde_json::to_value(prior).map_err(|_| ScopeError)?;
+        let fields = wire.as_object_mut().ok_or(ScopeError)?;
+        let id = fields.remove("family").ok_or(ScopeError)?;
+        let parameters = fields.keys().collect::<Vec<_>>();
+        let supported = profiles
+            .iter()
+            .copied()
+            .filter(|&profile| Selection { profile, prior }.valid())
+            .collect::<Vec<_>>();
+        let route = match prior {
+            Prior::Ordered => "ordered_panel",
+            Prior::Block { .. } => "legacy",
+            _ => "experimental",
+        };
+        families.push(json!({
+            "family": id,
+            "parameters": parameters,
+            "profiles": supported,
+            "properties": prior.properties(),
+            "route": route,
+        }));
+    }
+    Ok(json!({
+        "version": 1,
+        "profiles": profiles,
+        "default_profile": Profile::default(),
+        "default_family": null,
+        "families": families,
+    }))
+}
