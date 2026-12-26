@@ -1,5 +1,7 @@
 //! Append-only resolution ledger with atomic visibility and replay checks.
 
+pub mod acceptance;
+
 use std::hash::Hash;
 use std::sync::Arc;
 
@@ -16,7 +18,7 @@ use tracing::instrument;
 
 use crate::errors::StorageError;
 use crate::keys::ColumnFamily;
-use crate::postcard_adapter::{deserialize, serialize};
+use crate::postcard_adapter::serialize;
 use crate::traits::{KvBackend, KvOp};
 
 const LEDGER_PREFIX: &[u8] = b"txn/";
@@ -123,7 +125,7 @@ pub struct CommitResult {
     pub replayed: bool,
 }
 
-/// Largest stable identifiers already present in a durable ledger snapshot.
+/// Largest identifiers ever committed, including reverted transactions.
 ///
 /// Implementations backed by checkpoints should persist these values so a
 /// runtime can resume allocation without scanning cold history.
@@ -285,6 +287,9 @@ struct CanonicalNode {
 /// In-memory reference ledger implementing  append-only semantics.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryLedger {
+    // Rebuilt from the immutable envelope stream, including inactive records.
+    issuance: LedgerHighWatermarks,
+    reverted_materializations: HashSet<MaterializationId>,
     version: CommitVersion,
     observations: HashMap<ObservationId, ObservationEnvelope>,
     observation_commits: HashMap<ObservationId, CommitVersion>,
@@ -308,11 +313,15 @@ pub struct MemoryLedger {
 ///
 /// Each successful commit persists the original command envelope under its
 /// monotonically increasing commit version. The in-memory indexes are rebuilt
-/// by deterministic replay when the adapter opens.
+/// by deterministic replay when the adapter opens. Requires exclusive backend
+/// ownership. After a backend write error, reads reflect the last acknowledged
+/// prefix only and further commits fail. Reopen with the recovered backend
+/// before allocating IDs or dispatching effects.
 #[derive(Debug)]
 pub struct DurableLedger<B> {
     backend: B,
     memory: MemoryLedger,
+    recovery_required: bool,
 }
 
 /// Durable ledger boundary required by the transactional  runtime.
@@ -373,6 +382,12 @@ impl<B: KvBackend> ResolutionLedger for DurableLedger<B> {
         &mut self,
         envelope: CommandEnvelope,
     ) -> Result<CommitResult, LedgerError> {
+        if self.recovery_required {
+            return Err(StorageError::BackendError(
+                "unknown append outcome, reopen the ledger",
+            )
+            .into());
+        }
         let validated = match self.memory.prepare(&envelope)? {
             CommitPreparation::Replay(result) => return Ok(result),
             CommitPreparation::Apply(validated) => validated,
@@ -383,6 +398,8 @@ impl<B: KvBackend> ResolutionLedger for DurableLedger<B> {
         };
         let key = durable_key(validated.next_version);
         let value = serialize(&envelope)?;
+        // An error may follow persistence. Never overwrite this version.
+        self.recovery_required = true;
         self.backend.apply_transaction(&[KvOp::Put {
             cf: ColumnFamily::ResolutionLedger,
             key: key.to_vec(),
@@ -390,6 +407,7 @@ impl<B: KvBackend> ResolutionLedger for DurableLedger<B> {
         }])?;
         self.memory
             .apply(Arc::new(envelope), validated.next_version);
+        self.recovery_required = false;
         Ok(result)
     }
 
@@ -397,6 +415,9 @@ impl<B: KvBackend> ResolutionLedger for DurableLedger<B> {
         &self,
         id: MaterializationId,
     ) -> Option<&MaterializationOutbox> {
+        if self.recovery_required {
+            return None;
+        }
         self.memory.materialization(id)
     }
 }
@@ -424,13 +445,22 @@ impl<B: KvBackend> DurableLedger<B> {
             if version != expected {
                 return Err(LedgerError::CorruptDurableLog);
             }
-            let envelope: CommandEnvelope = deserialize(value)?;
+            let (envelope, trailing) =
+                postcard::take_from_bytes::<CommandEnvelope>(value)
+                    .map_err(|_| StorageError::DeserializationFailed)?;
+            if !trailing.is_empty() {
+                return Err(LedgerError::CorruptDurableLog);
+            }
             let result = memory.commit(envelope)?;
             if result.version != version || result.replayed {
                 return Err(LedgerError::CorruptDurableLog);
             }
         }
-        Ok(Self { backend, memory })
+        Ok(Self {
+            backend,
+            memory,
+            recovery_required: false,
+        })
     }
 
     /// Borrows the reconstructed  ledger indexes.
@@ -463,6 +493,8 @@ impl MemoryLedger {
     /// Creates an empty ledger with capacities sized for expected hot indexes.
     pub fn with_capacity(records: usize, identities: usize) -> Self {
         Self {
+            issuance: LedgerHighWatermarks::default(),
+            reverted_materializations: HashSet::new(),
             observations: HashMap::with_capacity(records),
             observation_commits: HashMap::with_capacity(records),
             inferences: HashMap::with_capacity(records),
@@ -514,6 +546,11 @@ impl MemoryLedger {
         &self,
         envelope: &CommandEnvelope,
     ) -> Result<CommitPreparation, LedgerError> {
+        if envelope.commands().is_empty() ||
+            IdempotencyKey::new(*envelope.idempotency().as_bytes()).is_err()
+        {
+            return Err(LedgerError::CorruptDurableLog);
+        }
         if let Some((result, transaction)) =
             self.idempotency.get(&envelope.idempotency())
         {
@@ -575,6 +612,7 @@ impl MemoryLedger {
         let mut pending_inferences = HashSet::new();
         let mut pending_decisions = HashSet::new();
         let mut pending_materializations = HashSet::new();
+        let mut pending_receipts = HashSet::new();
 
         for command in envelope.commands() {
             match command {
@@ -624,6 +662,7 @@ impl MemoryLedger {
                     if self.inferences.contains_key(&inference.id) ||
                         !pending_inferences.insert(inference.id) ||
                         self.decisions.contains_key(&decision.id) ||
+                        self.merges.contains_key(&decision.id) ||
                         !pending_decisions.insert(decision.id)
                     {
                         return Err(LedgerError::DuplicateRecord);
@@ -853,6 +892,8 @@ impl MemoryLedger {
                         envelope.commands().len(),
                     );
                     if self.outbox.contains_key(materialization) ||
+                        self.reverted_materializations
+                            .contains(materialization) ||
                         !pending_materializations.insert(*materialization)
                     {
                         return Err(LedgerError::DuplicateMaterialization(
@@ -874,7 +915,7 @@ impl MemoryLedger {
                             !entry.completed && entry.decision == *decision
                         },
                     );
-                    if !valid {
+                    if !valid || !pending_receipts.insert(*materialization) {
                         return Err(LedgerError::InvalidReceipt);
                     }
                 },
@@ -916,6 +957,10 @@ impl MemoryLedger {
                     decision,
                     created_identity,
                 } => {
+                    self.issuance.inference =
+                        self.issuance.inference.max(inference.id.0);
+                    self.issuance.decision =
+                        self.issuance.decision.max(decision.id.0);
                     self.close_current(inference.observation, version);
                     self.current_inference
                         .insert(inference.observation, inference.id);
@@ -924,14 +969,11 @@ impl MemoryLedger {
                     self.inferences.insert(inference.id, inference.clone());
                     self.decisions.insert(decision.id, decision.clone());
                     if let Some(identity) = created_identity {
-                        self.identities
-                            .insert(*identity, IdentityStatus::Active);
-                        self.insert_canonical(*identity);
+                        self.create_identity(*identity);
                     }
                 },
                 ResolutionCommand::CreateIdentity { identity, .. } => {
-                    self.identities.insert(*identity, IdentityStatus::Active);
-                    self.insert_canonical(*identity);
+                    self.create_identity(*identity);
                 },
                 ResolutionCommand::Promote { identity, target } => {
                     self.identities
@@ -946,6 +988,8 @@ impl MemoryLedger {
                     policy_version,
                     loss_version,
                 } => {
+                    self.issuance.decision =
+                        self.issuance.decision.max(decision.0);
                     self.merges.insert(
                         *decision,
                         MergeRecord {
@@ -1013,6 +1057,8 @@ impl MemoryLedger {
                     decision,
                     relation,
                 } => {
+                    self.issuance.materialization =
+                        self.issuance.materialization.max(materialization.0);
                     self.outbox.insert(
                         *materialization,
                         MaterializationOutbox {
@@ -1041,6 +1087,8 @@ impl MemoryLedger {
         }
 
         let transaction = envelope.transaction();
+        self.issuance.transaction =
+            self.issuance.transaction.max(transaction.0);
         let idempotency = envelope.idempotency();
         for dependency in envelope.depends_on() {
             self.dependents
@@ -1171,6 +1219,7 @@ impl MemoryLedger {
                     ..
                 } => {
                     self.outbox.remove(&materialization);
+                    self.reverted_materializations.insert(materialization);
                 },
                 _ => {},
             }
@@ -1202,6 +1251,12 @@ impl MemoryLedger {
                 self.identities.insert(identity, IdentityStatus::Merged);
             }
         }
+    }
+
+    fn create_identity(&mut self, identity: IdentityId) {
+        self.issuance.identity = self.issuance.identity.max(identity.0);
+        self.identities.insert(identity, IdentityStatus::Active);
+        self.insert_canonical(identity);
     }
 
     fn insert_canonical(&mut self, identity: IdentityId) {
@@ -1268,36 +1323,9 @@ impl MemoryLedger {
         self.version
     }
 
-    /// Computes allocation high-water marks for runtime restart safety.
-    pub fn high_watermarks(&self) -> LedgerHighWatermarks {
-        LedgerHighWatermarks {
-            transaction: self
-                .transactions
-                .iter()
-                .map(|record| record.envelope.transaction().0)
-                .max()
-                .unwrap_or(0),
-            inference: self
-                .inferences
-                .keys()
-                .map(|id| id.0)
-                .max()
-                .unwrap_or(0),
-            decision: self
-                .decisions
-                .keys()
-                .map(|id| id.0)
-                .chain(self.merges.keys().map(|id| id.0))
-                .max()
-                .unwrap_or(0),
-            identity: self.identities.keys().map(|id| id.0).max().unwrap_or(0),
-            materialization: self
-                .outbox
-                .keys()
-                .map(|id| id.0)
-                .max()
-                .unwrap_or(0),
-        }
+    /// Returns all-time committed maxima for runtime restart safety.
+    pub const fn high_watermarks(&self) -> LedgerHighWatermarks {
+        self.issuance
     }
 
     /// Borrows immutable evidence by stable identifier.
@@ -1389,6 +1417,7 @@ impl MemoryLedger {
 
 #[cfg(test)]
 mod tests {
+    mod recovery;
     use bytes::Bytes;
     use li_core::{
         AssociationOutcome, BoundaryTreatment, ContentHash, DecisionAction,
