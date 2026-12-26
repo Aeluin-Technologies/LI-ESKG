@@ -30,12 +30,35 @@ echo "bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c  $TEST_TM
 tar xf "$TEST_TMPDIR/uv.tar.gz" --strip-components=1 -C "$TEST_TMPDIR/bin" uv-x86_64-unknown-linux-gnu/uv
 export UV_PROJECT_ENVIRONMENT="$TEST_TMPDIR/venv"
 export UV_SYSTEM_CERTS=true
+if [[ "$1" == workspace ]]; then
+    # Match the existing all-feature CI, including RocksDB's bindgen build.
+    sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
+    apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -qq --no-install-recommends libclang-dev
+    uv sync --project python --python 3.13 --frozen --no-install-project --no-build
+    export PYO3_PYTHON="$UV_PROJECT_ENVIRONMENT/bin/python"
+    export LD_LIBRARY_PATH="$(dirname "$(readlink -f "$PYO3_PYTHON")")/../lib"
+    rustup component add clippy
+    cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
+    cargo test --workspace --all-features --locked --no-fail-fast
+    cargo build --locked -p licorne --features pyo3/extension-module,rocksdb
+    ln -s "$CARGO_TARGET_DIR/debug/liblicorne.so" "$TEST_TMPDIR/bin/licorne.so"
+    export PYTHONPATH="$TEST_TMPDIR/bin"
+    exec "$PYO3_PYTHON" -B -m pytest -p no:cacheprovider python/tests
+fi
 uv sync --project providers/splink --python 3.13 --locked --no-dev --no-install-project --no-build
 export PYO3_PYTHON="$UV_PROJECT_ENVIRONMENT/bin/python"
 cargo build --locked -p licorne --features pyo3/extension-module
 ln -s "$CARGO_TARGET_DIR/debug/liblicorne.so" "$TEST_TMPDIR/bin/licorne.so"
 export PYTHONPATH="$PWD/providers/splink/src:$TEST_TMPDIR/bin"
 export PYTHONDONTWRITEBYTECODE=1
+if [[ "$1" == spicedb ]]; then
+    curl -fsSL --retry 3 https://github.com/authzed/spicedb/releases/download/v1.56.2/spicedb_1.56.2_linux_amd64.tar.gz -o "$TEST_TMPDIR/spice.tar.gz"
+    echo "490dd2f91b5ef3a7afab600949f605a3db4d72eaa34e8b4172b38f20d1a3e477  $TEST_TMPDIR/spice.tar.gz" | sha256sum -c -
+    tar xf "$TEST_TMPDIR/spice.tar.gz" -C "$TEST_TMPDIR/bin" spicedb
+    export PYTHONPATH="$PWD/providers/splink/integration:$PYTHONPATH"
+    exec "$PYO3_PYTHON" -B qualification/spicedb/check.py
+fi
 if [[ "$1" == retrieval ]]; then
     export PYTHONPATH="$PWD/benchmarks/li-d1:$PYTHONPATH"
     exec "$PYO3_PYTHON" -B benchmarks/identity/retrieval_v3.py
