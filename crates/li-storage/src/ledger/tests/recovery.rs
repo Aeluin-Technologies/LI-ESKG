@@ -178,3 +178,169 @@ fn association_cannot_claim_an_existing_merge_decision() -> TestResult {
     );
     Ok(())
 }
+
+#[derive(Default)]
+struct LostAck {
+    inner: MemoryKvBackend,
+    lost: bool,
+}
+
+impl KvBackend for LostAck {
+    fn get(
+        &self,
+        cf: ColumnFamily,
+        key: &[u8],
+    ) -> Result<Option<Vec<u8>>, StorageError> {
+        self.inner.get(cf, key)
+    }
+
+    fn prefix_scan(
+        &self,
+        cf: ColumnFamily,
+        prefix: &[u8],
+    ) -> Result<Vec<crate::traits::KvRecord>, StorageError> {
+        self.inner.prefix_scan(cf, prefix)
+    }
+
+    fn apply_transaction(
+        &mut self,
+        batch: &[KvOp],
+    ) -> Result<(), StorageError> {
+        self.inner.apply_transaction(batch)?;
+        if !self.lost {
+            self.lost = true;
+            return Err(StorageError::TransactionFailed);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn ambiguous_commit_blocks_overwrite_until_verified_reopen() -> TestResult {
+    let mut ledger = DurableLedger::open(LostAck::default())?;
+    assert_eq!(
+        ledger.commit_envelope(evidence()?),
+        Err(LedgerError::Storage(StorageError::TransactionFailed))
+    );
+    assert_eq!(ledger.high_watermarks(), LedgerHighWatermarks::default());
+    let alternative = envelope(
+        2,
+        0,
+        vec![ResolutionCommand::PersistObservation(observation(2, None)?)],
+    )?;
+    assert!(matches!(
+        ledger.commit_envelope(alternative),
+        Err(LedgerError::Storage(_))
+    ));
+    let mut reopened = DurableLedger::open(ledger.into_backend())?;
+    assert!(reopened.commit_envelope(evidence()?)?.replayed);
+    assert_eq!(reopened.memory().transactions().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn rejects_bypassed_constructors_trailing_data_and_gaps() -> TestResult {
+    let mut trailing = serialize(&evidence()?)?;
+    trailing.push(0);
+    for (version, value) in [
+        (1, trailing),
+        (
+            1,
+            serialize(&(
+                TransactionId(1),
+                CommitVersion::ZERO,
+                [0u8; 16],
+                Timestamp::UNIX_EPOCH,
+                Vec::<TransactionId>::new(),
+                evidence()?.commands(),
+            ))?,
+        ),
+        (
+            1,
+            serialize(&(
+                TransactionId(1),
+                CommitVersion::ZERO,
+                key(1)?,
+                Timestamp::UNIX_EPOCH,
+                Vec::<TransactionId>::new(),
+                Vec::<ResolutionCommand>::new(),
+            ))?,
+        ),
+        (2, serialize(&evidence()?)?),
+    ] {
+        let mut backend = MemoryKvBackend::new();
+        backend.apply_transaction(&[KvOp::Put {
+            cf: ColumnFamily::ResolutionLedger,
+            key: durable_key(CommitVersion::new(version)).to_vec(),
+            value,
+        }])?;
+        assert!(matches!(
+            Ledger::open(backend),
+            Err(LedgerError::CorruptDurableLog)
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn receipt_replay_is_exactly_once_and_missing_confirmation_stays_pending()
+-> TestResult {
+    let mut ledger = Ledger::open(resolved()?.into_backend())?;
+    let id = MaterializationId(3);
+    assert_eq!(
+        ledger.materialization(id).map(|row| row.completed),
+        Some(false)
+    );
+    let receipt = ResolutionCommand::Materialized {
+        materialization: id,
+        decision: DecisionId(2),
+    };
+    assert_eq!(
+        ledger.commit_envelope(envelope(
+            3,
+            2,
+            vec![receipt.clone(), receipt.clone()]
+        )?),
+        Err(LedgerError::InvalidReceipt)
+    );
+    let record = envelope(3, 2, vec![receipt])?;
+    ledger.commit_envelope(record.clone())?;
+    let mut reopened = Ledger::open(ledger.into_backend())?;
+    assert!(reopened.commit_envelope(record)?.replayed);
+    assert_eq!(reopened.memory().receipts.len(), 1);
+    assert_eq!(
+        reopened.materialization(id).map(|row| row.completed),
+        Some(true)
+    );
+    Ok(())
+}
+
+#[test]
+fn ambiguous_receipt_cannot_be_redispatched_from_a_stale_outbox() -> TestResult
+{
+    let mut ledger = DurableLedger::open(LostAck {
+        inner: resolved()?.into_backend(),
+        lost: false,
+    })?;
+    let id = MaterializationId(3);
+    let receipt = envelope(
+        3,
+        2,
+        vec![ResolutionCommand::Materialized {
+            materialization: id,
+            decision: DecisionId(2),
+        }],
+    )?;
+    assert_eq!(
+        ledger.commit_envelope(receipt.clone()),
+        Err(LedgerError::Storage(StorageError::TransactionFailed))
+    );
+    assert!(ledger.materialization(id).is_none());
+    let mut reopened = DurableLedger::open(ledger.into_backend())?;
+    assert!(reopened.commit_envelope(receipt)?.replayed);
+    assert_eq!(
+        reopened.materialization(id).map(|row| row.completed),
+        Some(true)
+    );
+    Ok(())
+}

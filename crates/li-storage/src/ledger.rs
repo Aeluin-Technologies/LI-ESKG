@@ -16,7 +16,7 @@ use tracing::instrument;
 
 use crate::errors::StorageError;
 use crate::keys::ColumnFamily;
-use crate::postcard_adapter::{deserialize, serialize};
+use crate::postcard_adapter::serialize;
 use crate::traits::{KvBackend, KvOp};
 
 const LEDGER_PREFIX: &[u8] = b"txn/";
@@ -311,11 +311,15 @@ pub struct MemoryLedger {
 ///
 /// Each successful commit persists the original command envelope under its
 /// monotonically increasing commit version. The in-memory indexes are rebuilt
-/// by deterministic replay when the adapter opens.
+/// by deterministic replay when the adapter opens. Requires exclusive backend
+/// ownership. After a backend write error, reads reflect the last acknowledged
+/// prefix only and further commits fail. Reopen with the recovered backend
+/// before allocating IDs or dispatching effects.
 #[derive(Debug)]
 pub struct DurableLedger<B> {
     backend: B,
     memory: MemoryLedger,
+    recovery_required: bool,
 }
 
 /// Durable ledger boundary required by the transactional  runtime.
@@ -376,6 +380,12 @@ impl<B: KvBackend> ResolutionLedger for DurableLedger<B> {
         &mut self,
         envelope: CommandEnvelope,
     ) -> Result<CommitResult, LedgerError> {
+        if self.recovery_required {
+            return Err(StorageError::BackendError(
+                "unknown append outcome, reopen the ledger",
+            )
+            .into());
+        }
         let validated = match self.memory.prepare(&envelope)? {
             CommitPreparation::Replay(result) => return Ok(result),
             CommitPreparation::Apply(validated) => validated,
@@ -386,6 +396,8 @@ impl<B: KvBackend> ResolutionLedger for DurableLedger<B> {
         };
         let key = durable_key(validated.next_version);
         let value = serialize(&envelope)?;
+        // An error may follow persistence. Never overwrite this version.
+        self.recovery_required = true;
         self.backend.apply_transaction(&[KvOp::Put {
             cf: ColumnFamily::ResolutionLedger,
             key: key.to_vec(),
@@ -393,6 +405,7 @@ impl<B: KvBackend> ResolutionLedger for DurableLedger<B> {
         }])?;
         self.memory
             .apply(Arc::new(envelope), validated.next_version);
+        self.recovery_required = false;
         Ok(result)
     }
 
@@ -400,6 +413,9 @@ impl<B: KvBackend> ResolutionLedger for DurableLedger<B> {
         &self,
         id: MaterializationId,
     ) -> Option<&MaterializationOutbox> {
+        if self.recovery_required {
+            return None;
+        }
         self.memory.materialization(id)
     }
 }
@@ -427,13 +443,22 @@ impl<B: KvBackend> DurableLedger<B> {
             if version != expected {
                 return Err(LedgerError::CorruptDurableLog);
             }
-            let envelope: CommandEnvelope = deserialize(value)?;
+            let (envelope, trailing) =
+                postcard::take_from_bytes::<CommandEnvelope>(value)
+                    .map_err(|_| StorageError::DeserializationFailed)?;
+            if !trailing.is_empty() {
+                return Err(LedgerError::CorruptDurableLog);
+            }
             let result = memory.commit(envelope)?;
             if result.version != version || result.replayed {
                 return Err(LedgerError::CorruptDurableLog);
             }
         }
-        Ok(Self { backend, memory })
+        Ok(Self {
+            backend,
+            memory,
+            recovery_required: false,
+        })
     }
 
     /// Borrows the reconstructed  ledger indexes.
@@ -519,6 +544,11 @@ impl MemoryLedger {
         &self,
         envelope: &CommandEnvelope,
     ) -> Result<CommitPreparation, LedgerError> {
+        if envelope.commands().is_empty() ||
+            IdempotencyKey::new(*envelope.idempotency().as_bytes()).is_err()
+        {
+            return Err(LedgerError::CorruptDurableLog);
+        }
         if let Some((result, transaction)) =
             self.idempotency.get(&envelope.idempotency())
         {
@@ -580,6 +610,7 @@ impl MemoryLedger {
         let mut pending_inferences = HashSet::new();
         let mut pending_decisions = HashSet::new();
         let mut pending_materializations = HashSet::new();
+        let mut pending_receipts = HashSet::new();
 
         for command in envelope.commands() {
             match command {
@@ -882,7 +913,7 @@ impl MemoryLedger {
                             !entry.completed && entry.decision == *decision
                         },
                     );
-                    if !valid {
+                    if !valid || !pending_receipts.insert(*materialization) {
                         return Err(LedgerError::InvalidReceipt);
                     }
                 },
