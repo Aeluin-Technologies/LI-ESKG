@@ -1,7 +1,7 @@
 //! Evidence acceptance adapters for one private lane.
 
 use super::{Cancellation, Failure, Fence, PrivateJournal, SealedBatch};
-use li_core::scoped::Ref;
+use li_core::scoped::{Generation, Ref};
 use li_storage::ledger::{
     acceptance::{AdmissionError, LocalJournal},
     frame::{AnchorStore, FileJournal, FrameError, Limits},
@@ -15,6 +15,8 @@ use std::{
 pub enum JournalAccess<'a> {
     /// Verify the entire history and claim a fresh writer epoch.
     Recover(&'a Ref),
+    /// Require the exact independently approved deployment and profile.
+    RecoverBound(&'a Generation),
     /// Check the exact payload and full current authority, including retries.
     Accept(&'a SealedBatch),
 }
@@ -77,6 +79,37 @@ impl<G: Fence> EvidenceJournal<G> for LocalJournal {
 }
 
 impl<A: AnchorStore> PrivateJournal<FileJournal<A>> {
+    fn opened(
+        result: Result<FileJournal<A>, FrameError>,
+    ) -> Result<Self, Failure> {
+        result
+            .map(|journal| Self(Arc::new(Mutex::new(journal))))
+            .map_err(|err| match err {
+                FrameError::Limit => Failure::Capacity,
+                _ => Failure::Denied,
+            })
+    }
+
+    /// Recover a definition-bound file only against the independently
+    /// trusted generation. Never fall back to the unbound profile.
+    pub fn open_bound_file(
+        file: File,
+        trusted: Generation,
+        owner: A,
+        limits: Limits,
+        gate: &impl JournalFence,
+    ) -> Result<Self, Failure> {
+        gate.with_journal_access(JournalAccess::RecoverBound(&trusted), || {
+            Self::opened(FileJournal::open_bound(
+                file,
+                trusted.clone(),
+                owner,
+                limits,
+            ))
+        })
+        .ok_or(Failure::Denied)?
+    }
+
     /// Open an existing private file under historical authority and verify
     /// the independent authenticated anchor. The owner provisions both.
     /// No implicit genesis, truncation or fallback on failure.
@@ -88,12 +121,7 @@ impl<A: AnchorStore> PrivateJournal<FileJournal<A>> {
         gate: &impl JournalFence,
     ) -> Result<Self, Failure> {
         gate.with_journal_access(JournalAccess::Recover(&scope), || {
-            FileJournal::open(file, scope.clone(), owner, limits)
-                .map(|journal| Self(Arc::new(Mutex::new(journal))))
-                .map_err(|err| match err {
-                    FrameError::Limit => Failure::Capacity,
-                    _ => Failure::Denied,
-                })
+            Self::opened(FileJournal::open(file, scope.clone(), owner, limits))
         })
         .ok_or(Failure::Denied)?
     }
@@ -109,9 +137,6 @@ impl<G: JournalFence, A: AnchorStore + Send + 'static> EvidenceJournal<G>
         cancel: &Cancellation,
         op: &Ref,
     ) -> Result<(), Failure> {
-        if batch.generation().definition().is_some() {
-            return Err(Failure::Unsupported);
-        }
         gate.with_journal_access(JournalAccess::Accept(batch), || {
             if cancel.requested() {
                 return Err(Failure::Cancelled);
@@ -121,7 +146,7 @@ impl<G: JournalFence, A: AnchorStore + Send + 'static> EvidenceJournal<G>
                 .map_err(|err| match err {
                     FrameError::Admission(reason) => refused(reason),
                     FrameError::Limit => Failure::Capacity,
-                    FrameError::Invalid => Failure::Invalid,
+                    FrameError::Invalid => Failure::Denied,
                     FrameError::Untrusted | FrameError::File => {
                         Failure::UnknownCommit
                     },

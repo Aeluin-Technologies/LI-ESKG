@@ -80,6 +80,7 @@ fn cancel_after_sync_reopen_and_recompute_exactly_once_per_attempt()
         p.clone(),
         Pair {
             block: Some((tx, Mutex::new(rx))),
+            ..Pair::default()
         },
         gate.clone(),
     )?;
@@ -142,6 +143,7 @@ fn superseded_anchor_blocks_emission_before_any_file_append()
         p.clone(),
         Pair {
             block: Some((tx, Mutex::new(rx))),
+            ..Pair::default()
         },
         gate,
     )?;
@@ -152,5 +154,83 @@ fn superseded_anchor_blocks_emission_before_any_file_append()
     assert!(entered.try_recv().is_err());
     assert_eq!(file.as_file().metadata()?.len(), 0);
     assert_eq!(head.load(scope)?.sequence, 0);
+    Ok(())
+}
+
+fn pinned(deployment: &str) -> Result<Generation, Error> {
+    use li_core::scoped::{DefinitionFields, DefinitionPin};
+    let definition = DefinitionPin::new(DefinitionFields {
+        source: pin(Kind::Definition, "type", "src")?,
+        namespace: "images",
+        ontology: "images",
+        version: "1",
+        symbol_kind: "type",
+        symbol_key: "portrait",
+        generation: "1",
+        deployment,
+        profile: "strict",
+        archive: [1; 32],
+        compiled: [2; 32],
+        required: 1,
+        evidence: pin(Kind::Payload, "evidence", "1")?,
+    })?;
+    Ok(input("1")?
+        .generation
+        .with_definition(definition, "strict", 1)?)
+}
+
+#[test]
+fn generation_bound_replay_refuses_changed_deployment_and_unbound_open()
+-> Result<(), Error> {
+    let mut p = input("1")?;
+    p.generation = pinned("active")?;
+    let head = Head(Arc::new(Mutex::new(Anchor::initial_bound(
+        p.generation.clone(),
+        NonZeroU64::MIN,
+    )?)));
+    let gate = Revocable::default();
+    let file = tempfile::NamedTempFile::new()?;
+    let open = |generation: Generation| {
+        PrivateJournal::open_bound_file(
+            file.reopen().map_err(|_| Failure::Closed)?,
+            generation,
+            head.clone(),
+            FileLimits {
+                records: 1,
+                members: 2,
+                bytes: 8192,
+            },
+            &gate,
+        )
+    };
+    let resolve = || -> Result<Vec<u64>, Error> {
+        let mut journal = open(p.generation.clone())?;
+        let lane = start_with(
+            &mut journal,
+            p.clone(),
+            Pair::default(),
+            gate.clone(),
+        )?;
+        let op = lane.submit_batch(batch(&p, 1)?)?;
+        Ok(lane
+            .await_result(&op, WAIT)?
+            .iter()
+            .map(|value| value.value().to_bits())
+            .collect())
+    };
+    let original = resolve()?;
+    let committed = head.load(p.generation.scope())?;
+    assert_eq!(committed.sequence, 1);
+    assert!(matches!(open(pinned("retired")?), Err(Failure::Denied)));
+    assert!(matches!(
+        reopen(&file, &head, &gate, p.generation.scope()),
+        Err(Failure::Denied)
+    ));
+    *gate.0.lock().map_err(|_| Failure::Closed)? = true;
+    assert!(matches!(open(p.generation.clone()), Err(Failure::Denied)));
+    assert_eq!(head.load(p.generation.scope())?, committed);
+    *gate.0.lock().map_err(|_| Failure::Closed)? = false;
+    assert_eq!(resolve()?, original);
+    assert_eq!(head.load(p.generation.scope())?.sequence, 1);
     Ok(())
 }

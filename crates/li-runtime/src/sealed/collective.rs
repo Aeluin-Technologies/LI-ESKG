@@ -105,6 +105,7 @@ impl<'owner, G: Fence, J: EvidenceJournal<G>> CollectiveLane<'owner, G, J> {
         {
             return Err(Failure::Invalid);
         }
+        projection.validate().map_err(|_| Failure::Invalid)?;
         let generation = projection.generation.clone();
         let gate = Arc::new(gate);
         journal.inspect()?;
@@ -173,6 +174,23 @@ impl<G: Fence, J: EvidenceJournal<G>> Worker<G, J> {
             .ne(b.members())
         {
             return Err(Failure::Invalid);
+        }
+        // Query static provider metadata only. Candidate generation and
+        // emission are permitted only after evidence acceptance.
+        let authorize = || {
+            if c.requested() {
+                return Err(Failure::Cancelled);
+            }
+            self.gate.with_access(b, || ()).ok_or(Failure::Denied)
+        };
+        for (id, provider) in &self.providers {
+            authorize()?;
+            if self.projection.providers.get(id) != Some(&provider.artifact())
+            {
+                return Err(Failure::Stale);
+            }
+            authorize()?;
+            provider.scoped().ok_or(Failure::Unsupported)?;
         }
         let scope = b.generation().scope();
         // D2 compares generation and ordered evidence in addition to the key
