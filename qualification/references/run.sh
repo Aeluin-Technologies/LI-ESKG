@@ -11,9 +11,11 @@ export MAKEFLAGS=-j2
 export R_REPOSITORY="https://packagemanager.posit.co/cran/__linux__/$VERSION_CODENAME/2026-12-01"
 sed -i 's|http://|https://|g' /etc/apt/sources.list.d/ubuntu.sources
 apt-get update -qq
-DEBIAN_FRONTEND=noninteractive apt-get install -qq --no-install-recommends curl libfftw3-dev libgsl-dev libxml2-dev libcurl4-openssl-dev libssl-dev libglpk-dev
+DEBIAN_FRONTEND=noninteractive apt-get install -qq --no-install-recommends curl libuv1-dev pkg-config cargo-1.88 rustc-1.88 libfftw3-dev libgsl-dev libxml2-dev libcurl4-openssl-dev libssl-dev libglpk-dev
 curl -fsSL --retry 3 https://codeload.github.com/cleanzr/exchanger/tar.gz/d3646b14bfbf4e2887fac2fe8e68f15fe0dabeee -o "$HOME/exchanger.tar.gz"
 echo "bacc0edf25208c89ac22dfe4739c0568beb3bcc775b90e81e9dc91e3560dfff0  $HOME/exchanger.tar.gz" | sha256sum -c -
+ln -s /usr/bin/cargo-1.88 /usr/local/bin/cargo
+ln -s /usr/bin/rustc-1.88 /usr/local/bin/rustc
 Rscript -e 'options(repos=c(CRAN=Sys.getenv("R_REPOSITORY")), HTTPUserAgent=sprintf("R/%s R (%s)", getRversion(), R.version$platform))
 deps <- c("Rcpp","BH","RcppProgress","RcppArmadillo","coda","mcmcse","future.apply","comparator","salso","chomper")
 install.packages(deps, Ncpus=3, quiet=TRUE)
