@@ -1,26 +1,26 @@
 //! Real finite-world solve across private marker replay and correction.
 
-use li_core::{
-    ObservationEnvelope, ProviderArtifact, ProviderId, SchemaId,
-    scoped::{Generation, Issuer, Kind, Ref, ScopeError},
+use std::collections::BTreeMap;
+use std::num::NonZeroU64;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use li_core::scoped::{Generation, Issuer, Kind, Ref, ScopeError};
+use li_core::{ObservationEnvelope, ProviderArtifact, ProviderId, SchemaId};
+use li_factors::admission::{
+    AdmissionError, Budget, Declaration, Domain, Emission, Gate, Occurrence,
+    Plan, Projection, ScopedProvider, Term,
 };
 use li_factors::{
     CandidateBuffer, FactorBuffer, FactorProvider, FactorTable,
     ProviderContext, ProviderError,
-    admission::{
-        AdmissionError, Budget, Declaration, Domain, Emission, Gate,
-        Occurrence, Plan, Projection, ScopedProvider, Term,
-    },
 };
-use li_runtime::sealed::{
-    Capabilities, Failure, Fence, SealedBatch,
-    collective::{CollectiveLane, EvidenceJournal, Limits, PrivateJournal},
+use li_runtime::sealed::collective::{
+    CollectiveLane, EvidenceJournal, Limits, PrivateJournal,
 };
+use li_runtime::sealed::{Capabilities, Failure, Fence, SealedBatch};
 use li_storage::ledger::acceptance::LocalJournal;
 use smallvec::smallvec;
-use std::{
-    collections::BTreeMap, num::NonZeroU64, sync::mpsc, time::Duration,
-};
 
 type Error = Box<dyn std::error::Error>;
 const ID: ProviderId = ProviderId(11);
@@ -105,9 +105,11 @@ impl FactorProvider for Pair {
     fn artifact(&self) -> ProviderArtifact {
         artifact()
     }
+
     fn scoped(&self) -> Option<&dyn ScopedProvider> {
         if self.unsupported { None } else { Some(self) }
     }
+
     fn generate_candidates(
         &self,
         _: &[ObservationEnvelope],
@@ -119,6 +121,7 @@ impl FactorProvider for Pair {
             code: 1,
         })
     }
+
     fn emit_factors(
         &self,
         _: &[ObservationEnvelope],
@@ -139,14 +142,15 @@ impl ScopedProvider for Pair {
         key: &Ref,
         _: usize,
     ) -> Result<Vec<Ref>, AdmissionError> {
-        if key.key() == "a"
-            && let Some(tx) = &self.first_candidate
+        if key.key() == "a" &&
+            let Some(tx) = &self.first_candidate
         {
             tx.try_send(std::time::Instant::now())
                 .map_err(|_| AdmissionError::Provider)?;
         }
         Ok(vec![])
     }
+
     fn plan(
         &self,
         g: &Generation,
@@ -159,6 +163,7 @@ impl ScopedProvider for Pair {
             axes: domains.iter().take(2).cloned().collect(),
         })
     }
+
     fn emit(&self, plan: &Plan) -> Result<Emission, AdmissionError> {
         if let Some((entered, resume)) = &self.block {
             entered.send(()).map_err(|_| AdmissionError::Provider)?;

@@ -7,20 +7,14 @@
 //! allocation or host effects. CollectiveLane journals evidence only.
 //! The separate resolution module opts in to L/2.2 terminal results.
 
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use li_core::{
-    Probability, ProviderId,
-    scoped::{Kind, Ref},
-};
-use li_factors::{
-    FactorProvider,
-    admission::{self, AdmissionError, Budget, Projection},
-};
+use li_core::scoped::{Kind, Ref};
+use li_core::{Probability, ProviderId};
+use li_factors::FactorProvider;
+use li_factors::admission::{self, AdmissionError, Budget, Projection};
 use li_inference::finite::{self, SolveError};
 use li_storage::ledger::acceptance::LocalJournal;
 
@@ -223,6 +217,7 @@ impl<G: Fence> Engine<G> {
         }
         operation_ref(b)
     }
+
     fn preflight(
         &self,
         b: &SealedBatch,

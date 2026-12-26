@@ -1,10 +1,11 @@
 //! Real L/2.2 restart and whole-history authorization witnesses.
 
-use super::*;
 use li_core::CommitVersion;
 use li_runtime::sealed::collective::resolution::{
     Access, ResolutionFence, ResolutionLane, Store,
 };
+
+use super::*;
 
 impl ResolutionFence for Revocable {
     fn with_history<T>(
@@ -38,12 +39,14 @@ impl Fixture {
             gate: Revocable::default(),
         })
     }
+
     fn open(
         &self,
         pair: Pair,
     ) -> Result<ResolutionLane<Head, Revocable>, Failure> {
         self.open_as(pair, self.head.clone(), self.gate.clone())
     }
+
     fn open_as<A: AnchorStore + Send + 'static, G: ResolutionFence>(
         &self,
         pair: Pair,
@@ -75,12 +78,15 @@ impl Fixture {
             gate,
         )
     }
+
     fn sequence(&self) -> Result<u64, Error> {
         Ok(self.head.load(self.projection.generation.scope())?.sequence)
     }
+
     fn op(&self, key: &str) -> Result<Ref, ScopeError> {
         pin(Kind::Operation, key, "co-reference-first-v1")
     }
+
     fn deny(&self, value: bool) -> Result<(), Error> {
         *self.gate.0.lock().map_err(|_| Failure::Closed)? = value;
         Ok(())
@@ -144,6 +150,7 @@ impl AnchorStore for LostResponse {
     fn load(&self, scope: &Ref) -> Result<Anchor, FrameError> {
         self.0.load(scope)
     }
+
     fn advance(
         &mut self,
         expected: &Anchor,
@@ -322,8 +329,8 @@ fn sync_store(store: u64) -> Result<(), Error> {
                 return Err("missing answer".into());
             };
             assert!(
-                (a.value() - 1.0).abs() < 1e-12
-                    && (b.value() - 0.75).abs() < 1e-12
+                (a.value() - 1.0).abs() < 1e-12 &&
+                    (b.value() - 0.75).abs() < 1e-12
             );
             let bits = [a.value().to_bits(), b.value().to_bits()];
             if replay {

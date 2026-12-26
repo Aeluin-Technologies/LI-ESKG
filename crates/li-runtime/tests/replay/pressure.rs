@@ -21,9 +21,10 @@ fn sparse_maximum_retains_two_coupled_members_and_independent_noise()
     Ok(())
 }
 
+use std::time::Instant;
+
 use li_factors::admission::{Model, admit};
 use li_inference::finite::solve;
-use std::time::Instant;
 
 const SLOTS: usize = 8;
 const WORK: usize = 70000;
@@ -176,8 +177,9 @@ fn full_old_queue_and_revocation_leave_fifteen_views_identical()
     Ok(())
 }
 
-use li_runtime::sealed::Operation;
 use std::collections::VecDeque;
+
+use li_runtime::sealed::Operation;
 
 #[derive(Default)]
 struct Samples {
@@ -205,6 +207,7 @@ impl Measured<'_> {
         self.pending.push_back((start, op));
         Ok(())
     }
+
     fn settle(&mut self, samples: &mut Samples) -> Result<(), Error> {
         let (start, op) =
             self.pending.pop_front().ok_or("missing operation")?;
@@ -230,8 +233,8 @@ impl Measured<'_> {
             0.25
         };
         assert!(
-            (a.value() - 1.0).abs() < 1e-12
-                && (b.value() - expected).abs() < 1e-12
+            (a.value() - 1.0).abs() < 1e-12 &&
+                (b.value() - expected).abs() < 1e-12
         );
         let bits = [a.value().to_bits(), b.value().to_bits()];
         assert_eq!(*self.expected.get_or_insert(bits), bits);
@@ -307,9 +310,9 @@ fn measured_wave() -> Result<(), Error> {
     let width = width.parse::<usize>()?;
     let repetition = repetition.parse::<usize>()?;
     assert!(
-        matches!(*mode, "serial" | "burst" | "round")
-            && matches!(width, 1 | 2 | 16)
-            && (1..=5).contains(&repetition)
+        matches!(*mode, "serial" | "burst" | "round") &&
+            matches!(width, 1 | 2 | 16) &&
+            (1..=5).contains(&repetition)
     );
     let setup = Instant::now();
     let projections = (0..width)

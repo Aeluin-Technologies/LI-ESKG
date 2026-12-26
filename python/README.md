@@ -246,7 +246,9 @@ rows = tuple(
 lane = LocalCollective(rows, "model-1", (0.0,) * 6, 1)
 try:
     operation = lane.submit_batch(1, rows)
-    probabilities = lane.await_result(operation, 3000)  # approximately [0.6, 0.2]
+    probabilities = lane.await_result(
+        operation, 3000
+    )  # approximately [0.6, 0.2]
 finally:
     lane.close()
 ```

@@ -1,18 +1,21 @@
 //! Single-owner in-memory fixture for the native bounded lane.
 pub(crate) mod collective;
 
-use crate::errors::{
-    QueueFullError, ResolutionError, ResolverClosedError, value_error,
-};
-use li_core::{
-    Probability,
-    scoped::{Generation, Issuer, Kind, Ref},
-};
+use std::num::NonZeroU64;
+use std::time::Duration;
+
+use li_core::Probability;
+use li_core::scoped::{Generation, Issuer, Kind, Ref};
 use li_runtime::sealed::{
     Capabilities, Failure, Fence, Lane, Operation, Reply, SealedBatch, Status,
 };
-use pyo3::{exceptions::PyTimeoutError, prelude::*, types::PyList};
-use std::{num::NonZeroU64, time::Duration};
+use pyo3::exceptions::PyTimeoutError;
+use pyo3::prelude::*;
+use pyo3::types::PyList;
+
+use crate::errors::{
+    QueueFullError, ResolutionError, ResolverClosedError, value_error,
+};
 
 fn error(f: Failure) -> PyErr {
     match f {
@@ -54,10 +57,12 @@ impl LocalOccurrence {
     fn installation(&self) -> &str {
         self.record.issuer().parts().1
     }
+
     #[getter]
     fn key(&self) -> &str {
         self.record.key()
     }
+
     #[getter]
     fn revision(&self) -> &str {
         self.record.revision()

@@ -73,9 +73,9 @@ impl DefinitionPin {
 
     /// Reject mismatched tenants, reference kinds and malformed tokens.
     pub fn new(fields: DefinitionFields<'_>) -> Result<Self, ScopeError> {
-        if fields.source.kind() != Kind::Definition
-            || fields.evidence.kind() != Kind::Payload
-            || fields.source.tenant() != fields.evidence.tenant()
+        if fields.source.kind() != Kind::Definition ||
+            fields.evidence.kind() != Kind::Payload ||
+            fields.source.tenant() != fields.evidence.tenant()
         {
             return Err(ScopeError);
         }
@@ -106,10 +106,10 @@ impl Generation {
         minimum: &str,
         supported: u64,
     ) -> Result<Self, ScopeError> {
-        if self.definition.is_some()
-            || self.scope.tenant() != pin.source.tenant()
-            || pin.profile.as_ref() != minimum
-            || pin.required & !supported != 0
+        if self.definition.is_some() ||
+            self.scope.tenant() != pin.source.tenant() ||
+            pin.profile.as_ref() != minimum ||
+            pin.required & !supported != 0
         {
             return Err(ScopeError);
         }

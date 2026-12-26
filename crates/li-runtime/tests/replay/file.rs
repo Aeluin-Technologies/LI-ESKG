@@ -1,11 +1,13 @@
 //! Exercise the real acceptance log using an independent in-memory anchor.
 
-use super::super::*;
+use std::sync::{Arc, Mutex};
+
 use li_runtime::sealed::collective::{JournalAccess, JournalFence};
 use li_storage::ledger::frame::{
     Anchor, AnchorStore, FileJournal, FrameError, Limits as FileLimits,
 };
-use std::sync::{Arc, Mutex};
+
+use super::super::*;
 
 #[derive(Clone)]
 struct Head(Arc<Mutex<Anchor>>);
@@ -17,6 +19,7 @@ impl AnchorStore for Head {
         }
         Ok(current.clone())
     }
+
     fn advance(
         &mut self,
         expected: &Anchor,

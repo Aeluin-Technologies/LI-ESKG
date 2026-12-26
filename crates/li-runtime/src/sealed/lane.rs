@@ -1,15 +1,15 @@
 //! Dedicated FIFO worker and fixed outstanding reservations per private view.
 
 mod checks;
-use super::{Failure, Generation, Probability, Reply, SealedBatch};
-use checks::Disposition;
-use crossbeam_channel::{Sender, bounded};
-use std::sync::{
-    Arc, Condvar, Mutex, Weak,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
+
+use checks::Disposition;
+use crossbeam_channel::{Sender, bounded};
+
+use super::{Failure, Generation, Probability, Reply, SealedBatch};
 
 /// Trusted host boundary. Check live access to every referenced record and
 /// independently approved definition, including profile and archive pins.
@@ -42,6 +42,7 @@ impl Cancellation {
     pub fn requested(&self) -> bool {
         self.0.load(Ordering::Acquire)
     }
+
     fn request(&self) {
         self.0.store(true, Ordering::Release);
     }
@@ -175,13 +176,14 @@ impl<G: Fence> Lane<G> {
                         healthy = false;
                         Err(Failure::Provider)
                     });
-                    if let Ok(mut state) = active.lock()
-                        && let Ok(mut slot) = job.slot.lock()
+                    if let Ok(mut state) = active.lock() &&
+                        let Ok(mut slot) = job.slot.lock()
                     {
-                        // A denied operation is terminal even after reauthorization.
-                        // Retain its credit until the provider has settled.
-                        if slot.outcome == Err(Failure::Denied)
-                            || result == Err(Failure::Denied)
+                        // A denied operation is terminal even after
+                        // reauthorization. Retain its
+                        // credit until the provider has settled.
+                        if slot.outcome == Err(Failure::Denied) ||
+                            result == Err(Failure::Denied)
                         {
                             slot.outcome = Err(Failure::Denied);
                             state
@@ -276,8 +278,8 @@ impl<G: Fence> Lane<G> {
             .iter()
             .position(|other| Arc::ptr_eq(other, &job))
             .ok_or(Failure::Denied)?;
-        if job.slot.lock().map_err(|_| Failure::Closed)?.outcome
-            == Err(Failure::Denied)
+        if job.slot.lock().map_err(|_| Failure::Closed)?.outcome ==
+            Err(Failure::Denied)
         {
             return Err(Failure::Denied);
         }

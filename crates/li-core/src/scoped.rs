@@ -7,9 +7,9 @@
 pub struct ScopeError;
 
 fn token(value: &str) -> Result<Box<str>, ScopeError> {
-    if value.len() > 256
-        || value.trim().is_empty()
-        || value.chars().any(char::is_control)
+    if value.len() > 256 ||
+        value.trim().is_empty() ||
+        value.chars().any(char::is_control)
     {
         return Err(ScopeError);
     }
@@ -26,7 +26,8 @@ pub struct Issuer {
 }
 
 impl Issuer {
-    /// Require nonblank components without control characters, up to 256 bytes.
+    /// Require nonblank components without control characters, up to 256
+    /// bytes.
     pub fn new(
         owner: &str,
         installation: &str,
@@ -111,18 +112,22 @@ impl Ref {
     pub fn tenant(&self) -> &str {
         &self.tenant
     }
+
     /// Full issuer namespace.
     pub fn issuer(&self) -> &Issuer {
         &self.issuer
     }
+
     /// Record class.
     pub fn kind(&self) -> Kind {
         self.kind
     }
+
     /// Stable local key.
     pub fn key(&self) -> &str {
         &self.key
     }
+
     /// Exact immutable revision.
     pub fn revision(&self) -> &str {
         &self.revision
@@ -141,10 +146,10 @@ pub struct Generation {
 impl Generation {
     /// Require the same tenant and resolver issuer for both private pins.
     pub fn new(scope: Ref, bundle: Ref) -> Result<Self, ScopeError> {
-        if scope.kind != Kind::Scope
-            || bundle.kind != Kind::Generation
-            || scope.tenant != bundle.tenant
-            || scope.issuer != bundle.issuer
+        if scope.kind != Kind::Scope ||
+            bundle.kind != Kind::Generation ||
+            scope.tenant != bundle.tenant ||
+            scope.issuer != bundle.issuer
         {
             return Err(ScopeError);
         }
@@ -159,6 +164,7 @@ impl Generation {
     pub fn scope(&self) -> &Ref {
         &self.scope
     }
+
     /// Exact generation record reference.
     pub fn bundle(&self) -> &Ref {
         &self.bundle

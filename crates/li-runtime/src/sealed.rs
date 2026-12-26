@@ -1,14 +1,14 @@
 //! Experimental single-owner scheduling for immutable occurrence references.
-//! Only ordered batches and one identity marginal per occurrence are supported.
-//! No external effects, shared ledger, retries or durable recovery.
+//! Only ordered batches and one identity marginal per occurrence are
+//! supported. No external effects, shared ledger, retries or durable recovery.
 
 pub mod collective;
 mod lane;
-pub use lane::{Cancellation, Fence, Lane, Operation, Status};
+use std::num::NonZeroU64;
 
+pub use lane::{Cancellation, Fence, Lane, Operation, Status};
 use li_core::Probability;
 use li_core::scoped::{Generation, Kind, Ref};
-use std::num::NonZeroU64;
 
 /// Fixed local fixture limits and semantic version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,10 +83,10 @@ impl SealedBatch {
         request: Capabilities,
     ) -> Result<Self, Failure> {
         let local = Capabilities::LOCAL;
-        if request.version != local.version
-            || request.required != local.required
-            || request.max_members == 0
-            || request.max_members > local.max_members
+        if request.version != local.version ||
+            request.required != local.required ||
+            request.max_members == 0 ||
+            request.max_members > local.max_members
         {
             return Err(Failure::Unsupported);
         }
@@ -95,10 +95,10 @@ impl SealedBatch {
         }
         let mut keys = std::collections::BTreeSet::new();
         for (pin, r) in &members {
-            if pin != &generation
-                || r.kind() != Kind::Observation
-                || r.tenant() != generation.scope().tenant()
-                || !keys.insert((r.issuer(), r.key()))
+            if pin != &generation ||
+                r.kind() != Kind::Observation ||
+                r.tenant() != generation.scope().tenant() ||
+                !keys.insert((r.issuer(), r.key()))
             {
                 return Err(Failure::Invalid);
             }
@@ -114,10 +114,12 @@ impl SealedBatch {
     pub fn generation(&self) -> &Generation {
         &self.generation
     }
+
     /// Strictly increasing private client sequence within this lane.
     pub fn operation(&self) -> NonZeroU64 {
         self.operation
     }
+
     /// Semantic order, including issuer and revision.
     pub fn members(&self) -> &[Ref] {
         &self.members
@@ -140,9 +142,9 @@ impl Reply {
         b: &SealedBatch,
         ordered: &mut Vec<Probability>,
     ) -> Result<(), Failure> {
-        if self.generation != b.generation
-            || self.operation != b.operation
-            || self.members.len() != b.members.len()
+        if self.generation != b.generation ||
+            self.operation != b.operation ||
+            self.members.len() != b.members.len()
         {
             return Err(Failure::Provider);
         }

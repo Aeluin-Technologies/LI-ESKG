@@ -1,7 +1,8 @@
 //! Stable direct audit mentions. Whole-generation approval is mandatory.
 
-use super::{Failure, Ref};
 use li_factors::admission::Model;
+
+use super::{Failure, Ref};
 
 pub(super) fn ordered(model: &Model) -> Result<Box<[Ref]>, Failure> {
     let p = model.projection();

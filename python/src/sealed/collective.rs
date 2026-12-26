@@ -1,33 +1,32 @@
-//! Private one-model, one-generation collective with no Python worker callbacks.
+//! Private one-model, one-generation collective with no Python worker
+//! callbacks.
 
-use super::{LocalOperation, error};
-use crate::errors::value_error;
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU64;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+
+use li_core::scoped::{Generation, Issuer, Kind, Ref};
 use li_core::{
     ObservationEnvelope, Probability, ProviderArtifact, ProviderId, SchemaId,
-    scoped::{Generation, Issuer, Kind, Ref},
+};
+use li_factors::admission::{
+    AdmissionError, Budget, Declaration, Domain, Emission, Gate, Occurrence,
+    Plan, Projection, ScopedProvider, Term,
 };
 use li_factors::{
     CandidateBuffer, FactorBuffer, FactorProvider, FactorTable,
     ProviderContext, ProviderError,
-    admission::{
-        AdmissionError, Budget, Declaration, Domain, Emission, Gate,
-        Occurrence, Plan, Projection, ScopedProvider, Term,
-    },
 };
+use li_runtime::sealed::collective::{Limits, SharedGate, in_memory};
 use li_runtime::sealed::{
     Capabilities, Failure, Fence, Lane, SealedBatch, Status,
-    collective::{Limits, SharedGate, in_memory},
 };
-use pyo3::{
-    prelude::*,
-    types::{PyFloat, PyTuple},
-};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    num::NonZeroU64,
-    sync::{Arc, Mutex, RwLock},
-    time::Duration,
-};
+use pyo3::prelude::*;
+use pyo3::types::{PyFloat, PyTuple};
+
+use super::{LocalOperation, error};
+use crate::errors::value_error;
 
 const ID: ProviderId = ProviderId(1);
 const ARTIFACT: ProviderArtifact = ProviderArtifact {
@@ -123,9 +122,9 @@ fn project(rows: &[LocalEvidence], revision: &str) -> PyResult<Projection> {
     let mut roots = BTreeSet::new();
     let mut keys = BTreeSet::new();
     for r in rows {
-        if r.generation != first.generation
-            || !roots.insert(r.root.key())
-            || !keys.insert((r.observation.issuer(), r.observation.key()))
+        if r.generation != first.generation ||
+            !roots.insert(r.root.key()) ||
+            !keys.insert((r.observation.issuer(), r.observation.key()))
         {
             return Err(error(Failure::Invalid));
         }
@@ -188,9 +187,11 @@ impl FactorProvider for Joint {
     fn artifact(&self) -> ProviderArtifact {
         ARTIFACT
     }
+
     fn scoped(&self) -> Option<&dyn ScopedProvider> {
         Some(self)
     }
+
     fn generate_candidates(
         &self,
         _: &[ObservationEnvelope],
@@ -202,6 +203,7 @@ impl FactorProvider for Joint {
             code: 1,
         })
     }
+
     fn emit_factors(
         &self,
         _: &[ObservationEnvelope],
@@ -224,6 +226,7 @@ impl ScopedProvider for Joint {
     ) -> Result<Vec<Ref>, AdmissionError> {
         Ok(vec![])
     }
+
     fn plan(
         &self,
         g: &Generation,
@@ -236,6 +239,7 @@ impl ScopedProvider for Joint {
             axes: domains.to_vec(),
         })
     }
+
     fn emit(&self, plan: &Plan) -> Result<Emission, AdmissionError> {
         Ok(Emission {
             plan: plan.clone(),
@@ -319,6 +323,7 @@ impl LocalCollective {
             worker: RwLock::new(Some(lane)),
         })
     }
+
     fn submit_batch(
         &self,
         operation: NonZeroU64,
@@ -350,6 +355,7 @@ impl LocalCollective {
             .map(LocalOperation)
             .map_err(error)
     }
+
     fn status(&self, op: &LocalOperation) -> PyResult<&'static str> {
         Ok(
             match self.access(|lane| lane.status(&op.0)).map_err(error)? {
@@ -359,9 +365,11 @@ impl LocalCollective {
             },
         )
     }
+
     fn cancel(&self, op: &LocalOperation) -> PyResult<()> {
         self.access(|lane| lane.cancel(&op.0)).map_err(error)
     }
+
     fn await_result(
         &self,
         py: Python<'_>,
@@ -380,12 +388,14 @@ impl LocalCollective {
             .map_err(error)?;
         Ok(result.iter().map(Probability::value).collect())
     }
+
     /// Permanently refuse new operations, status and unread output.
     fn invalidate(&self) {
         if let Ok(mut live) = self.live.0.lock() {
             *live = false;
         }
     }
+
     /// Retire before waiting for native read leases and joining the worker.
     fn close(&self, py: Python<'_>) -> PyResult<()> {
         self.invalidate();

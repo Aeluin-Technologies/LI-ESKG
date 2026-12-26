@@ -1,9 +1,10 @@
-use li_core::Probability;
-use li_core::scoped::{Generation, Issuer, Kind, Ref, ScopeError};
-use li_runtime::sealed::*;
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use li_core::Probability;
+use li_core::scoped::{Generation, Issuer, Kind, Ref, ScopeError};
+use li_runtime::sealed::*;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 

@@ -1,15 +1,15 @@
 //! Evidence acceptance adapters for one private lane.
 
-use super::{Cancellation, Failure, Fence, PrivateJournal, SealedBatch};
+use std::fs::File;
+use std::sync::{Arc, Mutex};
+
 use li_core::scoped::{Generation, Ref};
-use li_storage::ledger::{
-    acceptance::{AdmissionError, LocalJournal},
-    frame::{AnchorStore, FileJournal, FrameError, Limits},
+use li_storage::ledger::acceptance::{AdmissionError, LocalJournal};
+use li_storage::ledger::frame::{
+    AnchorStore, FileJournal, FrameError, Limits,
 };
-use std::{
-    fs::File,
-    sync::{Arc, Mutex},
-};
+
+use super::{Cancellation, Failure, Fence, PrivateJournal, SealedBatch};
 
 /// The file owner must authorize both historical reads and new appends.
 pub enum JournalAccess<'a> {
@@ -52,9 +52,9 @@ fn refused(err: AdmissionError) -> Failure {
     match err {
         AdmissionError::Capacity => Failure::Capacity,
         AdmissionError::Invalid => Failure::Denied,
-        AdmissionError::Conflict
-        | AdmissionError::Stale
-        | AdmissionError::Expired => Failure::Stale,
+        AdmissionError::Conflict |
+        AdmissionError::Stale |
+        AdmissionError::Expired => Failure::Stale,
     }
 }
 

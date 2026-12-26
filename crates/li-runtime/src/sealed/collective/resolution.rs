@@ -2,24 +2,19 @@
 //! per file. Never fall back to a different profile or rerun a retired key.
 
 mod influences;
-use std::{
-    collections::BTreeMap,
-    fs::File,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use li_core::{
-    CommitVersion, Probability, ProviderId,
-    scoped::{Generation, Ref},
-};
-use li_factors::{FactorProvider, admission::Projection};
-use li_storage::ledger::{
-    acceptance::AdmissionError,
-    frame::{
-        AnchorStore, Correction, FrameError, Limits as FileLimits, Outcome,
-        ResolutionJournal,
-    },
+use li_core::scoped::{Generation, Ref};
+use li_core::{CommitVersion, Probability, ProviderId};
+use li_factors::FactorProvider;
+use li_factors::admission::Projection;
+use li_storage::ledger::acceptance::AdmissionError;
+use li_storage::ledger::frame::{
+    AnchorStore, Correction, FrameError, Limits as FileLimits, Outcome,
+    ResolutionJournal,
 };
 
 use super::{
@@ -104,6 +99,7 @@ impl<A: AnchorStore + Send + 'static, G: ResolutionFence> Fence
     ) -> Option<T> {
         self.checked_access(b, action).ok()
     }
+
     fn checked_access<T>(
         &self,
         b: &SealedBatch,
@@ -140,15 +136,15 @@ impl<A: AnchorStore + Send + 'static, G: ResolutionFence> Fence
 fn failure(error: FrameError) -> Failure {
     match error {
         FrameError::File | FrameError::Untrusted => Failure::UnknownCommit,
-        FrameError::Admission(AdmissionError::Capacity)
-        | FrameError::Limit => Failure::Capacity,
+        FrameError::Admission(AdmissionError::Capacity) |
+        FrameError::Limit => Failure::Capacity,
         FrameError::Admission(
-            AdmissionError::Conflict
-            | AdmissionError::Stale
-            | AdmissionError::Expired,
+            AdmissionError::Conflict |
+            AdmissionError::Stale |
+            AdmissionError::Expired,
         ) => Failure::Stale,
-        FrameError::Admission(AdmissionError::Invalid)
-        | FrameError::Invalid => Failure::Denied,
+        FrameError::Admission(AdmissionError::Invalid) |
+        FrameError::Invalid => Failure::Denied,
     }
 }
 
@@ -175,9 +171,9 @@ impl<A: AnchorStore + Send + 'static, G: ResolutionFence>
         let generation = projection.generation.clone();
         let log = gate
             .with_history(Access::Recover(&projection), || {
-                if providers.keys().ne(projection.providers.keys())
-                    || limits.work == 0
-                    || !(1..=64).contains(&limits.slots)
+                if providers.keys().ne(projection.providers.keys()) ||
+                    limits.work == 0 ||
+                    !(1..=64).contains(&limits.slots)
                 {
                     return Err(Failure::Invalid);
                 }
@@ -229,7 +225,8 @@ impl<A: AnchorStore + Send + 'static, G: ResolutionFence>
     }
 
     /// If ordered before publication, leave an accepted operation unresolved.
-    /// Later cancellation suppresses unread delivery without rewriting history.
+    /// Later cancellation suppresses unread delivery without rewriting
+    /// history.
     pub fn cancel(&self, op: &Operation) -> Result<(), Failure> {
         self.lane.cancel(op)
     }
@@ -334,8 +331,8 @@ impl<A: AnchorStore + Send + 'static, G: ResolutionFence>
                 return Ok(None);
             };
             let outcome = &revision.outcome;
-            if outcome.correction.is_some()
-                || outcome.members.iter().map(|(r, _)| r).ne(b.members())
+            if outcome.correction.is_some() ||
+                outcome.members.iter().map(|(r, _)| r).ne(b.members())
             {
                 return Err(Failure::Stale);
             }
