@@ -161,12 +161,15 @@ def oracle(data: Population, train: Population) -> None:
     )
 
 
-def gibbs(energy: F, theta: float, d: float, seed: int, *, warm: int, keep: int) -> F:
+def gibbs(
+    energy: F, theta: float, d: float, seed: int, *, warm: int, keep: int
+) -> tuple[F, F]:
     """Single-site random scan with Rao-Blackwellized pair estimates."""
     n = len(energy)
     z = np.arange(n)
     rng = np.random.default_rng(seed)
     sums = np.zeros_like(energy)
+    failures = np.zeros_like(energy)
     for sweep in range(warm + keep):
         for j in rng.permutation(n):
             old = z[j]
@@ -182,8 +185,21 @@ def gibbs(energy: F, theta: float, d: float, seed: int, *, warm: int, keep: int)
             probs /= probs.sum()
             if sweep >= warm:
                 sums[j] += probs[z]
-            z[j] = np.searchsorted(probs.cumsum(), rng.random()).clip(max=n - 1)
-    return ((sums + sums.T) / (2 * keep))[np.triu_indices(n, 1)]
+                # Sum both tails independently. A large mass may round to one.
+                other = np.zeros_like(probs)
+                other[1:] = np.cumsum(probs[:-1])
+                other[:-1] += np.cumsum(probs[:0:-1])[::-1]
+                failures[j] += other[z]
+            cumulative = probs.cumsum()
+            z[j] = np.searchsorted(
+                cumulative, rng.random() * cumulative[-1], side="right"
+            )
+    tri = np.triu_indices(n, 1)
+    yes = (sums + sums.T)[tri]
+    no = (failures + failures.T)[tri]
+    total = yes + no
+    np.testing.assert_allclose(total, 2 * keep, atol=1e-10, rtol=0)
+    return yes / total, no / total
 
 
 def full(data: Population, train: Population) -> None:
@@ -207,12 +223,13 @@ def full(data: Population, train: Population) -> None:
         e = np.zeros((4, 4))
         e[l, r] = [6, 0, -1, 1, 1, 7]
         law = prior(tiny, base, d) * np.exp(links @ e[l, r])
-        check = gibbs(e + e.T, theta, d, 7861, warm=50, keep=3000)
+        check, _ = gibbs(e + e.T, theta, d, 7861, warm=50, keep=3000)
         error = float(abs(check - law @ links / law.sum()).max())
         if error > 0.04:
             raise ValueError("small oracle")
         runs = [gibbs(logbf, theta, d, s, warm=40, keep=120) for s in (307, 1741)]
-        diff = abs(runs[0] - runs[1])
+        diff = abs(runs[0][0] - runs[1][0])
+        p, q = np.mean(runs, axis=0)
         print(
             json.dumps(
                 {
@@ -221,7 +238,8 @@ def full(data: Population, train: Population) -> None:
                     "oracle_error": error,
                     "chain_max": float(diff.max()),
                     "chain_positive_mae": float(diff[y].mean()),
-                    "estimate": report((runs[0] + runs[1]) / 2, y, entity, base),
+                    "rounded_one": int((p == 1).sum()),
+                    "estimate": report(p, y, entity, base, complement=q),
                 },
                 allow_nan=False,
             ),

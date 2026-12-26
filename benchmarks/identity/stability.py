@@ -44,12 +44,18 @@ def ranking(p: F, y: B) -> float:
     return float(np.sum(np.diff(np.r_[0, tp]) * tp / (ends + 1)) / tp[-1])
 
 
-def scores(p: F, y: B) -> dict[str, float]:
-    if len(p) != len(y) or not np.all((0 < p) & (p < 1)) or not y.any():
+def scores(p: F, y: B, complement: F | None = None) -> dict[str, float]:
+    q = 1 - p if complement is None else complement
+    np.testing.assert_allclose(p + q, 1.0, rtol=0, atol=1e-14)
+    if (
+        len(p) != len(y)
+        or not np.all((0 < p) & (0 < q) & (p <= 1) & (q <= 1))
+        or not y.any()
+    ):
         raise ValueError("support")
     return {
-        "brier": float(np.mean((p - y) ** 2)),
-        "logloss": float(-np.mean(np.where(y, np.log(p), np.log1p(-p)))),
+        "brier": float(np.mean(np.where(y, q, p) ** 2)),
+        "logloss": float(-np.mean(np.where(y, np.log(p), np.log(q)))),
         "pr_auc_step": ranking(p, y),
     }
 
@@ -59,16 +65,19 @@ def bootstrap_weights(entity: I, counts: I) -> I:
     return counts[entity[a]] * np.where(entity[a] == entity[b], 1, counts[entity[b]])
 
 
-def intervals(p: F, y: B, entity: I, base: float) -> dict[str, object]:
+def intervals(
+    p: F, y: B, entity: I, base: float, complement: F | None = None
+) -> dict[str, object]:
     """Paired entity bootstrap with fixed predictions and fitted parameters."""
     rng = np.random.default_rng(413181)
     n = int(entity.max()) + 1
     a, b = np.triu_indices(len(entity), 1)
     u, v = entity[a], entity[b]
+    q = 1 - p if complement is None else complement
     x = np.stack(
         (
-            (p - y) ** 2,
-            -np.where(y, np.log(p), np.log1p(-p)),
+            np.where(y, q, p) ** 2,
+            -np.where(y, np.log(p), np.log(q)),
             (base - y) ** 2,
             -np.where(y, math.log(base), math.log1p(-base)),
         )
@@ -94,11 +103,13 @@ def intervals(p: F, y: B, entity: I, base: float) -> dict[str, object]:
     }
 
 
-def report(p: F, y: B, entity: I, base: float) -> dict[str, object]:
+def report(
+    p: F, y: B, entity: I, base: float, *, complement: F | None = None
+) -> dict[str, object]:
     cuts = [0, 0.0001, 0.001, 0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99, 1]
     bins = []
     for lo, hi in itertools.pairwise(cuts):
-        select = (p >= lo) & (p < hi)
+        select = (p >= lo) & ((p < hi) | ((hi == 1) & (p == 1)))
         if select.any():
             bins.append(
                 [
@@ -123,8 +134,8 @@ def report(p: F, y: B, entity: I, base: float) -> dict[str, object]:
             ]
         )
     return {
-        **scores(p, y),
-        **intervals(p, y, entity, base),
+        **scores(p, y, complement),
+        **intervals(p, y, entity, base, complement),
         "reliability": bins,
         "risk": risk,
     }
