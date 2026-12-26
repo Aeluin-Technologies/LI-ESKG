@@ -15,6 +15,7 @@ const MAX_BYTES: usize = super::store::MAX_EVENT + 128;
 /// An immutable reference to a single ordered sequence. Always resolve the
 /// trusted instance from the host, never from untrusted block metadata.
 pub struct Manifest {
+    width: usize,
     bytes: usize,
     digest: blake3::Hash,
     blocks: Vec<blake3::Hash>,
@@ -26,15 +27,24 @@ impl Manifest {
     /// # Errors
     /// Refuses empty, oversized and unaffordable manifests.
     pub fn seal(archive: &[u8]) -> Result<Self, Error> {
-        if !(1..=MAX_BYTES).contains(&archive.len()) {
+        Self::bounded(archive, BLOCK_BYTES, MAX_BYTES)
+    }
+
+    pub(in crate::ledger) fn bounded(
+        archive: &[u8],
+        width: usize,
+        maximum: usize,
+    ) -> Result<Self, Error> {
+        if width == 0 || !(1..=maximum).contains(&archive.len()) {
             return Err(Error::Limit);
         }
         let mut blocks = Vec::new();
         blocks
-            .try_reserve_exact(archive.len().div_ceil(BLOCK_BYTES))
+            .try_reserve_exact(archive.len().div_ceil(width))
             .map_err(|_| Error::Limit)?;
-        blocks.extend(archive.chunks(BLOCK_BYTES).map(blake3::hash));
+        blocks.extend(archive.chunks(width).map(blake3::hash));
         Ok(Self {
+            width,
             bytes: archive.len(),
             digest: blake3::hash(archive),
             blocks,
@@ -73,7 +83,7 @@ impl Manifest {
             .map_err(|_| Error::Limit)?;
         for expected in &self.blocks {
             let part = blocks.next().ok_or(Error::Invalid)?;
-            if part.len() != (self.bytes - bytes.len()).min(BLOCK_BYTES) ||
+            if part.len() != (self.bytes - bytes.len()).min(self.width) ||
                 blake3::hash(part) != *expected
             {
                 return Err(Error::Invalid);

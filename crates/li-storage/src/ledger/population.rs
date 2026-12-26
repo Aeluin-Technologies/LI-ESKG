@@ -6,6 +6,7 @@
 //! KV reads must enforce these limits at the storage boundary too.
 #![deny(missing_docs)]
 
+pub mod handoff;
 mod model;
 mod store;
 
