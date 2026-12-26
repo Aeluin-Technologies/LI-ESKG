@@ -344,3 +344,57 @@ fn ambiguous_receipt_cannot_be_redispatched_from_a_stale_outbox() -> TestResult
     );
     Ok(())
 }
+
+#[test]
+fn issuance_matches_full_history_across_sparse_reversal_schedules()
+-> TestResult {
+    // Every nonzero stride permutes the 31 residues. The independent oracle
+    // stores every issued key, regardless of outbox or transaction status.
+    for stride in 1_u64..31 {
+        let mut ledger = resolved()?;
+        let mut history = std::collections::BTreeSet::from([3]);
+        let mut transaction = 3;
+        for position in 0..31 {
+            let effect = 4 + (position * stride) % 31;
+            let issued = transaction;
+            let original =
+                envelope(issued, issued - 1, vec![enqueue(effect)])?;
+            ledger.commit_envelope(original.clone())?;
+            history.insert(effect);
+            transaction += 1;
+            let revert = (position + stride) % 3 != 0;
+            if revert {
+                ledger.commit_envelope(envelope(
+                    transaction,
+                    transaction - 1,
+                    vec![ResolutionCommand::Revert {
+                        transaction: TransactionId(issued),
+                        mode: RevertMode::Strict,
+                    }],
+                )?)?;
+                transaction += 1;
+            }
+            ledger = Ledger::open(ledger.into_backend())?;
+            assert_eq!(
+                history.last().copied(),
+                Some(ledger.high_watermarks().materialization)
+            );
+            assert!(ledger.commit_envelope(original)?.replayed);
+            assert_eq!(
+                ledger.materialization(MaterializationId(effect)).is_none(),
+                revert
+            );
+            assert_eq!(
+                ledger.commit_envelope(envelope(
+                    transaction,
+                    transaction - 1,
+                    vec![enqueue(effect)]
+                )?),
+                Err(LedgerError::DuplicateMaterialization(MaterializationId(
+                    effect
+                )))
+            );
+        }
+    }
+    Ok(())
+}
