@@ -49,7 +49,11 @@ if [[ "$1" == workspace ]]; then
 fi
 uv sync --project providers/splink --python 3.13 --locked --no-dev --no-install-project --no-build
 export PYO3_PYTHON="$UV_PROJECT_ENVIRONMENT/bin/python"
-cargo build --locked -p licorne --features pyo3/extension-module
+if [[ "$1" == population ]]; then
+    cargo --config 'profile.dev.package.li-inference.opt-level=3' build --locked -p licorne --features pyo3/extension-module
+else
+    cargo build --locked -p licorne --features pyo3/extension-module
+fi
 ln -s "$CARGO_TARGET_DIR/debug/liblicorne.so" "$TEST_TMPDIR/bin/licorne.so"
 export PYTHONPATH="$PWD/providers/splink/src:$TEST_TMPDIR/bin"
 export PYTHONDONTWRITEBYTECODE=1
@@ -89,6 +93,13 @@ if [[ "$1" == stability || "$1" == exchangeable || "$1" == temperature || "$1" =
     "$PYO3_PYTHON" -B -m unittest discover -s benchmarks/identity -p test_stability.py
     export PYTHONPATH="$PWD/providers/splink/integration:$PYTHONPATH"
     exec "$PYO3_PYTHON" -B "benchmarks/identity/$1.py"
+fi
+if [[ "$1" == population ]]; then
+    export OPENBLAS_NUM_THREADS=1
+    export PYTHONPATH="$PWD/benchmarks/li-d1:$PWD/providers/splink/integration:$PYTHONPATH"
+    uv pip install --python "$PYO3_PYTHON" --no-build numpy==2.3.5
+    "$PYO3_PYTHON" -B -m unittest discover -s benchmarks/identity -p 'test_population*.py'
+    exec "$PYO3_PYTHON" -B benchmarks/identity/population.py
 fi
 if [[ "$1" == population_candidates ]]; then
     export PYTHONPATH="$PWD/benchmarks/li-d1:$PYTHONPATH"
