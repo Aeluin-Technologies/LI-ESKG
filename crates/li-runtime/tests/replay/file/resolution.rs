@@ -179,3 +179,109 @@ fn lost_resolution_ack_requires_recovery_before_releasing_answer()
     assert_eq!(f.sequence()?, 2);
     Ok(())
 }
+
+use li_runtime::sealed::Status;
+use li_storage::ledger::frame::Correction;
+
+#[test]
+fn administrative_successor_retires_unread_result_and_preserves_history()
+-> Result<(), Error> {
+    let f = Fixture::new()?;
+    let p = &f.projection;
+    let lane = f.open(Pair::default())?;
+    let op = lane.submit_batch(batch(p, 1)?)?;
+    let start = std::time::Instant::now();
+    while lane.status(&op)? != Status::Ready {
+        assert!(start.elapsed() < WAIT);
+        std::thread::yield_now();
+    }
+    let link = Correction {
+        predecessor: f.op("1")?,
+        basis: pin(Kind::Payload, "review", "1")?,
+    };
+    let next = batch(p, 2)?;
+    f.deny(true)?;
+    assert_eq!(lane.correct(&next, &link), Err(Failure::Denied));
+    assert_eq!(f.sequence()?, 2);
+    f.deny(false)?;
+    assert_eq!(lane.correct(&next, &link)?, CommitVersion::new(4));
+    assert_eq!(lane.await_result(&op, WAIT), Err(Failure::Denied));
+    drop(lane);
+    let reopened = f.open(Pair {
+        unsupported: true,
+        ..Pair::default()
+    })?;
+    assert_eq!(reopened.correct(&next, &link)?, CommitVersion::new(4));
+    assert!(matches!(
+        reopened.submit_batch(batch(p, 1)?),
+        Err(Failure::Denied)
+    ));
+    let old = reopened
+        .as_of(&link.predecessor, CommitVersion::new(3))?
+        .ok_or("lost predecessor")?;
+    assert!(
+        reopened
+            .as_of(&link.predecessor, CommitVersion::new(4))?
+            .is_none()
+    );
+    let corrected = reopened
+        .as_of(&f.op("2")?, CommitVersion::new(4))?
+        .ok_or("missing successor")?;
+    assert_eq!(old.members, corrected.members);
+    assert_eq!(old.influences, corrected.influences);
+    assert_eq!(
+        reopened.direct_mentions(&link.basis)?,
+        [CommitVersion::new(3), CommitVersion::new(4)]
+    );
+    assert_eq!(f.sequence()?, 4);
+    Ok(())
+}
+
+#[test]
+fn cancel_during_emission_retains_acceptance_then_resumes_once()
+-> Result<(), Error> {
+    let f = Fixture::new()?;
+    let (tx, entered) = mpsc::sync_channel(1);
+    let (resume, rx) = mpsc::sync_channel(1);
+    let lane = f.open(Pair {
+        block: Some((tx, Mutex::new(rx))),
+        ..Pair::default()
+    })?;
+    let op = lane.submit_batch(batch(&f.projection, 1)?)?;
+    entered.recv_timeout(WAIT)?;
+    lane.cancel(&op)?;
+    resume.send(())?;
+    assert_eq!(lane.await_result(&op, WAIT), Err(Failure::Cancelled));
+    drop(lane);
+    assert_eq!(f.sequence()?, 1);
+    let lane = f.open(Pair::default())?;
+    let op = lane.submit_batch(batch(&f.projection, 1)?)?;
+    assert_eq!(lane.await_result(&op, WAIT)?.len(), 2);
+    assert_eq!(f.sequence()?, 2);
+    let next = lane.submit_batch(batch(&f.projection, 2)?)?;
+    assert_eq!(lane.await_result(&next, WAIT)?.len(), 2);
+    assert_eq!(f.sequence()?, 4);
+    Ok(())
+}
+
+struct RevokePublication;
+impl ResolutionFence for RevokePublication {
+    fn with_history<T>(
+        &self,
+        access: Access<'_>,
+        action: impl FnOnce() -> T,
+    ) -> Option<T> {
+        (!matches!(access, Access::Publish(..))).then(action)
+    }
+}
+#[test]
+fn revocation_at_publish_never_installs_a_resolution() -> Result<(), Error> {
+    let f = Fixture::new()?;
+    let lane =
+        f.open_as(Pair::default(), f.head.clone(), RevokePublication)?;
+    let op = lane.submit_batch(batch(&f.projection, 1)?)?;
+    assert_eq!(lane.await_result(&op, WAIT), Err(Failure::Denied));
+    assert_eq!(f.sequence()?, 1);
+    assert!(lane.as_of(&f.op("1")?, CommitVersion::new(1))?.is_none());
+    Ok(())
+}
