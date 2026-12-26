@@ -848,6 +848,7 @@ dependencies = [
  "li-storage",
  "li-workspace",
  "smallvec",
+ "tempfile",
  "thiserror",
  "tracing",
 ]

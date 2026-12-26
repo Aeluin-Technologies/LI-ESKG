@@ -19,3 +19,26 @@ fn occurrence_identity_includes_issuer_and_tenant() -> Result<(), ScopeError> {
     }
     Ok(())
 }
+
+#[test]
+fn all_approval_fields_round_trip_independently() -> Result<(), ScopeError> {
+    use li_core::scoped::{DefinitionFields, DefinitionPin};
+    let issuer = Issuer::new("o", "i", "w", "c")?;
+    let pin = DefinitionPin::new(DefinitionFields {
+        source: Ref::new("t", issuer.clone(), Kind::Definition, "src", "1")?,
+        namespace: "n",
+        ontology: "ontology",
+        version: "v",
+        symbol_kind: "type",
+        symbol_key: "s",
+        generation: "g",
+        deployment: "d",
+        profile: "strict",
+        archive: [3; 32],
+        compiled: [5; 32],
+        required: 17,
+        evidence: Ref::new("t", issuer, Kind::Payload, "evidence", "2")?,
+    })?;
+    assert_eq!(DefinitionPin::new(pin.fields())?, pin);
+    Ok(())
+}
