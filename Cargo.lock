@@ -848,6 +848,7 @@ dependencies = [
  "li-storage",
  "li-workspace",
  "smallvec",
+ "tempfile",
  "thiserror",
  "tracing",
 ]
@@ -856,6 +857,7 @@ dependencies = [
 name = "li-storage"
 version = "0.2.0"
 dependencies = [
+ "blake3",
  "bytes",
  "hashbrown 0.17.1",
  "li-core",
