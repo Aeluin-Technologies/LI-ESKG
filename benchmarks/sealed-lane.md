@@ -74,3 +74,36 @@ delivery and leaves accepted evidence intact. The journal stores no solver
 result or cancellation decision. Process crash recovery, authenticated
 durable framing, effect reconciliation and an integrated host adapter
 remain outside this local profile.
+
+## File recovery for accepted evidence
+
+The follow-up integrates the D1 preflight at `9809327` and the D2
+generation-bound journal at `4bcb24a`. The real-file tests first failed on
+absent journal interfaces and bound recovery. The lineage regression
+initially admitted a projection with missing innovation ownership.
+The lane now verifies projection structure, roster metadata and provider
+capability before accepting evidence. A valid marker still makes no claim
+about provider responses, inference success or effect settlement.
+
+The host must authorize the whole file before supplying a dedicated private
+descriptor, provision an independent authenticated anchor and ensure an
+exclusive writer. JournalFence orders live access with recovery and every
+append or retry, including sync and anchor advancement. An observed
+revocation permanently retires the operation. The host must also advance
+the authorized generation on a revoke/regrant between checks. File or
+anchor uncertainty during acceptance requires reconciliation. Never retry
+blindly or downgrade to an unbound profile.
+
+The cancellation fixture waits for provider emission after file sync and
+anchor advancement. It cancels, drops the worker and file, rejects denied
+recovery without changing the anchor and reopens twice. Both recomputations
+produce identical probability bits with a single marker and unchanged file
+bytes. A superseded writer cannot emit. A separate definition-bound fixture
+refuses a changed deployment, an unbound open and denied recovery, then
+reproduces the original probabilities under the trusted approval.
+
+These tests use real temporary files and a separate in-memory anchor
+fixture. They cover clean close and reopen in the same process. They do
+not qualify power loss, a durable external authority, filesystem security,
+distributed recovery, durable solver decisions or host effects. The
+original resolver and Python defaults remain unchanged.
