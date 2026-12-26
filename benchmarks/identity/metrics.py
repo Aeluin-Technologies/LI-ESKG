@@ -1,12 +1,114 @@
 """Exact bounded cluster evaluation. Labels never enter retrieval or inference."""
 
+import json
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from itertools import combinations
 
 type Cluster = frozenset[int]
 type Score = tuple[float | None, float | None, float | None]
+type Potentials = dict[tuple[int, int], float]
+
+
+def potentials(exchange: str, size: int) -> Potentials:
+    """Read the actual scored union from the local resolver's journal export."""
+    data: object = json.loads(exchange)
+    match data:
+        case {
+            "proposal": {
+                "status": "Exact",
+                "omitted_mass_bound": 0,
+                "candidates": list(edges),
+                "basis": {"scores": list(scores)},
+            }
+        }:
+            pass
+        case _:
+            raise ValueError("missing exact journal")
+    values: Potentials = {}
+    for row in scores:
+        match row:
+            case {
+                "left": int(i),
+                "right": int(j),
+                "log_potential": float(v),
+            } if (
+                type(i) is int
+                and type(j) is int
+                and 0 <= i < j < size
+                and math.isfinite(v)
+            ):
+                values[i, j] = v
+            case _:
+                raise ValueError("invalid journal score")
+    expected = [list(pair) for pair in sorted(values)]
+    if len(values) != len(scores) or edges != expected:
+        raise ValueError("inconsistent candidate union")
+    return values
+
+
+class MapAudit:
+    """Count first-MAP links also present in every exactly tied maximum."""
+
+    def __init__(self) -> None:
+        self.counts: Counter[str] = Counter()
+        self.forced = [0] * 4
+        self.optional = [0] * 4
+
+    def add(
+        self,
+        truth: Sequence[int],
+        law: Sequence[tuple[list[int], float]],
+        scores: Potentials,
+    ) -> None:
+        """Use original native probabilities, without rounding or rescoring."""
+        first, mass = law[0]
+        maxima = [labels for labels, p in law if p == mass]
+        c = self.counts
+        c["tied_cohorts"] += len(maxima) > 1
+        c["candidates"] += len(scores)
+        for i, j in combinations(range(len(truth)), 2):
+            same = truth[i] == truth[j]
+            value = scores.get((i, j))
+            c["local_positive"] += same
+            c["candidate_positive"] += same and value is not None
+            if first[i] != first[j]:
+                continue
+            forced = all(row[i] == row[j] for row in maxima)
+            if same:
+                c["forced_tp"] += forced
+                c["candidate_tp"] += value is not None
+                c["induced_tp"] += value is None
+            else:
+                bins = self.forced if forced else self.optional
+                if value is None:
+                    bins[3] += 1
+                elif value == 0:
+                    bins[2] += 1
+                else:
+                    bins[0 if value > 0 else 1] += 1
+
+    def report(self, positives: int) -> dict[str, object]:
+        """Return aggregate diagnostics only, with null for undefined recall."""
+        c = self.counts
+        local, hits = c["local_positive"], c["candidate_positive"]
+        if not 0 <= hits <= local <= positives:
+            raise ValueError("inconsistent denominators")
+        return {
+            "tied_cohorts": c["tied_cohorts"],
+            "candidates": c["candidates"],
+            "local_positive": local,
+            "candidate_positive": hits,
+            "candidate_recall": hits / positives if positives else None,
+            "within_cohort_recall": hits / local if local else None,
+            "candidate_tp": c["candidate_tp"],
+            "conditional_recall": c["candidate_tp"] / hits if hits else None,
+            "induced_tp": c["induced_tp"],
+            "forced_tp": c["forced_tp"],
+            "forced_fp": self.forced.copy(),
+            "optional_fp": self.optional.copy(),
+        }
 
 
 def align(weights: list[list[float]]) -> float:

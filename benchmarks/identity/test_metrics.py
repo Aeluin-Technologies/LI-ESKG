@@ -5,10 +5,45 @@ import random
 import unittest
 from itertools import permutations
 
-from metrics import align, quality
+from metrics import MapAudit, align, potentials, quality
 
 
 class Measures(unittest.TestCase):
+    def test_journal_requires_complete_direct_scores(self) -> None:
+        raw = (
+            '{"proposal":{"status":"Exact","omitted_mass_bound":0.0,'
+            '"candidates":[[0,1]],"basis":{"scores":['
+            '{"left":0,"right":1,"log_potential":0.0}]}}}'
+        )
+        self.assertEqual(potentials(raw, 2), {(0, 1): 0.0})
+        with self.assertRaises(ValueError):
+            potentials(raw.replace("[[0,1]]", "[]"), 2)
+
+    def test_exact_ties_and_indirect_links(self) -> None:
+        audit = MapAudit()
+        law = [
+            ([0, 0, 0, 0], 0.375),
+            ([0, 0, 1, 0], 0.375),
+            ([0, 1, 2, 3], 0.25),
+        ]
+        audit.add([0, 1, 0, 1], law, {(0, 1): 1, (1, 3): 1, (1, 2): -1, (2, 3): 1})
+        report = audit.report(4)
+        self.assertEqual(report["candidate_recall"], 0.25)
+        self.assertEqual(report["within_cohort_recall"], 0.5)
+        self.assertEqual(report["conditional_recall"], 1.0)
+        self.assertEqual(report["induced_tp"], 1)
+        self.assertEqual(report["forced_tp"], 1)
+        self.assertEqual(report["forced_fp"], [1, 0, 0, 1])
+        self.assertEqual(report["optional_fp"], [1, 1, 0, 0])
+
+    def test_one_ulp_is_not_a_tie(self) -> None:
+        audit = MapAudit()
+        law = [([0, 0], 0.5), ([0, 1], math.nextafter(0.5, 0.0))]
+        audit.add([0, 1], law, {})
+        self.assertEqual(audit.report(0)["forced_fp"], [0, 0, 0, 1])
+        self.assertIsNone(audit.report(0)["conditional_recall"])
+        self.assertIsNone(audit.report(0)["candidate_recall"])
+
     def test_permutation_and_singletons(self) -> None:
         for truth in [(1, 2, 3), (1, 1, 1), (3, 3, 7, 9, 9)]:
             actual = quality(truth, tuple(17 - v for v in truth))

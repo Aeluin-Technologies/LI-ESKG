@@ -174,7 +174,6 @@ The separate `predict_panel` entry point is limited to 512 records and
 [ordered panel experiment](../../docs/v2/Identity-Qualification.md) on
 public or generated records. The private journal still requires the
 256-row union profile.
-||||||| 1e8d143
 
 ## Joint energy on a fixed roster
 

@@ -15,7 +15,7 @@ from time import perf_counter_ns
 from cohorts import diffuse, profile, schedule, words
 from li_splink import Field, Record, Reference, Scope
 from li_splink.bridge import Plan, Session, Strategy, resolve
-from metrics import quality, reference
+from metrics import MapAudit, potentials, quality, reference
 from retrieval import Population, Row, encode, procurement, synthetic
 from retrieval_v2 import FieldSchema, retrieve, synthetic_holdout
 from retrieval_v3 import restaurant
@@ -25,7 +25,9 @@ from test_bridge import example
 def references(source: tuple[Row, ...]) -> tuple[Reference, ...]:
     return tuple(
         Reference(
-            i + 1, 1, sha256(json.dumps((r.name, r.code, r.context)).encode()).digest()
+            i + 1,
+            1,
+            sha256(json.dumps((r.name, r.code, r.context)).encode()).digest(),
         )
         for i, r in enumerate(source)
     )
@@ -94,6 +96,7 @@ def evaluate(data: Population, *, packed: bool = False) -> dict[str, object]:
     n = len(data.rows)
     proposed = [-1] * n
     truth = reference(n, data.truth)
+    audit = MapAudit()
     latency: list[float] = []
     actions: list[tuple[float, bool]] = []
     sq = loss = 0.0
@@ -127,6 +130,11 @@ def evaluate(data: Population, *, packed: bool = False) -> dict[str, object]:
         ):
             raise ValueError("missing exact law")
         assignment, mass = result.partitions[0]
+        audit.add(
+            [truth[i] for i in ids],
+            result.partitions,
+            potentials(result.exchange, len(ids)),
+        )
         for idx, block in zip(ids, assignment, strict=True):
             proposed[idx] = g * 6 + block
         error = False
@@ -176,6 +184,7 @@ def evaluate(data: Population, *, packed: bool = False) -> dict[str, object]:
         "cohort_pairs": local,
         "all_pairs": possible,
         "outside_positive": blocked,
+        "map_audit": audit.report(len(data.truth)),
         "positives": len(data.truth),
         "risk_coverage": curve,
         "brier": (sq + blocked) / possible,

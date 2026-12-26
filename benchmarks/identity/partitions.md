@@ -31,3 +31,20 @@ whole-cohort error conditional on top joint mass at least 0, 0.5, 0.8 or
 0.95. Coverage is the accepted cohort fraction. These diagnostic thresholds
 do not promote any proposal. Record wall time per fresh-database resolution
 and cumulative Linux process RSS. Local and remote speed are not comparable.
+
+## Retrospective error audit
+
+After each timed call, `map_audit` compares the original first partition
+with all returned partitions of exactly equal maximum probability. Count
+cohorts with ties. A first-MAP link is forced if every maximum contains it.
+Optional links need not all disappear together in any alternative maximum.
+Both false-link arrays use the journal's direct log potential in the order
+positive, negative, zero, absent. These are associations, not causal attributions.
+
+Candidate recall divides true journal candidates by all reference positives,
+including those split across cohorts. Only `within_cohort_recall` uses the
+smaller denominator of reference positives in the same cohort.
+Conditional recall divides first-MAP true candidate links by true candidates.
+Undefined ratios are null. First-MAP true links equal `candidate_tp` plus
+`induced_tp` (outside the union). `forced_tp` counts the subset common to
+all maxima. The audit never selects a partition or changes the scoring rule.
