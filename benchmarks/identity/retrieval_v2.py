@@ -10,6 +10,7 @@ import random
 import re
 import resource
 from collections import Counter, defaultdict
+from enum import Enum
 from itertools import combinations
 from math import comb
 from time import perf_counter_ns
@@ -42,15 +43,30 @@ def check_contract() -> None:
         raise ValueError("short-name compatibility")
 
 
-def width(rows: tuple[Row, ...]) -> int:
+class FieldSchema(Enum):
+    """Versioned schema for the explicit v3 profile."""
+
+    NAME = "person-or-organization-name/v1"
+    PUBLICATION_TITLE = "publication-title/v1"
+
+
+def width(rows: tuple[Row, ...], schema: FieldSchema | None = None) -> int:
     """Select one width for every row using only the authorized feature panel."""
+    if schema is FieldSchema.NAME:
+        return 3
+    if schema is FieldSchema.PUBLICATION_TITLE:
+        return 7
+    if schema is not None:
+        raise ValueError("unknown field schema")
     nonempty = [len(r.name) for r in rows if r.name]
     return 7 if 2 * sum(n >= 32 for n in nonempty) > len(nonempty) else 3
 
 
-def documents(rows: tuple[Row, ...]) -> baseline.Keys:
+def documents(
+    rows: tuple[Row, ...], schema: FieldSchema | None = None
+) -> baseline.Keys:
     """Use a fresh vocabulary and one fixed width per projection."""
-    k = width(rows)
+    k = width(rows, schema)
     return baseline.encode(
         (row.name[i : i + k] for i in range(len(row.name) - k + 1)) for row in rows
     )
@@ -121,9 +137,9 @@ def cora_holdout() -> Population:
     return Population("cora-unseen", tuple(rows), truth)
 
 
-def synthetic_holdout() -> Population:
+def synthetic_holdout(*, seed: int = 91237) -> Population:
     """Generate an independent pair population with fresh names and collisions."""
-    rng = random.Random(91237)
+    rng = random.Random(seed)
     words = ["".join(rng.choices("abcdefghijklmnop", k=6)) for _ in range(96)]
     records: list[tuple[int, Row]] = []
     for entity in range(180):
@@ -146,17 +162,25 @@ def synthetic_holdout() -> Population:
         for a, b in combinations(range(len(records)), 2)
         if records[a][0] == records[b][0]
     )
-    return Population("synthetic-91237", tuple(row for _, row in records), truth)
+    return Population(f"synthetic-{seed}", tuple(row for _, row in records), truth)
 
 
-def retrieve(name: str, rows: tuple[Row, ...]) -> Run:
+def profile_pin(name: str, rows: tuple[Row, ...], schema: FieldSchema | None) -> bytes:
+    """Bind the policy version, semantic field type, width and population."""
+    profile = "retrieval-v2" if schema is None else f"retrieval-v3/{schema.value}"
+    return f"{profile}/{width(rows, schema)}/{name}/".encode()
+
+
+def retrieve(
+    name: str, rows: tuple[Row, ...], schema: FieldSchema | None = None
+) -> Run:
     """Generate candidates without access to labels or identifiers."""
     start = perf_counter_ns()
     revisions = tuple(
         hashlib.sha256(json.dumps((r.name, r.code, r.context)).encode()).digest()
         for r in rows
     )
-    profile = f"retrieval-v2/{width(rows)}/{name}/".encode()
+    profile = profile_pin(name, rows, schema)
     scope = Scope(hashlib.sha256(profile + b"".join(revisions)).digest(), 1, 1)
     records = tuple(Reference(i, 1, revision) for i, revision in enumerate(revisions))
     projection = tuple(
@@ -181,7 +205,7 @@ def retrieve(name: str, rows: tuple[Row, ...]) -> Run:
         scope.pin,
         revisions,
         structured,
-        documents(rows),
+        documents(rows, schema),
         baseline.encode(row.context for row in rows),
     )
     elapsed = perf_counter_ns() - start
@@ -207,14 +231,16 @@ def retrieve(name: str, rows: tuple[Row, ...]) -> Run:
     )
 
 
-def summary(population: Population) -> dict[str, object]:
+def summary(
+    population: Population, schema: FieldSchema | None = None
+) -> dict[str, object]:
     """Measure direct coverage and refusal thresholds on one fixed universe."""
     n = len(population.rows)
     truth = population.truth
     if not truth or any(not 0 <= a < b < n for a, b in truth):
         raise ValueError("missing or unaligned truth")
     total = comb(n, 2)
-    run = retrieve(population.name, population.rows)
+    run = retrieve(population.name, population.rows, schema)
 
     def measures(pairs: set[Pair]) -> dict[str, object]:
         degree = Counter(i for pair in pairs for i in pair)
@@ -234,7 +260,7 @@ def summary(population: Population) -> dict[str, object]:
         "rows": n,
         "positives": len(truth),
         "possible": total,
-        "width": width(population.rows),
+        "width": width(population.rows, schema),
         "union": measures(set(run.support)),
         "splink_first_rule_counts": run.counts,
         "splink_ns": run.splink_ns,

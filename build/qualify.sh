@@ -38,7 +38,7 @@ export PYTHONPATH="$PWD/providers/splink/src:$TEST_TMPDIR/bin"
 export PYTHONDONTWRITEBYTECODE=1
 if [[ "$1" == retrieval ]]; then
     export PYTHONPATH="$PWD/benchmarks/li-d1:$PYTHONPATH"
-    exec "$PYO3_PYTHON" -B benchmarks/identity/retrieval_v2.py
+    exec "$PYO3_PYTHON" -B benchmarks/identity/retrieval_v3.py
 fi
 "$PYO3_PYTHON" -m unittest discover -s providers/splink/tests
 "$PYO3_PYTHON" -m unittest discover -s providers/splink/integration
