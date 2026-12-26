@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 
 import psycopg
 from check import Owner, Spice, assignment, serve
+from handoff import controlled_handoff
 from li_publication import Database, Fence, Publisher, revoke
 from li_splink import Refused
 from li_splink.bridge import Plan, Session, resolve, resume
@@ -176,6 +177,8 @@ class Durable(unittest.TestCase):
             print(
                 "PostgreSQL durable approval, effect rollback, lost receipt, stale fence, backend termination, cross-process revocation and interrupted policy change verified"
             )
+
+        controlled_handoff()
 
 
 if __name__ == "__main__":

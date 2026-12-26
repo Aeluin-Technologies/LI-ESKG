@@ -81,7 +81,16 @@ if [[ "$1" == spicedb || "$1" == publication ]]; then
     /usr/sbin/runuser -u postgres -- /usr/lib/postgresql/15/bin/initdb -D "$PGHOST/data" --auth-local=trust --auth-host=reject --encoding=UTF8 --locale=C
     control=(/usr/sbin/runuser -u postgres -- /usr/lib/postgresql/15/bin/pg_ctl -D "$PGHOST/data")
     "${control[@]}" -o "-k $PGHOST -c listen_addresses=''" -l "$PGHOST/server.log" -w start
-    trap '"${control[@]}" -m fast -w stop' EXIT
+    export LI_PG_HANDOFF="$PGHOST"
+    stop_publication_fixture() {
+        if [[ -f "$PGHOST/data/postmaster.pid" ]]; then
+            "${control[@]}" -m fast -w stop
+        fi
+        if [[ -f "$PGHOST/standby/postmaster.pid" ]]; then
+            /usr/sbin/runuser -u postgres -- /usr/lib/postgresql/15/bin/pg_ctl -D "$PGHOST/standby" -m fast -w stop
+        fi
+    }
+    trap stop_publication_fixture EXIT
     export PYTHONPATH="$PWD/providers/postgres:$PYTHONPATH"
     "$PYO3_PYTHON" -B qualification/spicedb/publication.py
     exit 0
