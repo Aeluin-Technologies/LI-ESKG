@@ -258,3 +258,6 @@ impl Distribution {
         self.mode
     }
 }
+
+#[cfg(test)]
+mod oracle;
