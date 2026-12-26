@@ -25,7 +25,8 @@ pub struct Correction {
 pub struct Outcome {
     /// One probability per observation in original order.
     pub members: Box<[(Ref, Probability)]>,
-    /// Mandatory direct mentions in read order including repeated roles.
+    /// Nonempty mandatory direct mentions in read order including repeated
+    /// roles.
     pub influences: Box<[Ref]>,
     /// Exact correction declared at acceptance.
     pub correction: Option<Correction>,
@@ -68,6 +69,9 @@ pub(super) struct History {
     pub(super) closed: HashMap<Ref, CommitVersion>,
     pub(super) postings: HashMap<Ref, Vec<CommitVersion>>,
     pub(super) cuts: Vec<CommitVersion>,
+    // Generation and query are fixed for the file. Preserve the first
+    // resolution even after its administrative retirement.
+    first_by_members: HashMap<Box<[Ref]>, Ref>,
     corrections: HashMap<Ref, Correction>,
     bases: HashSet<Ref>,
     count: usize,
@@ -152,6 +156,7 @@ impl History {
             },
             Phase::Resolve(outcome) => {
                 if !admission.replayed ||
+                    outcome.influences.is_empty() ||
                     outcome
                         .members
                         .iter()
@@ -174,11 +179,20 @@ impl History {
                     });
                 }
                 if let Some(c) = &outcome.correction {
-                    let prior = self.predecessor(record, c, false)?;
-                    if prior.outcome.members != outcome.members ||
-                        prior.outcome.influences != outcome.influences
+                    self.predecessor(record, c, false)?;
+                }
+                if let Some(first) =
+                    self.first_by_members.get(record.members.as_ref())
+                {
+                    let canonical = &self
+                        .revisions
+                        .get(first)
+                        .ok_or(FrameError::Invalid)?
+                        .outcome;
+                    if canonical.members != outcome.members ||
+                        canonical.influences != outcome.influences
                     {
-                        return Err(FrameError::Invalid);
+                        return Err(AdmissionError::Conflict.into());
                     }
                 }
                 journal.next(expected)?
@@ -240,6 +254,9 @@ impl History {
                 if let Some(c) = &outcome.correction {
                     self.closed.insert(c.predecessor.clone(), version);
                 }
+                self.first_by_members
+                    .entry(record.members)
+                    .or_insert_with(|| record.operation.clone());
                 self.revisions.insert(
                     record.operation.clone(),
                     Revision {
