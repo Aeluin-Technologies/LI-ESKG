@@ -239,10 +239,13 @@ impl<A: AnchorStore> FileJournal<A> {
             journal.publish(record);
             cursor = next;
         }
-        if source.limit() != 0 ||
-            file.read(&mut [0])? != 0 ||
-            cursor.digest != trusted.digest
-        {
+        if !super::checks::at_anchor(
+            cursor.sequence,
+            trusted.sequence,
+            source.limit(),
+            file.read(&mut [0])? != 0,
+            cursor.digest == trusted.digest,
+        ) {
             return Err(FrameError::Untrusted);
         }
         let anchor = Anchor {

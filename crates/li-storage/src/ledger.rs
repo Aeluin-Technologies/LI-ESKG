@@ -1,6 +1,7 @@
 //! Append-only resolution ledger with atomic visibility and replay checks.
 
 pub mod acceptance;
+mod checks;
 pub mod frame;
 
 use std::hash::Hash;
@@ -796,8 +797,12 @@ impl MemoryLedger {
                         }
                     }
                     if support.iter().any(|id| {
-                        !self.is_current_decision(*id) &&
-                            !pending_decisions.contains(id)
+                        !checks::supports(
+                            decision.0,
+                            id.0,
+                            self.is_current_decision(*id),
+                            pending_decisions.contains(id),
+                        )
                     }) {
                         return Err(LedgerError::InvalidMerge);
                     }
@@ -898,10 +903,11 @@ impl MemoryLedger {
                         &mut pending_materializations,
                         envelope.commands().len(),
                     );
-                    if self.outbox.contains_key(materialization) ||
+                    if !checks::unissued(
+                        self.outbox.contains_key(materialization),
                         self.reverted_materializations
-                            .contains(materialization) ||
-                        !pending_materializations.insert(*materialization)
+                            .contains(materialization),
+                    ) || !pending_materializations.insert(*materialization)
                     {
                         return Err(LedgerError::DuplicateMaterialization(
                             *materialization,
@@ -1019,10 +1025,12 @@ impl MemoryLedger {
                     decision,
                     created_identity,
                 } => {
-                    self.issuance.inference =
-                        self.issuance.inference.max(inference.id.0);
+                    self.issuance.inference = checks::issued(
+                        self.issuance.inference,
+                        inference.id.0,
+                    );
                     self.issuance.decision =
-                        self.issuance.decision.max(decision.id.0);
+                        checks::issued(self.issuance.decision, decision.id.0);
                     self.close_current(inference.observation, version);
                     self.current_inference
                         .insert(inference.observation, inference.id);
@@ -1051,7 +1059,7 @@ impl MemoryLedger {
                     loss_version,
                 } => {
                     self.issuance.decision =
-                        self.issuance.decision.max(decision.0);
+                        checks::issued(self.issuance.decision, decision.0);
                     self.merges.insert(
                         *decision,
                         MergeRecord {
@@ -1119,8 +1127,10 @@ impl MemoryLedger {
                     decision,
                     relation,
                 } => {
-                    self.issuance.materialization =
-                        self.issuance.materialization.max(materialization.0);
+                    self.issuance.materialization = checks::issued(
+                        self.issuance.materialization,
+                        materialization.0,
+                    );
                     self.outbox.insert(
                         *materialization,
                         MaterializationOutbox {
@@ -1150,7 +1160,7 @@ impl MemoryLedger {
 
         let transaction = envelope.transaction();
         self.issuance.transaction =
-            self.issuance.transaction.max(transaction.0);
+            checks::issued(self.issuance.transaction, transaction.0);
         let idempotency = envelope.idempotency();
         for dependency in envelope.depends_on() {
             self.dependents
@@ -1306,7 +1316,8 @@ impl MemoryLedger {
     }
 
     fn create_identity(&mut self, identity: IdentityId) {
-        self.issuance.identity = self.issuance.identity.max(identity.0);
+        self.issuance.identity =
+            checks::issued(self.issuance.identity, identity.0);
         self.identities.insert(identity, IdentityStatus::Active);
         self.insert_canonical(identity);
     }

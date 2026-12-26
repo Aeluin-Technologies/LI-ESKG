@@ -190,11 +190,13 @@ pub(super) fn decode(
     }
     let sequence = u64::from_be_bytes(cursor.fixed()?);
     let epoch = u64::from_be_bytes(cursor.fixed()?);
-    if prior.sequence.checked_add(1) != Some(sequence) ||
-        epoch == 0 ||
-        epoch < prior.epoch ||
-        epoch > max_epoch ||
-        cursor.fixed::<32>()? != prior.digest
+    if !crate::ledger::checks::follows(
+        prior.sequence,
+        sequence,
+        prior.epoch,
+        epoch,
+        max_epoch,
+    ) || cursor.fixed::<32>()? != prior.digest
     {
         return Err(FrameError::Invalid);
     }
