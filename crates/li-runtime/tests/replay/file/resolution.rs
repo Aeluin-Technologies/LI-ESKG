@@ -285,3 +285,99 @@ fn revocation_at_publish_never_installs_a_resolution() -> Result<(), Error> {
     assert!(lane.as_of(&f.op("1")?, CommitVersion::new(1))?.is_none());
     Ok(())
 }
+
+#[test]
+fn sync_then_restart_panel() -> Result<(), Error> {
+    let stores = match std::env::var("LI_D3_SYNC") {
+        Err(std::env::VarError::NotPresent) => 1,
+        Ok(v) if v == "8x8" => 8,
+        _ => return Err("unknown sync panel".into()),
+    };
+    for store in 1..=stores {
+        sync_store(store)?;
+    }
+    Ok(())
+}
+
+fn sync_store(store: u64) -> Result<(), Error> {
+    let f = Fixture::new()?;
+    let count = 8;
+    let mut baseline = Vec::new();
+    let mut samples = Vec::new();
+    for replay in [false, true] {
+        let start = std::time::Instant::now();
+        let lane = f.open(Pair {
+            unsupported: replay,
+            ..Pair::default()
+        })?;
+        let open_ns = start.elapsed().as_nanos();
+        let mut elapsed = Vec::new();
+        for n in 1..=count {
+            let request = batch(&f.projection, n)?;
+            let submit = std::time::Instant::now();
+            let op = lane.submit_batch(request)?;
+            let result = lane.await_result(&op, WAIT)?;
+            elapsed.push(submit.elapsed().as_nanos());
+            let [a, b] = result.as_slice() else {
+                return Err("missing answer".into());
+            };
+            assert!(
+                (a.value() - 1.0).abs() < 1e-12
+                    && (b.value() - 0.75).abs() < 1e-12
+            );
+            let bits = [a.value().to_bits(), b.value().to_bits()];
+            if replay {
+                assert_eq!(baseline.get(usize::try_from(n - 1)?), Some(&bits));
+            } else {
+                baseline.push(bits);
+            }
+        }
+        if !replay {
+            let extra = lane.submit_batch(batch(&f.projection, count + 1)?)?;
+            assert_eq!(
+                lane.await_result(&extra, WAIT),
+                Err(Failure::Capacity)
+            );
+        }
+        let stop = std::time::Instant::now();
+        drop(lane);
+        let stop_ns = stop.elapsed().as_nanos();
+        assert_eq!(f.sequence()?, count * 2);
+        let bytes = std::fs::read(f.file.path())?;
+        samples.push((open_ns, stop_ns, elapsed, bytes));
+    }
+    let [fresh, reopened] = samples.as_slice() else {
+        return Err("missing phase".into());
+    };
+    assert_eq!(fresh.3, reopened.3);
+    for (phase, (open, stop, ns, bytes)) in
+        ["fresh", "reopened"].into_iter().zip(samples)
+    {
+        let timings =
+            ns.iter().map(u128::to_string).collect::<Vec<_>>().join(",");
+        println!(
+            "LI_D3_SYNC,{store},{phase},{open},{stop},{},{timings}",
+            bytes.len()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn revoked_unread_history_cannot_be_released_on_regrant() -> Result<(), Error>
+{
+    let f = Fixture::new()?;
+    let lane = f.open(Pair::default())?;
+    let op = lane.submit_batch(batch(&f.projection, 1)?)?;
+    let start = std::time::Instant::now();
+    while lane.status(&op)? != Status::Ready {
+        assert!(start.elapsed() < WAIT);
+        std::thread::yield_now();
+    }
+    f.deny(true)?;
+    assert_eq!(lane.await_result(&op, WAIT), Err(Failure::Denied));
+    f.deny(false)?;
+    assert_eq!(lane.await_result(&op, WAIT), Err(Failure::Denied));
+    assert_eq!(f.sequence()?, 2);
+    Ok(())
+}
