@@ -135,6 +135,7 @@ impl Ref {
 pub struct Generation {
     scope: Ref,
     bundle: Ref,
+    definition: Option<std::sync::Arc<DefinitionPin>>,
 }
 
 impl Generation {
@@ -147,7 +148,11 @@ impl Generation {
         {
             return Err(ScopeError);
         }
-        Ok(Self { scope, bundle })
+        Ok(Self {
+            scope,
+            bundle,
+            definition: None,
+        })
     }
 
     /// Private scope reference, never a cached permission.
@@ -159,3 +164,6 @@ impl Generation {
         &self.bundle
     }
 }
+
+mod definition;
+pub use definition::{DefinitionFields, DefinitionPin};
