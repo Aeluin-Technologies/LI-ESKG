@@ -189,3 +189,30 @@ No tolerance turns a small score into zero. Extra work and numerical checks
 can still cause refusal. This claim assumes successful exact inference and
 does not extend to changes of roster or approximate support. Resume requires
 the original plan. Existing revisions are never migrated.
+
+## Independent publication record on resume
+
+The trusted host must supply `Session.publication` on every resume. Use the
+exact UTF-8 bytes approved during `check("publish", payload)`, before JSON
+decoding or reformatting. Protect the record under the original labels and
+bind it to the tenant, issuer, authorized view, operation, purpose, contract
+and serialization version. Retrieve it independently of the journal under
+the current lease. Never derive it from a replay request or a recovered row.
+Refuse a conflicting approval. A denied publication creates no approval.
+
+Rust commits to those bytes before opening the journal. Under history
+authority it checks the requested plan, generation and model, then compares
+the complete stored proposal encoded with the same bounded publisher. This
+binds even the realized projection and feature digests when all partitions
+coincide. A previous host without the exact approved record cannot resume.
+The host can hold up to 16 MiB of approved JSON and the verifier can encode
+up to another 16 MiB. No provider or feature extraction is required.
+
+An approval may precede a failed commit. Require both the matching durable
+operation and renewed authority before transfer or reconciliation. Preserve
+the original approval on conflicting retries. Host responsibility includes
+durable decision storage, the transaction coordinate, freshness of all
+revisions contributing to a replacement, writer serialization, and an
+idempotent sink. A comparison cannot establish those properties, detect a
+coherent rollback of both stores or authorize a different execution. The
+SpiceDB test fixture keeps decisions in private memory across SQLite reopen.

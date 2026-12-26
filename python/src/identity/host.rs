@@ -9,7 +9,19 @@ use pyo3::types::{PyBool, PyBytes};
 
 pub(super) struct Host<'a, 'py>(pub &'a Bound<'py, PyAny>);
 
+const MAX_JSON_BYTES: usize = 16 << 20;
+
 impl Host<'_, '_> {
+    /// Pin the independent publication record before opening the journal.
+    /// A digest computed from the recovered proposal itself cannot do this.
+    pub fn approved_publication(&self) -> Option<blake3::Hash> {
+        let value = self.0.call_method0("approved_publication").ok()?;
+        let original = value.cast_exact::<PyBytes>().ok()?.as_bytes();
+        (1..=MAX_JSON_BYTES)
+            .contains(&original.len())
+            .then(|| blake3::hash(original))
+    }
+
     pub fn check(&self, phase: &str, payload: &str) -> bool {
         self.0
             .call_method1("check", (phase, payload))
@@ -101,7 +113,7 @@ pub(super) fn encode<T: serde::Serialize + ?Sized>(
     struct Buffer(Vec<u8>);
     impl Write for Buffer {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            if self.0.len().saturating_add(bytes.len()) > 16 << 20 {
+            if self.0.len().saturating_add(bytes.len()) > MAX_JSON_BYTES {
                 return Err(std::io::Error::other("transfer limit"));
             }
             self.0

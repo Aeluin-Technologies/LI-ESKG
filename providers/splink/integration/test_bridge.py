@@ -53,13 +53,26 @@ class Authority:
         self.calls = 0
         self.effects: list[str] = []
         self.phases: list[str] = []
+        self.publications: dict[str, bytes] = {}
 
     @contextmanager
     def hold(self, plan: Plan) -> Iterator[Session]:
         if plan.tenant != "t1":
             raise Refused("tenant")
+
+        def check(phase: str, payload: str) -> bool:
+            allowed = self.check(phase, payload)
+            if phase == "publish" and allowed:
+                # Preserve the reviewed record even on a conflicting retry.
+                # Leave rejection to the journal in this permissive fixture.
+                self.publications.setdefault(plan.operation, payload.encode())
+            return allowed
+
         yield Session(
-            self.check, lambda scope: scope == plan.scope, self.replace
+            check,
+            lambda scope: scope == plan.scope,
+            self.replace,
+            publication=self.publications.get(plan.operation),
         )
 
     def check(self, phase: str, payload: str) -> bool:
@@ -79,6 +92,86 @@ class Authority:
 
 
 class Bridge(unittest.TestCase):
+    def test_same_plan_cannot_replay_another_feature_snapshot(self) -> None:
+        """Only the independent approval distinguishes the two journals."""
+
+        class Source(Authority):
+            token = 11
+
+            @contextmanager
+            def hold(self, plan: Plan) -> Iterator[Session]:
+                with super().hold(plan) as lease:
+                    yield replace(
+                        lease,
+                        features=lambda: (((self.token,), (self.token,), ()),),
+                    )
+
+        plan = replace(
+            example(), strategies=(Strategy("Document", 21, 17, 1, 1),)
+        )
+        original, other = Source(), Source()
+        other.token = 12
+        with tempfile.TemporaryDirectory() as home:
+            first_path = Path(home) / "first.db"
+            other_path = Path(home) / "other.db"
+            with closing(sqlite3.connect(first_path)) as db:
+                first = resolve(db, original, plan, original.extract)
+            with closing(sqlite3.connect(other_path)) as db:
+                foreign = resolve(db, other, plan, other.extract)
+            self.assertEqual(first.partitions, foreign.partitions)
+            self.assertNotEqual(first.exchange, foreign.exchange)
+            original.phases.clear()
+            with closing(sqlite3.connect(other_path)) as db:
+                with self.assertRaises(Refused):
+                    resume(db, original, plan)
+                self.assertIn("history", original.phases)
+                self.assertNotIn("transfer", original.phases)
+            with closing(sqlite3.connect(first_path)) as db:
+                self.assertEqual(
+                    resume(db, original, plan).exchange, first.exchange
+                )
+                alternate = other.publications[plan.operation]
+                for missing in (None, b"", b"{}", alternate):
+                    invalid = Authority()
+                    if missing is not None:
+                        invalid.publications[plan.operation] = missing
+                    with self.assertRaises(Refused):
+                        resume(db, invalid, plan, deliver=True)
+                    self.assertNotIn("transfer", invalid.phases)
+                    self.assertEqual(invalid.effects, [])
+            self.assertEqual(original.calls, 1)
+            self.assertEqual(original.effects, [])
+
+    def test_approval_without_a_committed_operation_cannot_replay(self) -> None:
+        """A storage failure after approval confers no delivery rights."""
+        owner = Authority()
+        plan = replace(example(), accepted=(0, 0, 1))
+
+        def prevent_write(
+            action: int,
+            table: str | None,
+            column: str | None,
+            database: str | None,
+            trigger: str | None,
+        ) -> int:
+            if action == sqlite3.SQLITE_INSERT and table == "li_proposals":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.set_authorizer(prevent_write)
+            with self.assertRaises(Refused):
+                resolve(db, owner, plan, owner.extract, deliver=True)
+            db.set_authorizer(None)
+            self.assertIn(plan.operation, owner.publications)
+            with self.assertRaises(Refused):
+                resume(db, owner, plan, deliver=True)
+            self.assertNotIn("transfer", owner.phases)
+            self.assertEqual(owner.effects, [])
+            result = resolve(db, owner, plan, owner.extract, deliver=True)
+            self.assertFalse(result.replayed)
+            self.assertEqual(owner.effects, [plan.operation])
+
     def test_denial_precedes_extraction(self) -> None:
         owner = Authority()
         with closing(sqlite3.connect(":memory:")) as db:
@@ -137,6 +230,7 @@ class Bridge(unittest.TestCase):
                 owner.denied = "publish"
                 with self.assertRaises(Refused):
                     resolve(db, owner, plan, owner.extract)
+                self.assertFalse(owner.publications)
                 owner.denied = ""
                 first = resolve(db, owner, plan, owner.extract)
                 self.assertEqual(first.revision, 1)
@@ -169,7 +263,7 @@ class Bridge(unittest.TestCase):
     def test_snapshot_and_realized_projection_are_immutable(self) -> None:
         owner, plan = Authority(), example()
         with closing(sqlite3.connect(":memory:")) as db:
-            resolve(db, owner, plan, owner.extract)
+            initial = resolve(db, owner, plan, owner.extract)
             for stale in (
                 replace(plan.scope, host_snapshot=2),
                 replace(plan.scope, candidate_snapshot=3),
@@ -187,6 +281,8 @@ class Bridge(unittest.TestCase):
                         replace(r, postcode="111") for r in owner.extract(p)
                     ),
                 )
+            replay = resume(db, owner, plan)
+            self.assertEqual(replay.exchange, initial.exchange)
 
     def test_resume_requires_the_historical_pool(self) -> None:
         legacy = example()
@@ -232,6 +328,7 @@ class Bridge(unittest.TestCase):
             with closing(sqlite3.connect(path)) as db:
                 first = resolve(db, original, plan, original.extract)
             reopened = Authority()
+            reopened.publications = original.publications.copy()
             with closing(sqlite3.connect(path)) as db:
                 for index, changed in enumerate(changes):
                     with self.subTest(case=index):

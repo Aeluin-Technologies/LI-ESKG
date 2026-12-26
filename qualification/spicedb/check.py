@@ -167,6 +167,7 @@ class Qualification(unittest.TestCase):
                         self.assertEqual(a.extracted, 0)
                     if phase == "publish":
                         self.assertEqual(a.extracted, 1)
+                        self.assertNotIn(first.operation, a.approved)
                         self.assertEqual(
                             db.execute(
                                 "SELECT COUNT(*) FROM li_proposals"
@@ -432,7 +433,7 @@ class Owner:
         self.denial: tuple[str, str] | None = None
         self.effects: list[str] = []
         self.extracted = 0
-        self.approved: dict[str, object] = {}
+        self.approved: dict[str, bytes] = {}
 
     def revoke_at(self, phase: str, right: str) -> None:
         self.denial = None
@@ -492,7 +493,8 @@ class Owner:
     def hold(self, plan: Plan) -> Iterator[Session]:
         if plan not in self.plans or plan.tenant != self.base.tenant:
             raise Refused("unregistered plan")
-        published: object = self.approved.get(plan.operation)
+        prior = self.approved.get(plan.operation)
+        published: object = None
         replacement: object = None
 
         def check(phase: str, payload: str) -> bool:
@@ -514,6 +516,8 @@ class Owner:
                 return secrets.compare_digest(payload, expected.hexdigest())
             if phase in ("recover", "history", "extract"):
                 return payload == ""
+            if prior is not None and published is None:
+                published = json.loads(prior)
             value: object = json.loads(payload)
             match phase, value:
                 case "publish", {
@@ -526,10 +530,10 @@ class Owner:
                         plan.question,
                     ):
                         return False
-                    if published is not None and value != published:
+                    raw = payload.encode()
+                    if self.approved.setdefault(plan.operation, raw) != raw:
                         return False
                     published = value
-                    self.approved[plan.operation] = value
                     return True
                 case "transfer", {
                     "profile": "li/identity-proposal/v1",
@@ -563,7 +567,9 @@ class Owner:
             self.effects.append(operation)
             return True
 
-        yield Session(check, lambda scope: scope == plan.scope, apply)
+        yield Session(
+            check, lambda scope: scope == plan.scope, apply, publication=prior
+        )
 
 
 if __name__ == "__main__":

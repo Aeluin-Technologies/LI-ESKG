@@ -94,12 +94,15 @@ class Session:
     The host must authorize the closed history on recover/history, all
     dependencies for extract/publish/transfer, and the complete replacement
     at materialize. The replacement key includes tenant, view and operation.
+    For resume, supply the exact UTF-8 bytes approved at publish, selected
+    independently of the journal under this operation's current lease.
     """
 
     check: Callable[[str, str], bool]
     active: Callable[[Scope], bool]
     replace: Callable[[str, str], bool]
     features: Callable[[], Features] = tuple
+    publication: bytes | None = None
 
 
 class Authority(Protocol):
@@ -202,6 +205,10 @@ class _Host:
     extract: Callable[[Plan], tuple[Record, ...]]
 
     rows: tuple[Record, ...] = ()
+
+    def approved_publication(self) -> bytes | None:
+        """Provide the immutable host decision without reading SQLite."""
+        return self.session.publication
 
     def features(self) -> str:
         if not self.plan.strategies:

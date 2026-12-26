@@ -440,6 +440,9 @@ def retrieval(
 class IdentityHost(Protocol):
     """Synchronous exclusive lease over an authorized resolution history."""
 
+    def approved_publication(self) -> bytes | None:
+        """Return the independently approved original publish payload."""
+        ...
     def features(self) -> str: ...
     def rescore(
         self, pairs: list[tuple[int, int]]
