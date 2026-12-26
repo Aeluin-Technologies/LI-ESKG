@@ -196,3 +196,34 @@ pip install maturin pytest
 maturin develop --manifest-path python/Cargo.toml
 pytest python/tests
 ```
+
+## Experimental local sealed scheduling
+
+`LocalLane(tenant, scope, generation, capacity, solve)` is an opt-in,
+single-owner in-memory fixture for testing a trusted joint callback.
+Use one dedicated lane per private generation. A lane has one worker
+and 1–64 slots. The owner bounds lane count, provider memory and work.
+The fixed workspace is `private` and the collection is `observations`.
+The caller supplies stable tenant, scope and generation pins and ensures
+that each occurrence revision resolves to a unique approved payload.
+The lane has no ledger, host writes, independent authorization service,
+shared durable paths or advertised LI/2 deployment capability.
+
+Build 1–256 handles with `lane.occurrence(installation, key, revision)`.
+Use `lane.submit_batch(sequence, rows)` once per ordered batch. The private
+positive u64 sequence strictly increases on successful admission. The
+worker calls `solve(rows)` once, with the entire ordered list. Return a
+list of (zero-based position, identity marginal) pairs covering exactly
+that list. The runtime validates finite probabilities and restores caller
+order. A callback failure rejects the entire result. No automatic retry.
+
+Retain the returned operation for `status(op)`, `cancel(op)` and
+`await_result(op, timeout_ms)`. The last call waits synchronously with
+the interpreter released. Timeout preserves the operation. Successful
+consumption or a settled failure frees the slot. Explicit cancellation
+suppresses unread output and retains capacity through settlement and
+consumption. Losing the operation leaves that slot occupied until close.
+Always call `close()` in a finally block after waiters return. This cancels
+outstanding work and joins the worker. Providers must terminate and avoid
+owning or calling into their lane. An uncooperative provider can block
+shutdown and needs external confinement. No timing isolation is claimed.
