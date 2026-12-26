@@ -566,3 +566,204 @@ fn independent_roots_reinforce_without_duplicating_candidates()
     );
     Ok(())
 }
+
+fn next_cut(batch: &mut Fixture, cut: &str) -> Result<(), Error> {
+    batch.projection.generation = Generation::new(
+        pin(Kind::Scope, "view")?,
+        pin(Kind::Generation, cut)?,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn refresh_matches_cold_through_insertions_bridges_and_retractions()
+-> Result<(), Error> {
+    let mut baseline = Fixture::new("abcdef", false)?;
+    for (x, y) in [(0, 1), (2, 3), (4, 5)] {
+        baseline.add(
+            &format!("edge-{x}"),
+            binary([x, y], [9.0, 1.0, 1.0, 9.0])?,
+            None,
+        )?;
+    }
+    let models = (0..32)
+        .map(|i| {
+            let mut batch = baseline.clone();
+            let key = format!("cut-{i}");
+            next_cut(&mut batch, &key)?;
+            if i % 4 == 1 || i % 4 == 2 {
+                batch.add(
+                    "bridge",
+                    binary([1, 2], [4.0, 1.0, 1.0, 4.0])?,
+                    None,
+                )?;
+            }
+            if i % 3 != 0 {
+                batch.add(&key, unary(0, [f64::from(i).ln(), 0.0])?, None)?;
+            }
+            if i % 5 == 1 {
+                batch.add(
+                    "exclude",
+                    binary([2, 3], [1.0; 4])?,
+                    Some(vec![false, true, true, false]),
+                )?;
+            }
+            Ok(batch.model()?)
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let first = models.first().ok_or("missing")?;
+    let mut current = solve(first, 1000, || true)?;
+    for next in models.iter().skip(1) {
+        current = current.refresh(next, 1000, |_| true, |_, _| true)?;
+        let cold = solve(next, 1000, || true)?;
+        assert_eq!(current.components(), cold.components());
+        assert!(std::ptr::eq(next, current.model()));
+    }
+    Ok(())
+}
+
+#[test]
+fn refresh_honors_scope_live_authority_and_cold_budget() -> Result<(), Error> {
+    let batch = Fixture::new("abc", true)?;
+    let first = batch.model()?;
+    let before = solve(&first, 100, || true)?;
+    let mut successor = batch.clone();
+    next_cut(&mut successor, "second")?;
+    let next = successor.model()?;
+    assert_eq!(
+        before.refresh(&next, 1, |_| true, |_, _| true).err(),
+        Some(SolveError::Budget)
+    );
+    assert_eq!(
+        before.refresh(&next, 100, |_| false, |_, _| true).err(),
+        Some(SolveError::Cancelled)
+    );
+    let calls = std::cell::Cell::new(0);
+    let stale = before.refresh(
+        &next,
+        100,
+        |g| {
+            if g == &first.projection().generation {
+                calls.set(calls.get() + 1);
+                return calls.get() < 4;
+            }
+            true
+        },
+        |_, _| true,
+    );
+    assert_eq!(stale.err(), Some(SolveError::Cancelled));
+    successor.projection.generation = Generation::new(
+        pin(Kind::Scope, "other-principal")?,
+        pin(Kind::Generation, "other")?,
+    )?;
+    let changed = successor.model()?;
+    let fresh = before.refresh(
+        &changed,
+        100,
+        |g| g == &changed.projection().generation,
+        |_, _| false,
+    )?;
+    assert_eq!(
+        fresh.components(),
+        solve(&changed, 100, || true)?.components()
+    );
+    Ok(())
+}
+
+#[test]
+fn refresh_skips_enumerating_an_unchanged_ten_bit_component()
+-> Result<(), Error> {
+    use std::cell::Cell;
+    use std::time::Instant;
+    let mut batch = Fixture::new("abcdefghijk", false)?;
+    for i in 0..9 {
+        batch.add(
+            &format!("edge-{i}"),
+            binary([i, i + 1], [2.0, 1.0, 1.0, 2.0])?,
+            None,
+        )?;
+    }
+    let old = batch.model()?;
+    let prior = solve(&old, 40_000, || true)?;
+    let mut warm = Vec::new();
+    let mut cold = Vec::new();
+    for i in 1..=31 {
+        let mut changed = batch.clone();
+        let key = format!("revision-{i}");
+        next_cut(&mut changed, &key)?;
+        changed.add(&key, unary(10, [0.0, f64::from(i).ln()])?, None)?;
+        let next = changed.model()?;
+        let cold_calls = Cell::new(0);
+        let warm_calls = Cell::new(0);
+        let run_cold = || {
+            let start = Instant::now();
+            let result = solve(&next, 40_000, || {
+                cold_calls.set(cold_calls.get() + 1);
+                true
+            });
+            (result, start.elapsed())
+        };
+        let run_warm = || {
+            let start = Instant::now();
+            let result = prior.refresh(
+                &next,
+                40_000,
+                |_| {
+                    warm_calls.set(warm_calls.get() + 1);
+                    true
+                },
+                |_, _| true,
+            );
+            (result, start.elapsed())
+        };
+        let ((expected, full), (incremental, local)) = if i % 2 == 0 {
+            (run_cold(), run_warm())
+        } else {
+            let updated = run_warm();
+            (run_cold(), updated)
+        };
+        assert_eq!(expected?.components(), incremental?.components());
+        // Rebinding each row polls both authorities, but skips the scoring
+        // and normalization passes for the unchanged component.
+        assert!(warm_calls.get() < cold_calls.get());
+        cold.push(full);
+        warm.push(local);
+    }
+    for (name, mut samples) in [("cold", cold), ("refresh", warm)] {
+        samples.sort_unstable();
+        eprintln!(
+            "{name} synthetic solver-only n=31 p50={:?} p95={:?} p99={:?}",
+            samples.get(15),
+            samples.get(29),
+            samples.last()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn refresh_rechecks_outputs_of_unchanged_provider_pins_and_empty_gates()
+-> Result<(), Error> {
+    let mut batch = Fixture::new("ab", false)?;
+    batch.add("measurement", unary(0, [0.0, 1.0])?, None)?;
+    let old = batch.model()?;
+    let prior = solve(&old, 100, || true)?;
+    next_cut(&mut batch, "rescored")?;
+    batch.add("measurement", unary(0, [1.0, 0.0])?, None)?;
+    let b = batch.projection.observations.last_mut().ok_or("missing")?;
+    let identity = pin(Kind::Identity, "newly-visible")?;
+    b.aliases.insert(identity.clone(), identity);
+    let next = batch.model()?;
+    let cold = solve(&next, 100, || true)?;
+    for (allow_old, pins_ok) in [(true, true), (false, true), (true, false)] {
+        let updated = prior.refresh(
+            &next,
+            100,
+            |g| allow_old || g == &next.projection().generation,
+            |_, _| pins_ok,
+        )?;
+        assert_eq!(updated.components(), cold.components());
+    }
+    assert_ne!(prior.components(), cold.components());
+    Ok(())
+}

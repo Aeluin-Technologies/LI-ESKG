@@ -97,7 +97,7 @@ pub enum Gate {
 }
 
 /// Occurrence-level alternatives and authorized, time-valid alias map.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Occurrence {
     /// Stable observation revision.
     pub observation: Ref,
@@ -140,7 +140,7 @@ pub enum Term {
 }
 
 /// Independently pinned contract for one table.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Declaration {
     /// Provider authorized for this factor.
     pub provider: ProviderId,
