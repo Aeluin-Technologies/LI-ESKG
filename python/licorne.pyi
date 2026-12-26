@@ -481,6 +481,10 @@ def partition_registry() -> str:
     """JSON inventory of profiles, properties, routes and parameter names."""
     ...
 
+def population_sample(request: str) -> str:
+    """Run global population-gibbs/v1 on authorized energies without publication."""
+    ...
+
 def partition_review(request: str) -> str:
     """Exact private loss comparison for 2–6 observations, without writes."""
     ...

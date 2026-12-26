@@ -8,6 +8,7 @@ mod identity;
 mod inference;
 mod model;
 mod partition;
+mod population;
 mod provider;
 mod retrieval;
 mod sealed;
@@ -48,6 +49,10 @@ fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module
         .add_function(wrap_pyfunction!(retrieval::ordered_panel, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        population::population_sample,
+        module
+    )?)?;
     module.add_class::<PyGeoPoint>()?;
     module.add_class::<PySpatialComponent>()?;
     module.add_class::<PyCovariance2D>()?;
