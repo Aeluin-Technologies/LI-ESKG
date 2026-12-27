@@ -619,6 +619,7 @@ qualification_test(
 qualification_test(
     name = "general_collision",
     args = ["general", "collision"],
+    exec_properties = _REFERENCE_GUEST,
     inputs = [":general_inputs", "docs/general/evidence/manifest.json"] + glob(["docs/general/evidence/public_*.jsonl"]),
     runner = "build/qualify.sh",
     timeout = "long",

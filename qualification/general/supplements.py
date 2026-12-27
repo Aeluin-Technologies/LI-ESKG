@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path("docs/general/supplements")
 PANELS = ("sn", "restaurant", "cora", "abt_buy", "amazon_google", "dblp_acm")
+COLLISION = "999e5d130a25c4168434eb059ed313308ed21ada"
 INDEPENDENT = "c2555fd8214e348a8a054b0c90d80fe0d4d0c43d"
 MATRIX = "1ce66801bfc096d502c4d68508fe69b0675b8bc6"
 RESCUE = "a803f1686e2f3c39d5c23bd3a9be5f9f4e3c13e5"
@@ -47,6 +48,7 @@ def snapshot() -> dict:
             for c in (
                 MATRIX,
                 INDEPENDENT,
+                COLLISION,
                 RESCUE,
                 GROUP,
                 RECOVERY,
@@ -85,6 +87,7 @@ def snapshot() -> dict:
             },
             9,
         ),
+        (COLLISION, {"general_collision"}, 4),
         (RESCUE, {"rescue_names", "rescue_fields"}, 4),
         (GROUP, {"group_" + name for name in PANELS}, 8),
         (RECOVERY, {"general_recovery"}, 2),
@@ -1616,6 +1619,66 @@ def independent(data: dict) -> None:
             )
 
 
+def collision(data: dict) -> None:
+    name = "general_collision"
+    r = data[name]
+    require(
+        r["protocol"] == "I2"
+        and r["bootstrap"] == 2000
+        and len(r["panels"]) == 6
+        and sum(p["queries"] for p in r["panels"]) == 451717
+        and sum(p["positive"] for p in r["panels"]) == 923,
+        name,
+    )
+    for index, (dataset, p) in enumerate(zip(PANELS, r["panels"], strict=True)):
+        base = data["literal_" + dataset]
+        n, h = p["rows"], p["states"]
+        a = n / (h * (1 + math.expm1(1) / 4))
+        require(
+            p["dataset"].replace("-", "_") == dataset
+            and p["stream"] == index
+            and n == base["roster"]
+            and p["units"] == base["units"]
+            and h == (4 if dataset == "cora" else 8)
+            and abs(p["concentration"] - a) < 1e-10
+            and abs(p["link_ceiling"] - 1 / (1 + a)) < 1e-10
+            and abs(p["separation_floor"] - a / (1 + a)) < 1e-10
+            and p["queries"] == base["scores"]["splink"]["n"]
+            and p["positive"] == base["scores"]["splink"]["positive"],
+            dataset,
+        )
+        f = p["positive"] / p["queries"]
+        for k, bound in (
+            ("brier", f * (a / (1 + a)) ** 2),
+            ("log_loss", f * math.log1p(a)),
+        ):
+            control = base["scores"]["splink"][k]
+            require(
+                abs(p["floor"][k] - bound) < 1e-10
+                and abs(p["splink"][k] - control) < 1e-10,
+                dataset,
+            )
+            for margin in (0.02, 0.05):
+                test = p["margins"][str(margin)][k]
+                delta = bound - (1 + margin) * control
+                lower, upper = test["interval"]
+                excluded = dataset in ("restaurant", "cora", "dblp_acm") or (
+                    dataset == "sn" and k == "brier"
+                )
+                require(
+                    (delta > 0) == excluded
+                    and (lower > 0) == excluded
+                    and abs(delta - test["point"]) < 1e-10
+                    and abs(delta) > 1e-10
+                    and test["result"] == ("excluded" if delta > 0 else "not_excluded")
+                    and test["valid"] == 2000
+                    and math.isfinite(lower)
+                    and math.isfinite(upper)
+                    and lower <= upper,
+                    dataset,
+                )
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -1633,3 +1696,4 @@ if __name__ == "__main__":
     sample_risk(reports)
     pair_condition(reports)
     independent(reports)
+    collision(reports)
