@@ -49,6 +49,22 @@ def additional(
     full: Population, train: Population, development: Population
 ) -> Population:
     """Check original component membership before selecting an additional test roster."""
+    return _remaining(full, (train, development), 20270105)
+
+
+def third(
+    full: Population,
+    train: Population,
+    development: Population,
+    additional_panel: Population,
+) -> Population:
+    """Reserve new complete components outside both prior evaluation rosters."""
+    return _remaining(full, (train, development, additional_panel), 20270107)
+
+
+def _remaining(
+    full: Population, previous: tuple[Population, ...], key: int
+) -> Population:
     if full.universe != "cross_source":
         raise ValueError("expected cross-file frame")
     global_id = {r.key: i for i, r in enumerate(full.records)}
@@ -58,7 +74,7 @@ def additional(
     for i, k in enumerate(z):
         groups[k].append(i)
     excluded = set()
-    for part in (train, development):
+    for part in previous:
         if (
             len(part.records) > 512
             or part.pin != full.pin
@@ -84,7 +100,7 @@ def additional(
         closed_groups(part)
         excluded.update(used)
     available = [k for k in groups if k not in excluded]
-    random.Random(20270105).shuffle(available)
+    random.Random(key).shuffle(available)
     rows = []
     for k in available:
         if len(rows) + len(groups[k]) > 512:
@@ -92,7 +108,7 @@ def additional(
         rows.extend(groups[k])
     if len(rows) < 2:
         raise InsufficientFrame("no additional population")
-    result = splits._take(full, rows, 20270106)
+    result = splits._take(full, rows, key + 1)
     kept = {z[global_id[r.key]] for r in result.records}
     if (
         kept & excluded
