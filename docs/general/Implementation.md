@@ -49,6 +49,12 @@ small training populations with uncertain membership. Reviews are optional
 measurements with known error rates. The private `general_learn_v1` binding
 reports evidence and a separate prediction, without changing verified-group
 training or conferring identity authority.
+[X1](SubsetResults.md) supplies an exact private posterior and risk
+reference for complete populations of two through twelve observations
+via `general_subset_v1`. [X2](SampleRiskResults.md) compares restricted
+and global empirical decisions on identical draws via
+`general_sample_risk_v1`. Keep these exploratory optima confidential.
+Neither interface confers permission to link, persist or publish.
 The [same-worker control](HistoryControl.md) documents a GitHub performance
 alert. All studies withhold publication.
 
