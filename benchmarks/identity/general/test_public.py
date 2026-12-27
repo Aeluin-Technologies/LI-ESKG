@@ -248,3 +248,19 @@ class ScientificScope(unittest.TestCase):
                     (frozenset({(0, 1)}), frozenset(), frozenset({(1, 2)})),
                 )
             )
+
+
+class WorkerShape(unittest.TestCase):
+    def test_guest_requires_exact_linux_ram_map(self):
+        from general.scale import guest_ram
+
+        shape = "00001000-0009fbff : System RAM\n00100000-bfffffff : System RAM\n100000000-83fffffff : System RAM\n"
+        self.assertEqual(guest_ram(shape), 32 << 30)
+        self.assertEqual(guest_ram(shape.replace("83fffffff", "87fffffff")), 33 << 30)
+        for altered in (
+            "",
+            "00000000-00000000 : System RAM",
+            shape + shape,
+            shape.replace("00100000", "00110000"),
+        ):
+            self.assertIsNone(guest_ram(altered))

@@ -18,6 +18,27 @@ F = 16
 SEED = 20261227
 
 
+def guest_ram(mapping: str) -> int | None:
+    """Read x86 Firecracker guest capacity, including the reserved low-memory gap.
+
+    Count the low 3 GiB aperture and the high RAM extent. Exclude the PCI hole
+    between 3 and 4 GiB. Never infer capacity from available application memory.
+    """
+    ranges = [
+        s.split(" : ")[0] for s in mapping.splitlines() if s.endswith(" : System RAM")
+    ]
+    if len(ranges) != 3 or ranges[:2] != ["00001000-0009fbff", "00100000-bfffffff"]:
+        return None
+    high, _, end = ranges[2].partition("-")
+    if (
+        high != "100000000"
+        or not 9 <= len(end) <= 16
+        or any(c not in "0123456789abcdef" for c in end)
+    ):
+        return None
+    return (3 << 30) + int(end, 16) + 1 - (4 << 30)
+
+
 def limits() -> dict:
     """Distinguish a scheduler request from verifiable isolation."""
 
@@ -36,15 +57,28 @@ def limits() -> dict:
     )
     ram = int(memory) if memory.isdigit() else None
     affinity = len(os.sched_getaffinity(0))
+    try:
+        physical = guest_ram(Path("/proc/iomem").read_text())
+    except OSError:
+        physical = None
+    online = os.cpu_count()
+    vm = (
+        physical == 32 << 30
+        and affinity == online == 8
+        and (cores is None or cores >= 8)
+        and (ram is None or ram >= 32 << 30)
+    )
     return {
         "platform": platform.machine(),
         "kernel": platform.release(),
         "cpus": affinity,
         "quota": cores,
         "ram_bytes": ram,
-        "requested_cores": 8,
-        "requested_ram": 32 << 30,
-        "verified": bool(cores == 8 and affinity >= 8 and ram == 32 << 30),
+        "online": online,
+        "guest_physical_bytes": physical,
+        "reference_cores": 8,
+        "reference_ram": 32 << 30,
+        "verified": vm,
     }
 
 

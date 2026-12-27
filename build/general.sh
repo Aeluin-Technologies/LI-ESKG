@@ -3,7 +3,7 @@
 set -euo pipefail
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 MPLBACKEND=Agg
 export PYTHONDONTWRITEBYTECODE=1
-uv sync --project benchmarks/identity/general --python 3.13 --locked --no-install-project --no-build
+uv sync --project benchmarks/identity/general --python 3.13.18 --locked --no-install-project --no-build
 export PYO3_PYTHON="$UV_PROJECT_ENVIRONMENT/bin/python"
 cargo --config 'profile.dev.package.li-inference.opt-level=3' \
     --config 'profile.dev.package.li-core.opt-level=3' build --locked -p licorne --features pyo3/extension-module

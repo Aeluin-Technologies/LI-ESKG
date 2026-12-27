@@ -9,7 +9,7 @@ platform(
     exec_properties = {
         "Arch": "amd64",
         "OSFamily": "Linux",
-        "container-image": "docker://docker.io/library/rust:1.98.1-bookworm",
+        "container-image": "docker://docker.io/library/rust@sha256:c49256cbe5ea0188bc658a689500d70c41eb51f009a7a7be209caf60a944f3ec",
         "network": "external",
     },
 )
@@ -190,7 +190,7 @@ qualification_test(
     ],
     runner = "qualification/references/run.sh",
     exec_properties = {
-        "container-image": "docker://docker.io/rocker/r-ver:4.5.2",
+        "container-image": "docker://docker.io/rocker/r-ver@sha256:62a0fbe9896e02bf19b408a39518da1fa1bca0d6fb85b4076c8d0fd33e588123",
     },
     timeout = "long",
 )
@@ -296,7 +296,7 @@ qualification_test(
     inputs = glob(["docs/v3/evidence/*"]),
     runner = "qualification/population/check.py",
     exec_properties = {
-        "container-image": "docker://docker.io/library/python:3.13-slim-bookworm",
+        "container-image": "docker://docker.io/library/python@sha256:2250ab58be81eeb3fc8bf1aed26c0cf3f3067a82646d2d769e032613e7432d7f",
     },
     timeout = "short",
 )
@@ -368,7 +368,7 @@ qualification_test(
     inputs = glob(["docs/latent/evidence/*"]),
     runner = "qualification/latent/check.py",
     exec_properties = {
-        "container-image": "docker://docker.io/library/python:3.13-slim-bookworm",
+        "container-image": "docker://docker.io/library/python@sha256:2250ab58be81eeb3fc8bf1aed26c0cf3f3067a82646d2d769e032613e7432d7f",
     },
     timeout = "short",
 )
@@ -428,15 +428,20 @@ filegroup(
     for index in range(1, 17)
 ]
 
+# Only the measured guest topology qualifies. Scheduling hints include
+# neither the vCPU allowance nor the memory conversion applied by the host.
+_REFERENCE_GUEST = {
+    "EstimatedCPU": "5",
+    "EstimatedMemory": "31250MiB",
+    "workload-isolation-type": "firecracker",
+}
+
 qualification_test(
     name = "general_large",
     args = ["general", "scale"],
     inputs = [":general_inputs"],
     runner = "build/qualify.sh",
-    exec_properties = {
-        "EstimatedCPU": "8",
-        "EstimatedMemory": "32GiB",
-    },
+    exec_properties = _REFERENCE_GUEST,
     timeout = "eternal",
 )
 
@@ -454,10 +459,7 @@ qualification_test(
         args = ["general", "public", dataset] + (["--retrieval-only"] if dataset == "dblp-scholar" else []),
         inputs = [":general_inputs"],
         runner = "build/qualify.sh",
-        exec_properties = {
-            "EstimatedCPU": "8",
-            "EstimatedMemory": "32GiB",
-        } if dataset == "dblp-scholar" else {},
+        exec_properties = _REFERENCE_GUEST if dataset == "dblp-scholar" else {},
         timeout = "eternal",
     )
     for dataset in ["abt-buy", "amazon-google", "dblp-acm", "dblp-scholar", "sn", "restaurant", "cora"]
