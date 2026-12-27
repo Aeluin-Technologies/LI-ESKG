@@ -240,11 +240,10 @@ def decide(
             if exact
             else ("visited" if result["name"] == "MAP" else "restricted")
         )
-        result["abstain"] = (
-            result["ties"] != 1
-            or status not in ("passed", "exact")
-            or (status == "exact" and not exact)
-        )
+        result["unique_preference"] = result["ties"] == 1
+        result["diagnostic_status"] = status
+        # A diagnostic label can never prove a 95% independent risk bound.
+        result["abstain"] = True
     response.append(
         {
             "name": "abstain",

@@ -33,6 +33,7 @@ class Posterior(unittest.TestCase):
         }
         decisions = decide(run, "passed", 2.0, 1.0)
         self.assertTrue(all(not d["publication"] for d in decisions))
+        self.assertTrue(all(d["abstain"] for d in decisions))
         self.assertIsNone(decisions[0]["labels"])
         self.assertTrue(decisions[0]["abstain"])
         self.assertEqual(decisions[2]["labels"], [0, 1])
