@@ -12,7 +12,8 @@ export PYTHONPATH="$PWD/benchmarks/identity:$PWD/benchmarks/li-d1:$PWD/providers
 shift
 case "$1" in
     independent_oracle) exec "$PYO3_PYTHON" -B -m general.independent_oracle ;;
-    independent_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_independent ;;
+    independent_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_independent general.test_independent_audit ;;
+    independent_study|independent_scale) exec "$PYO3_PYTHON" -B -m "general.$1" "$2" ;;
     recovery|recovery_extension)
         study=H1
         if [[ "$1" == recovery_extension ]]; then study=H2; fi

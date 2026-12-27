@@ -486,6 +486,18 @@ _REFERENCE_GUEST = {
 
 [
     qualification_test(
+        name = "independent_" + key,
+        args = ["general", "independent_study" if key in ["dp", "mep"] else "independent_scale", key],
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        exec_properties = _REFERENCE_GUEST,
+        timeout = "eternal",
+    )
+    for key in ["dp", "mep", "504", "864", "4096"]
+]
+
+[
+    qualification_test(
         name = "general_standard_" + str(n),
         args = ["general", "scale", str(n)],
         inputs = [":general_inputs"],
