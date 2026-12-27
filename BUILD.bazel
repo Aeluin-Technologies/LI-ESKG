@@ -616,6 +616,18 @@ qualification_test(
     for frame in (["original", "additional", "third"] if dataset in ["abt-buy", "amazon-google", "dblp-acm"] else ["original"])
 ]
 
+[
+    qualification_test(
+        name = "key_" + frame + "_" + dataset.replace("-", "_"),
+        args = ["general", "key_panel", dataset, frame],
+        inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/literal_*.jsonl", "docs/general/supplements/conditional_*.jsonl"]),
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
+    for frame in (["original", "additional", "third"] if dataset in ["abt-buy", "amazon-google", "dblp-acm"] else ["original"])
+]
+
 qualification_test(
     name = "general_collision",
     args = ["general", "collision"],
