@@ -548,6 +548,17 @@ qualification_test(
     for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
 ]
 
+[
+    qualification_test(
+        name = "token_" + dataset.replace("-", "_"),
+        args = ["general", "token_panel", dataset],
+        inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/literal_*.jsonl", "docs/general/supplements/forest_*.jsonl"]),
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
+]
+
 qualification_test(
     name = "general_orbit",
     args = ["general", "orbit"],
