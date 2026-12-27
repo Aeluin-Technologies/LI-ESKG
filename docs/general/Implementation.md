@@ -41,6 +41,9 @@ includes group counts and the number of excessive full-frame gaps.
 from verified groups without supplying latent truths to the estimator.
 [O1](OrbitResults.md) bounds attainable losses for the exact L1 target
 by grouping indistinguishable pairs on the six original frames.
+[F1](ForestResults.md) evaluates a separate normalized copying experiment
+with exact co-reference marginals over a finite set of orders. This
+bounded Python comparator has no publication or persistence interface.
 The [same-worker control](HistoryControl.md) documents a GitHub performance
 alert. All studies withhold publication.
 
