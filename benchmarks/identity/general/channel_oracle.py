@@ -137,7 +137,9 @@ def enumerated(data: Projection, n: int) -> tuple[Tails, NDArray[np.float64]]:
     for calculated, reported in zip(
         tails, (result["probabilities"], result["complements"]), strict=True
     ):
-        if not np.allclose(calculated, reported, rtol=0.0, atol=1e-10):
+        if np.shape(reported) != calculated.shape or not np.all(
+            np.abs(calculated - reported) < 1e-10
+        ):
             raise ValueError("inconsistent exact tails")
     return tails, masses
 

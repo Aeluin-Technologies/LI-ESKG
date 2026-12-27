@@ -37,6 +37,8 @@ class DesignStudy(unittest.TestCase):
             self.assertLess(error, 1e-10)
             self.assertEqual(int(cross.sum()), 16)
             for name, (p, q) in tails.items():
+                if name.startswith("matched"):
+                    np.testing.assert_array_equal(q[~cross], 1.0)
                 target = (
                     np.where(cross, 0.25, 0.0) if name.startswith("matched") else 1 / 9
                 )

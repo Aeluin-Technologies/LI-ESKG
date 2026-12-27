@@ -129,8 +129,11 @@ def compare(pop: Population) -> tuple[dict[str, Tails], np.ndarray, float]:
         error = max(error, discrepancy(p + q, 1), discrepancy(sums, 1))
         if np.any(p[~cross] != 0) or np.any(p[cross] <= 0) or np.any(q <= 0):
             raise ArithmeticError("incorrect pair support")
+        # Normalize the independently summed tails after verifying them.
+        # Structural negatives then have exactly (0,1), even under roundoff.
+        total = p + q
         result["general_v" + str(version)] = unrestricted
-        result["matched_v" + str(version)] = tails
+        result["matched_v" + str(version)] = (p / total, q / total)
     return result, cross, error
 
 
@@ -163,6 +166,7 @@ def run(scenario: int) -> dict:
     error = 0.0
     realized = np.empty((N, 4))
     expected = np.empty_like(realized)
+    brier = np.empty_like(realized)
     actual = []
     predictions = {key: [] for key in NAMES}
     for rep in range(N):
@@ -181,6 +185,9 @@ def run(scenario: int) -> dict:
             risks = -xlogy(t, p) - xlogy(u, q)
             if np.any(risks < entropy - TOL):
                 raise ArithmeticError("conditional KL violation")
+            squared = t * q**2 + u * p**2
+            error = max(error, discrepancy(squared - t * u, (p - t) ** 2))
+            brier[rep, column] = squared.mean()
             expected[rep, column] = risks.mean()
             realized[rep, column] = -np.log(np.where(truth, p, q)).mean()
     rng = np.random.default_rng([20261229, scenario])
@@ -196,6 +203,9 @@ def run(scenario: int) -> dict:
         "worlds": 4140,
         "bijections": 24,
         "max_error": error,
+        "expected_brier_all_pairs": dict(
+            zip(NAMES, brier.mean(axis=0).tolist(), strict=True)
+        ),
         "cross_source": {
             key: scores(actual, *np.concatenate(values, axis=1))
             for key, values in predictions.items()
