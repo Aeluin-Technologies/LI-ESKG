@@ -485,8 +485,8 @@ impl Book {
     }
 
     /// Recompute one separately authorized field diagnostic for a sealed
-    /// set snapshot. Requires the deterministic routed solver, the exact
-    /// historical plan and sufficient budget for both replay and assessment.
+    /// set snapshot. Requires the exact historical plan, either the routed
+    /// method or explicit trajectory reseating, and a replay and query budget.
     /// The field distribution is a private derivative without a receipt.
     /// Retain the host fence until the result is no longer in use.
     ///
@@ -526,8 +526,12 @@ impl Book {
             guides: &p.guides,
             anchor,
         };
-        let report = histories::analyze(&projection, &query, &live)
-            .map_err(|_| Error::Invalid)?;
+        let report = if p.method == Method::TrajectoryReseat {
+            histories::analyze_reseating(&projection, &query, &live)
+        } else {
+            histories::analyze(&projection, &query, &live)
+        }
+        .map_err(|_| Error::Invalid)?;
         if report.method != p.method ||
             output_pin(&report.run, report.law.total_offset())? !=
                 receipt.outcome

@@ -438,3 +438,42 @@ fn sets_reject_unverified_custody_and_legacy_lineage() -> Test {
     assert!(fresh.history.is_empty());
     Ok(())
 }
+
+#[test]
+fn reseating_must_be_authorized_and_replayed_by_method() -> Test {
+    let mut lease = Host {
+        snapshot: Some(SETS.to_owned()),
+        ..Host::default()
+    };
+    let mut first = plan()?;
+    first.method = Method::TrajectoryReseat;
+    let mut book = Book::default();
+    let run = book.solve_sets(&mut lease, &first, || true)?;
+    let anchor = Anchor {
+        row: 1,
+        field: 0,
+        earlier: 0,
+    };
+    assert!(matches!(
+        book.assess_sets(&mut lease, &first, anchor, || true),
+        Err(Error::Denied)
+    ));
+    lease.anchor = true;
+    let state = book.assess_sets(&mut lease, &first, anchor, || true)?;
+    assert_eq!(state.log_states.len(), 3);
+    let mut reopened = Book::reopen(&lease, lease.history.clone())?;
+    assert_eq!(run, reopened.solve_sets(&mut lease, &first, || true)?);
+    assert_eq!(
+        state.log_states,
+        reopened
+            .assess_sets(&mut lease, &first, anchor, || true)?
+            .log_states
+    );
+    first.method = Method::Exact;
+    assert!(matches!(
+        reopened.solve_sets(&mut lease, &first, || true),
+        Err(Error::Conflict)
+    ));
+    assert_eq!(lease.history.len(), 1);
+    Ok(())
+}
