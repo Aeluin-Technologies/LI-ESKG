@@ -104,6 +104,16 @@ class ProjectionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             project((*rows, Row(3, 0, ("x" + chr(0xD800), None))))
 
+    def test_one_retained_table_contributes_to_two_fresh_rows(self):
+        from .key_model import solve
+
+        # Three different keys. At half retention the total evidence
+        # ratio is 67/80. The link contribution is 13/80, including the
+        # possibility that two fresh rows join the one retained row.
+        x = solve([0, 1], [0, 1], [0, 1, 2], [0.2, 0.3, 0.4], "fixed")
+        self.assertAlmostEqual(x.table[0, 0][0], 13 / 67, places=13)
+        self.assertAlmostEqual(x.audit["prediction"][0], math.log(67 / 80), places=13)
+
     def test_saturated_and_extremes(self):
         from .key_model import solve
 

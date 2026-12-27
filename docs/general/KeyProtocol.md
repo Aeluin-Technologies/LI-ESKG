@@ -100,7 +100,7 @@ J_h=m_h(m_h−1)/(1+α_h). For the singleton pool use A=1 and J=0.
    colour and zero otherwise. The same-colour opposite tail is
    α_h/(1+α_h). Distinct members of the singleton pool never share a colour.
 2. A retained h and a fresh row link with probability A_h/D.
-3. Two fresh rows link with probability 1/(D+1)+Σ_h J_h/[D(D+1)].
+3. Two fresh rows link with probability 1/(D+1)+(M+Σ_h J_h)/[D(D+1)].
    Seat the first fresh row. It either opens a table or joins a table
    selected by size. The sum of squared sizes averages to M+Σ_h J_h.
 
@@ -113,7 +113,7 @@ No clipping of probabilities or losses.
 
 Eliminate counts by backward log-sum-exp on cumulative retained count,
 then use the normalized count transitions. Carry suffix conditional
-means of 1/D, 1/[D(D+1)] and 1/(D+1)+Σ_future J_h/[D(D+1)]. Propagate
+means of 1/D, 1/[D(D+1)] and 1/(D+1)+(M+Σ_future J_h)/[D(D+1)]. Propagate
 prefix probability and its past J sum. To correlate a past group with
 each subsequent group also propagate prefix mass times its fresh
 proportion, that value times past J, and prefix mass times its retained
@@ -201,3 +201,17 @@ a diagonal only for a group of size one. Require all 43 contrasts,
 2,000 valid draws and matching repeated controls to 1e−10. Distinguish
 normalized, exponential and product underflows. Keep all linked-pair
 counts inside aggregate diagnostics. No annotation or key in exports.
+
+## Pre-scoring correction at 507ab93
+
+The [independent partition sum and saturation check](https://app.buildbuddy.io/invocation/a44803e3-da8c-4e62-960d-bae04d625bd6)
+rejected the original expression for two fresh rows before any K1 frame
+was scored. It omitted M, the diagonal of the sum of squared sizes.
+The expressions above now include M once at the terminal count. The
+first fresh row opens a new table with weight θ or joins a table of
+size b with weight b. The second can join that table with weight 1 or
+b+1 respectively. The numerator is θ+Σ b(b+1) = D+M+Σ b(b−1).
+When M=1 this gives 1/(θ+1). The earlier expression gave 1/(θ+2). The correction
+does not change the declared model, frame, bootstrap, priors or gates.
+The [mathematical correction](MathKeyCorrection.md) supersedes the
+two-fresh-row calculation in the original review.

@@ -68,7 +68,9 @@ fn backward(
         after.push(Future {
             inv: 1. / d,
             scale: 1. / (d * (d + 1.)),
-            fresh: 1. / (d + 1.),
+            // The sum of squared sizes includes the diagonal m.
+            // Off-diagonal terms enter once through the excess moments.
+            fresh: (d + m as f64) / (d * (d + 1.)),
             mean,
             second,
         });
