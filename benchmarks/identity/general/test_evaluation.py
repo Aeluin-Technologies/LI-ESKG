@@ -17,6 +17,13 @@ class Evaluation(unittest.TestCase):
         with self.assertRaises(ValueError):
             partition([3, 3], [0, -1])
 
+    def test_rounded_large_tail_is_not_certainty(self):
+        for p, q in (([1.0, 1e-40], [1e-40, 1.0]), ([1e-40, 1.0], [1.0, 1e-40])):
+            result = scores([True, False], p, q)
+            self.assertEqual(result["risk_coverage"][-1][1], 0.0)
+        exact = scores([True, False], [1.0, 0.0], [0.0, 1.0])
+        self.assertEqual(exact["risk_coverage"][-1][1], 1.0)
+
     def test_loss(self):
         self.assertEqual(scores([True, False], [0, 1], [1, 0])["log_loss"], "infinite")
         self.assertIsNone(scores([True, False], [0.8, 0.2], [0.2, 0.8])["slope"])

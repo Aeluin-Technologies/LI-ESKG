@@ -190,8 +190,9 @@ def scores(
             error += abs(float((p[m] - y[m]).sum()))
     risk = []
     for threshold in (0.5, 0.75, 0.9, 0.95, 0.99, 0.995, 1.0):
-        positive = p >= threshold
-        negative = (q >= threshold) & ~positive
+        # A rounded 1.0 can coexist with a strictly positive opposing tail.
+        positive = (q == 0) if threshold == 1 else p >= threshold
+        negative = ((p == 0) if threshold == 1 else q >= threshold) & ~positive
         kept = int((positive | negative).sum())
         fp = int((positive & (y == 0)).sum())
         fn = int((negative & (y == 1)).sum())

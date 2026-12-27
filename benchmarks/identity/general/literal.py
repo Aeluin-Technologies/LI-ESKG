@@ -146,6 +146,12 @@ def evaluate(train: Population, test: Population, dataset: str) -> dict:
             "binary_and_structure": raw | details,
             "conditional_sides": precision(report, selection) if law else None,
             "solve_and_wire_seconds": elapsed,
+            "conditional_pairs_below_uniform_step": int(
+                np.count_nonzero(
+                    np.minimum(report["probabilities"], report["complements"])
+                    < 2.0**-53
+                )
+            ),
             "solver_work": report.get("work"),
             "solver_bytes": report.get("bytes"),
         }
@@ -170,6 +176,10 @@ def evaluate(train: Population, test: Population, dataset: str) -> dict:
             "prevalence",
         )
     }
+    for model in ("urn", "iid", "v1", "v2"):
+        paired[model + "_conditional_minus_empirical"] = (
+            draws[model + "_conditional"] - draws[model + "_empirical"]
+        )
     return {
         "dataset": dataset,
         "protocol": "L1",
