@@ -19,6 +19,9 @@ FOREST = "674d2dc5d76988ea5c1a1b3889d8e60c6dad8636"
 
 LEARNING = "ca955dc3e9d16ccc9a9c4828bb2aab7ebc4c7096"
 
+SUBSET = "a90266df16ad6f2845b16627b2ddc108246d46c7"
+EXHAUSTIVE = "04a960242449a652e801e355af8a9ca848e85df2"
+
 
 def require(condition: bool, key: str) -> None:
     if not condition:
@@ -44,6 +47,8 @@ def snapshot() -> dict:
                 ORBIT,
                 FOREST,
                 LEARNING,
+                SUBSET,
+                EXHAUSTIVE,
             )
         },
         "manifest",
@@ -61,6 +66,8 @@ def snapshot() -> dict:
         (RECOVERY, {"general_recovery"}, 2),
         (EXTENSION, {"general_recovery_extension"}, 3),
         (ORBIT, {"general_orbit"}, 1),
+        (SUBSET, {"general_subset_oracle", "general_subset_study"}, 5),
+        (EXHAUSTIVE, {"general_subset_exhaustive"}, 2),
         (LEARNING, {"general_learning_oracle", "general_learning"}, 4),
         (FOREST, {"forest_" + name for name in PANELS}, 7),
     ):
@@ -541,6 +548,100 @@ def learning(data: dict) -> None:
                 )
 
 
+SAMPLERS = {"auxiliary", "partial", "collapsed", "uniform_split", "guided_split"}
+LOSSES = {"Binder", "asymmetric", "VI"}
+
+
+def population_study(r: dict, protocol: str, seed: int) -> None:
+    require(
+        r["protocol"] == protocol
+        and r["seed"] == seed
+        and r["replicates"] == sum(r["scenarios"]) == 100
+        and r["resamples"] == 2000
+        and r["roster"] == 12
+        and r["queries"] == 66
+        and r["critical"] == 8
+        and r["status"] == "indeterminate"
+        and r["budget"]
+        == {"work": 10**12, "bytes": 2**29, "chains": 4, "draws": 1024, "burn": 512}
+        and r["selection"]
+        == {
+            "profile": "standard_entity_resolution",
+            "prior": {"family": "mep-v1", "lambda_ppm": 250000, "discount_ppm": 0},
+        }
+        and set(r["methods"]) == SAMPLERS,
+        protocol,
+    )
+    for result in r["methods"].values():
+        counts = result["diagnostics"]
+        require(
+            sum(counts.values()) == 7300
+            and counts["constant"] >= 100
+            and set(result["risk"]) == LOSSES,
+            protocol,
+        )
+
+
+def subset(data: dict) -> None:
+    a = data["general_subset_oracle"]
+    b = data["general_subset_exhaustive"]
+    require(
+        a["protocol"] == b["protocol"] == "X1"
+        and a["cases"] == 35
+        and a["profiles"] == 5
+        and 0 <= a["max_error"] < 1e-10
+        and 0 <= a["profile_error"] < 1e-10
+        and b["index"] == 0
+        and b["roster"] == 12
+        and b["worlds"] == 4213597
+        and b["actions"] == 512
+        and 0
+        <= min(b["errors"].values())
+        <= max(b["errors"].values())
+        == b["max_error"]
+        < 1e-10,
+        "X1 oracles",
+    )
+    r = data["general_subset_study"]
+    population_study(r, "X1", 20270101)
+    require(
+        r["scenarios"] == [16, 39, 22, 23] and set(r["reference"]["risks"]) == LOSSES,
+        "X1",
+    )
+    totals = {loss: [0, 0] for loss in LOSSES}
+    for result in r["methods"].values():
+        for arm in ("empirical", "conditional"):
+            scores = result[arm]["scores"]
+            require(
+                scores["n"] == 6600
+                and scores["positive"] == 1537
+                and result[arm]["zero_tails"] == 0
+                and 0
+                <= result[arm]["mean_absolute_error"]["mean"]
+                <= result[arm]["max_absolute_error"]
+                <= 1,
+                arm,
+            )
+        for loss, cost in result["risk"].items():
+            totals[loss][0] += cost["missed"]
+            totals[loss][1] += cost["misordered"]
+            parts = [
+                cost[k] for k in ("search_unique", "selection_unique", "total_unique")
+            ]
+            search, selection, total = (p["mean"] for p in parts)
+            require(
+                all(p["n"] == 100 and p["valid"] == 2000 for p in parts)
+                and cost["search"] == parts[0]
+                and 0 <= selection < search
+                and abs(total - search - selection) < 1e-10,
+                loss,
+            )
+    require(
+        totals == {"Binder": [350, 20], "asymmetric": [101, 8], "VI": [287, 22]},
+        "X1 decomposition",
+    )
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -551,3 +652,4 @@ if __name__ == "__main__":
     orbits(reports)
     forests(reports)
     learning(reports)
+    subset(reports)

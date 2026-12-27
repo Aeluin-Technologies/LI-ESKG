@@ -1,4 +1,18 @@
 {
+  "04a9602": {
+    "commit": "04a960242449a652e801e355af8a9ca848e85df2",
+    "invocation": "0e51e36c-00eb-4e03-a5eb-7c4ef408c779",
+    "passed": 2,
+    "seconds": {
+      "general_subset_exhaustive": 29.4
+    },
+    "sha256": {
+      "general_subset_exhaustive": "58fca2b4a1892ff45bfda604fd02682bf0665e3c6bb436647fefbe5d361165aa"
+    },
+    "test_cache": false,
+    "tracked_files": 581,
+    "tree": "7686c9289e95933cd9badec838ba7ae4e50ce225"
+  },
   "1ce6680": {
     "commit": "1ce66801bfc096d502c4d68508fe69b0675b8bc6",
     "invocation": "23187582-ef9b-447b-a14f-6f9d288ee618",
@@ -134,6 +148,22 @@
     "test_cache": false,
     "tracked_files": 482,
     "tree": "edbec0ab762177dab752572b0fdb40bfbd10c33c"
+  },
+  "a90266d": {
+    "commit": "a90266df16ad6f2845b16627b2ddc108246d46c7",
+    "invocation": "92c65a79-596c-4f67-abad-c09e291b3dd9",
+    "passed": 5,
+    "seconds": {
+      "general_subset_oracle": 26.2,
+      "general_subset_study": 73.1
+    },
+    "sha256": {
+      "general_subset_oracle": "5864d60d039acf27ba81ccad5249df43b1b13782a47d810d53050820b3c27e7d",
+      "general_subset_study": "022e4946108e529367b70b0dfd1b8b469a38ef132735c535a8a599c50d43e519"
+    },
+    "test_cache": false,
+    "tracked_files": 580,
+    "tree": "02aa66beec86bcfd8370ff3379fb63408b0301a3"
   },
   "ca955dc": {
     "commit": "ca955dc3e9d16ccc9a9c4828bb2aab7ebc4c7096",
