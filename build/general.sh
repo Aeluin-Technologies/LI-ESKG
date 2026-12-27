@@ -11,6 +11,9 @@ ln -s "$CARGO_TARGET_DIR/debug/liblicorne.so" "$TEST_TMPDIR/bin/licorne.so"
 export PYTHONPATH="$PWD/benchmarks/identity:$PWD/benchmarks/li-d1:$PWD/providers/splink/integration:$PWD/providers/splink/src:$TEST_TMPDIR/bin"
 shift
 case "$1" in
+    recovery)
+        "$PYO3_PYTHON" -B -m unittest general.test_recovery
+        exec "$PYO3_PYTHON" -B -m general.recovery ;;
     recovery_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_recovery ;;
     literal_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_literal general.test_group ;;
     oracle)

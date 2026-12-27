@@ -414,7 +414,7 @@ filegroup(
         runner = "build/qualify.sh",
         timeout = "long",
     )
-    for name in ["oracle", "methods", "literal_tests", "recovery_tests"]
+    for name in ["oracle", "methods", "literal_tests", "recovery_tests", "recovery"]
 ]
 
 [
