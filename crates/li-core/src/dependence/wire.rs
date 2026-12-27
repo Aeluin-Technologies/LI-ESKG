@@ -173,8 +173,17 @@ impl Write for Limited {
 /// Measure the entire result before allocation. Callers must validate the
 /// finiteness of domain floats before serialization.
 pub fn encode<T: Serialize>(result: &T) -> Result<String, ModelError> {
+    encode_bounded(result, MAX_OUTPUT)
+}
+
+/// Enforce a stricter per-route byte ceiling on both passes of the encoder.
+/// The global ceiling applies even when the caller requests a larger limit.
+pub fn encode_bounded<T: Serialize>(
+    result: &T,
+    limit: usize,
+) -> Result<String, ModelError> {
     let mut out = Limited {
-        limit: MAX_OUTPUT,
+        limit: limit.min(MAX_OUTPUT),
         used: 0,
         buffer: None,
     };

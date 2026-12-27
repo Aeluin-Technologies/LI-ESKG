@@ -237,3 +237,15 @@ fn bounded_shapes_and_numeric_refusals() -> Result<(), ModelError> {
     assert!(wire::decode::<usize>(&oversized).is_err());
     Ok(())
 }
+
+#[test]
+fn stricter_wire_limit_preserves_exact_boundary() -> Result<(), ModelError> {
+    let payload = vec!["λ", "x"];
+    let result = wire::encode(&payload)?;
+    assert_eq!(wire::encode_bounded(&payload, result.len())?, result);
+    assert_eq!(
+        wire::encode_bounded(&payload, result.len() - 1),
+        Err(ModelError::Wire)
+    );
+    Ok(())
+}
