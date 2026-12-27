@@ -44,6 +44,11 @@ by grouping indistinguishable pairs on the six original frames.
 [F1](ForestResults.md) evaluates a separate normalized copying experiment
 with exact co-reference marginals over a finite set of orders. This
 bounded Python comparator has no publication or persistence interface.
+[F2](TokenResults.md) tests three [normalized text laws](TokenProtocol.md)
+on the same finite order design. Only preauthorized research workers may
+use `general_token_v1`. Its directional ratios are confidential alternatives
+for a single parent. Keep the ratios, fitted counts and input projections
+outside receipts. All six panels retain abstention.
 [U1](LearningResults.md) learns a shared finite parameter from independent
 small training populations with uncertain membership. Reviews are optional
 measurements with known error rates. The private `general_learn_v1` binding
