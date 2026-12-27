@@ -418,6 +418,14 @@ filegroup(
 ]
 
 qualification_test(
+    name = "general_sample_risk_study",
+    args = ["general", "sample_risk_study"],
+    inputs = [":general_inputs"],
+    runner = "build/qualify.sh",
+    timeout = "eternal",
+)
+
+qualification_test(
     name = "general_subset_study",
     args = ["general", "subset_study"],
     inputs = [":general_inputs"],

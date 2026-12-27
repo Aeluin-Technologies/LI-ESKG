@@ -72,11 +72,13 @@ def model(rows: list[dict]) -> dict:
     }
 
 
-def design(index: int) -> tuple[dict, list[bool], int]:
+def design(
+    index: int, *, namespace: str = f"{SEED}/X1"
+) -> tuple[dict, list[bool], int]:
     """Draw one global scenario and return separate solver data and truth."""
     if not 0 <= index < REPS:
         raise ValueError("unregistered population")
-    prefix = f"{SEED}/X1/{index}/"
+    prefix = f"{namespace}/{index}/"
     rng = Random(
         int.from_bytes(hashlib.sha256((prefix + "population").encode()).digest(), "big")
     )
@@ -167,7 +169,7 @@ def interval(values: list[float | None], counts: np.ndarray) -> dict:
     }
 
 
-def sample(data: dict, method: str) -> dict:
+def sample(data: dict, method: str, *, include_worlds: bool = False) -> dict:
     """Apply the historical gate unchanged and keep both estimators separate."""
     run = solve(data | {"method": method})
     if (
@@ -212,7 +214,16 @@ def sample(data: dict, method: str) -> dict:
         != 73
     ):
         raise ArithmeticError("unaccounted failure")
+    private = {}
+    if include_worlds:
+        private = {
+            "draws": run["worlds"],
+            "sample_risks": {
+                a["name"]: a["risk"] for a in actions if a["name"] in LOSSES
+            },
+        }
     return {
+        **private,
         "search": search,
         "choices": choices,
         "diagnostic": diagnostic,
