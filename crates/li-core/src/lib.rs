@@ -22,6 +22,7 @@ pub mod partition;
 pub mod population;
 pub mod probability;
 pub mod scoped;
+pub mod truth;
 
 pub use command::*;
 pub use decision::*;
