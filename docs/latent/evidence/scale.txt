@@ -1,0 +1,10 @@
+GROUP n=256 slots=393216 terms=11135 bytes=164000 elapsed_us=174
+SCALE n=256 edges=255 queries=1 draws=4 work=411636 bytes=94368 elapsed_us=1852
+GROUP n=504 slots=1524096 terms=23303 bytes=314784 elapsed_us=330
+SCALE n=504 edges=503 queries=1 draws=4 work=1560372 bytes=181664 elapsed_us=6109
+GROUP n=1024 slots=6291456 terms=51459 bytes=630944 elapsed_us=694
+SCALE n=1024 edges=1023 queries=1 draws=4 work=6365172 bytes=364704 elapsed_us=25121
+GROUP n=2048 slots=25165824 terms=106546 bytes=1253536 elapsed_us=1421
+SCALE n=2048 edges=2047 queries=1 draws=4 work=25313268 bytes=725152 elapsed_us=95879
+GROUP n=4096 slots=100663296 terms=218252 bytes=2498720 elapsed_us=3023
+SCALE n=4096 edges=4095 queries=1 draws=4 work=100958196 bytes=1446048 elapsed_us=379227

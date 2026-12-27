@@ -55,6 +55,37 @@ jobs:
       - name: Typecheck with pyright
         run: uvx --with pytest pyright python
 
+  splink:
+    name: Verify the optional Splink provider
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: providers/splink
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+        with:
+          version: "0.13.10"
+          python-version: "3.13"
+
+      - name: Install the locked scientific dependencies
+        run: uv sync --locked
+
+      - name: Check formatting and lint the adapter
+        run: |
+          uvx ruff@0.17.4 format --check src tests
+          uvx ruff@0.17.4 check src tests
+
+      - name: Check the native type contract
+        run: uv run --locked pyright --project pyproject.toml --pythonpath .venv/bin/python
+
+      - name: Exercise real Splink and DuckDB on synthetic records
+        run: uv run --locked python -B -m unittest discover -s tests -v
+
   clippy:
     name: Run clippy
     needs: [style]

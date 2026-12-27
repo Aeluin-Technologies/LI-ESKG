@@ -116,14 +116,28 @@ fn archive_contract(name: &str) -> Test<ScientificContract> {
 }
 
 fn record(manifest: &Manifest) -> Test<Vec<u8>> {
+    envelope_record(
+        "li/identity-blocks/v1",
+        manifest.bytes(),
+        manifest.digest(),
+        manifest.blocks(),
+    )
+}
+
+fn envelope_record(
+    profile: &str,
+    length: usize,
+    digest: blake3::Hash,
+    blocks: &[blake3::Hash],
+) -> Test<Vec<u8>> {
     let mut references = String::new();
-    for digest in manifest.blocks() {
+    for digest in blocks {
         write!(references, "{}", digest.to_hex())?;
     }
     let mut body = serde_json::json!({"fields":{
-        "profile":"li/identity-blocks/v1",
-        "length":manifest.bytes().to_string(),
-        "digest":manifest.digest().to_hex().to_string(),
+        "profile":profile,
+        "length":length.to_string(),
+        "digest":digest.to_hex().to_string(),
         "references":references
     },"type":"ProposalBlocks"});
     // Cedar can enable serde_json's insertion-order feature transitively.
@@ -310,5 +324,73 @@ fn largest_supported_manifest_fits_the_unchanged_nominal_budget() -> Test {
     let schema = Schema::compile(include_str!("../../archive.golt"))?;
     schema.validate("ProposalBlocks", &body)?;
     assert!(body.len() <= 65_536);
+    Ok(())
+}
+
+/// Receiver reconstructs its approved cut separately from the offered archive.
+pub(crate) fn consume_population<'a>(
+    owner: &super::population::PopulationOwner,
+    offered: &li_storage::ledger::population::handoff::Archive,
+    blocks: impl IntoIterator<Item = &'a [u8]>,
+    denied: Option<Stage>,
+) -> Test<li_storage::ledger::population::handoff::Hypotheses> {
+    use li_storage::ledger::population::handoff::{Archive, TRANSPORT};
+    use li_storage::ledger::population::{Exchange, PROFILE};
+    let expected = Exchange {
+        profile: PROFILE,
+        revision: CommitVersion::new(1),
+        proposal: &owner.reviewed,
+        digest: owner.reviewed.digest()?,
+    };
+    let sealed = Archive::seal(expected)?;
+    if offered.descriptor() != sealed.descriptor() ||
+        !owner.gate.consumer_read(false)?
+    {
+        return Err("unavailable".into());
+    }
+    let (length, digest, blocks_pin) = sealed.descriptor();
+    let bytes = envelope_record(TRANSPORT, length, digest, blocks_pin)?;
+    let original = serialize(&expected)?;
+    let mut verified = None;
+    let delivery = Delivery {
+        owner: &owner.gate,
+        sink: Classification::Restricted,
+        denied,
+        bytes,
+        original: &original,
+    };
+    review(
+        delivery,
+        &archive_contract("PopulationBlocks")?,
+        &archive_contract("ReadPopulationBlocks")?,
+        Schema::compile(include_str!("../../archive.golt"))?,
+        "ProposalBlocks",
+        || {
+            let value = sealed.recover(blocks)?;
+            let recovered = serialize(&Exchange {
+                profile: PROFILE,
+                revision: value.revision(),
+                proposal: value.proposal(),
+                digest: value.proposal().digest()?,
+            })?;
+            verified = Some(value);
+            Ok(recovered)
+        },
+    )?;
+    verified.ok_or_else(|| "incomplete population".into())
+}
+
+#[test]
+fn largest_population_archive_fits_unchanged_gol_shape() -> Test {
+    let blocks = vec![blake3::hash(b"example"); 513];
+    let bytes = envelope_record(
+        li_storage::ledger::population::handoff::TRANSPORT,
+        (32 << 20) + 128,
+        blake3::hash(b"full"),
+        &blocks,
+    )?;
+    Schema::compile(include_str!("../../archive.golt"))?
+        .validate("ProposalBlocks", &bytes)?;
+    assert!(bytes.len() <= 65_536);
     Ok(())
 }

@@ -251,3 +251,127 @@ fn registered_prior_is_scoped_and_transferred_with_the_seal() -> Test {
     assert_eq!(journal.commit(p), Err(Error::Denied));
     Ok(())
 }
+
+#[test]
+fn population_requires_closed_authority_on_every_action() -> Test {
+    use li_storage::ledger::population::Journal;
+    use support::population::PopulationOwner;
+    let owner = PopulationOwner::independent()?;
+    let p = owner.reviewed.clone();
+    let m = &p.manifest;
+    let mut journal = Journal::open(
+        MemoryKvBackend::new(),
+        m.generation.scope().clone(),
+        &owner,
+    )?;
+    let leaked = Cell::new(false);
+    for right in [Right::Read, Right::Contribute, Right::Influence] {
+        owner.gate.revoke(Some(right))?;
+        assert_eq!(
+            journal.with_projection(m, || leaked.set(true)),
+            Err(Error::Denied)
+        );
+        assert_eq!(
+            journal.with_evidence(m, &p.basis, || leaked.set(true)),
+            Err(Error::Denied)
+        );
+        assert_eq!(journal.commit(p.clone()), Err(Error::Denied));
+    }
+    owner.gate.revoke(None)?;
+    let mut edited = p.clone();
+    edited.basis.providers[0].calibration_id += 1;
+    assert_eq!(
+        journal.with_evidence(m, &edited.basis, || leaked.set(true)),
+        Err(Error::Denied)
+    );
+    let mut modified = m.clone();
+    modified.observations[0] =
+        reference("tenantA", Kind::Observation, "not-authorized")?;
+    assert_eq!(
+        journal.with_projection(&modified, || leaked.set(true)),
+        Err(Error::Denied)
+    );
+    let version = journal.commit(p.clone())?.version;
+    owner.gate.revoke(Some(Right::Influence))?;
+    assert_eq!(
+        journal.export(&m.question, 1, version, |_| leaked.set(true)),
+        Err(Error::Denied)
+    );
+    assert!(!leaked.get());
+    owner.gate.revoke(Some(Right::Read))?;
+    assert!(matches!(
+        Journal::open(
+            journal.into_backend(),
+            m.generation.scope().clone(),
+            &owner
+        ),
+        Err(Error::Denied)
+    ));
+    Ok(())
+}
+
+#[test]
+fn global_hypotheses_require_exact_bytes_and_live_scientific_release() -> Test
+{
+    use li_storage::ledger::population::Journal;
+    use li_storage::ledger::population::handoff::{Archive, BLOCK_BYTES};
+    use support::population::PopulationOwner;
+    let owner = PopulationOwner::independent()?;
+    let p = &owner.reviewed;
+    let mut journal = Journal::open(
+        MemoryKvBackend::new(),
+        p.manifest.generation.scope().clone(),
+        &owner,
+    )?;
+    let v = journal.commit(p.clone())?.version;
+    journal
+        .export(&p.manifest.question, 1, v, |view| -> Test {
+            let sealed = Archive::seal(view)?;
+            let bytes = li_storage::postcard_adapter::serialize(&view)?;
+            assert!(bytes.len() > BLOCK_BYTES);
+            let chunks = || bytes.chunks(BLOCK_BYTES);
+            let r =
+                support::consume_population(&owner, &sealed, chunks(), None)?;
+            assert_eq!(r.proposal(), p);
+            assert_eq!(r.revision(), v);
+            let samples = r.draws().collect::<Vec<_>>();
+            assert_eq!(samples.len(), 128);
+            assert_eq!(samples.iter().map(|(_, mass)| mass).sum::<f64>(), 1.);
+            assert!(samples.iter().all(|(z, _)| z.len() == 504));
+            assert!(sealed.recover(chunks().skip(1)).is_err());
+            assert!(sealed.recover(chunks().rev()).is_err());
+            assert!(sealed.recover(chunks().chain(chunks().take(1))).is_err());
+            let mut bad = bytes.clone();
+            *bad.last_mut().ok_or("bytes")? ^= 1;
+            assert!(
+                support::consume_population(
+                    &owner,
+                    &sealed,
+                    bad.chunks(BLOCK_BYTES),
+                    None
+                )
+                .is_err()
+            );
+            for stage in [Stage::Read, Stage::Release] {
+                assert!(
+                    support::consume_population(
+                        &owner,
+                        &sealed,
+                        chunks(),
+                        Some(stage)
+                    )
+                    .is_err()
+                );
+            }
+            let mut wrong = view;
+            wrong.revision = li_core::CommitVersion::new(2);
+            let other = Archive::seal(wrong)?;
+            assert!(
+                support::consume_population(&owner, &other, chunks(), None)
+                    .is_err()
+            );
+            Ok(())
+        })?
+        .ok_or("missing transfer")??;
+    Ok(())
+}

@@ -34,9 +34,49 @@ qualification_test(
 )
 
 qualification_test(
+    name = "splink",
+    args = ["splink"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/tests/**/*.py",
+        "providers/splink/integration/**/*.py",
+        "providers/splink/uv.lock",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+qualification_test(
+    name = "retrieval",
+    args = ["retrieval"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/uv.lock",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+qualification_test(
     name = "gol",
     args = ["gol"],
     inputs = [":workspace"] + glob(["qualification/gol/**"]) + glob(["gol-source/**"], allow_empty = True),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+qualification_test(
+    name = "spicedb",
+    args = ["spicedb"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/integration/**/*.py",
+        "providers/splink/uv.lock",
+        "qualification/spicedb/*.py",
+    ]) + glob(["gol-source/schema.zed"], allow_empty = True),
     runner = "build/qualify.sh",
     timeout = "long",
 )
@@ -47,4 +87,296 @@ qualification_test(
     inputs = [":workspace"] + glob(["python/tests/**", "python/pyproject.toml", "python/uv.lock"]),
     runner = "build/qualify.sh",
     timeout = "eternal",
+)
+
+qualification_test(
+    name = "partitions",
+    args = ["partitions"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/integration/**/*.py",
+        "providers/splink/uv.lock",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+qualification_test(
+    name = "cohorts",
+    args = ["cohorts"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/integration/**/*.py",
+        "providers/splink/uv.lock",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+qualification_test(
+    name = "panels",
+    args = ["panels"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/uv.lock",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+qualification_test(
+    name = "stability",
+    args = ["stability"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/uv.lock",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+qualification_test(
+    name = "exchangeable",
+    args = ["exchangeable"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/uv.lock",
+        "providers/splink/integration/**/*.py",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+qualification_test(
+    name = "publication",
+    args = ["publication"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/integration/**/*.py",
+        "providers/splink/uv.lock",
+        "qualification/spicedb/*.py",
+        "providers/postgres/*.py",
+        "providers/postgres/*.sql",
+    ]) + glob(["gol-source/schema.zed"], allow_empty = True),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+qualification_test(
+    name = "temperature",
+    args = ["temperature"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/uv.lock",
+        "providers/splink/integration/**/*.py",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+qualification_test(
+    name = "references",
+    inputs = [
+        "benchmarks/li-d1/panel.py",
+        "qualification/references/compare.R",
+        "qualification/references/holdout.py",
+    ],
+    runner = "qualification/references/run.sh",
+    exec_properties = {
+        "container-image": "docker://docker.io/rocker/r-ver:4.5.2",
+    },
+    timeout = "long",
+)
+
+qualification_test(
+    name = "compare_priors",
+    args = ["compare_priors"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/uv.lock",
+        "providers/splink/integration/**/*.py",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "eternal",
+)
+
+qualification_test(
+    name = "population_candidates",
+    args = ["population_candidates"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/uv.lock",
+        "providers/splink/integration/**/*.py",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "eternal",
+)
+
+qualification_test(
+    name = "population",
+    args = ["population"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/uv.lock",
+        "providers/splink/integration/**/*.py",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "eternal",
+)
+
+[
+    qualification_test(
+        name = "balanced_" + panel,
+        args = ["balanced", panel],
+        inputs = [":workspace"] + glob([
+            "providers/splink/pyproject.toml",
+            "providers/splink/src/**/*.py",
+            "providers/splink/uv.lock",
+            "providers/splink/integration/**/*.py",
+        ]),
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for panel in ["sn", "restaurant", "triples", "pairs", "fresh"]
+]
+
+[
+    qualification_test(
+        name = "odds_" + panel,
+        args = ["balanced", panel, "odds"],
+        inputs = [":workspace"] + glob([
+            "providers/splink/pyproject.toml",
+            "providers/splink/src/**/*.py",
+            "providers/splink/uv.lock",
+            "providers/splink/integration/**/*.py",
+        ]),
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for panel in ["sn", "restaurant", "triples", "pairs", "fresh"]
+]
+
+[
+    qualification_test(
+        name = "extended_" + panel,
+        args = ["balanced", panel, "extended"],
+        inputs = [":workspace"] + glob([
+            "providers/splink/pyproject.toml",
+            "providers/splink/src/**/*.py",
+            "providers/splink/uv.lock",
+            "providers/splink/integration/**/*.py",
+        ]),
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for panel in ["dp", "py", "mep", "esc", "kolchin"]
+]
+
+qualification_test(
+    name = "population_scale",
+    args = ["scale"],
+    inputs = [":workspace", "qualification/scale/population_scale.rs"],
+    runner = "qualification/scale/run.sh",
+    timeout = "long",
+)
+
+qualification_test(
+    name = "population_evidence",
+    args = [],
+    inputs = glob(["docs/v3/evidence/*"]),
+    runner = "qualification/population/check.py",
+    exec_properties = {
+        "container-image": "docker://docker.io/library/python:3.13-slim-bookworm",
+    },
+    timeout = "short",
+)
+
+[
+    qualification_test(
+        name = "latent_" + panel,
+        args = ["latent", panel],
+        inputs = [":workspace"] + glob([
+            "providers/splink/pyproject.toml",
+            "providers/splink/src/**/*.py",
+            "providers/splink/uv.lock",
+            "providers/splink/integration/**/*.py",
+        ]),
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for panel in ["sn", "restaurant", "triples", "pairs", "known"]
+]
+
+[
+    qualification_test(
+        name = "variational_" + panel,
+        args = ["variational", panel],
+        inputs = [":workspace"] + glob([
+            "providers/splink/pyproject.toml",
+            "providers/splink/src/**/*.py",
+            "providers/splink/uv.lock",
+            "providers/splink/integration/**/*.py",
+        ]),
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for panel in ["sn", "restaurant", "triples", "pairs", "known"]
+]
+
+[
+    qualification_test(
+        name = "precision_" + panel,
+        args = ["latent", panel, "long"],
+        inputs = [":workspace"] + glob([
+            "providers/splink/pyproject.toml",
+            "providers/splink/src/**/*.py",
+            "providers/splink/uv.lock",
+            "providers/splink/integration/**/*.py",
+        ]),
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for panel in ["sn", "restaurant", "triples", "pairs", "known"]
+]
+
+qualification_test(
+    name = "channel_audit",
+    args = ["channel_audit"],
+    inputs = [":workspace"] + glob([
+        "providers/splink/pyproject.toml",
+        "providers/splink/src/**/*.py",
+        "providers/splink/uv.lock",
+        "providers/splink/integration/**/*.py",
+    ]),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+qualification_test(
+    name = "latent_evidence",
+    args = [],
+    inputs = glob(["docs/latent/evidence/*"]),
+    runner = "qualification/latent/check.py",
+    exec_properties = {
+        "container-image": "docker://docker.io/library/python:3.13-slim-bookworm",
+    },
+    timeout = "short",
+)
+
+qualification_test(
+    name = "legacy_candidates",
+    args = ["legacy_candidates"],
+    inputs = [":workspace"],
+    runner = "build/qualify.sh",
+    timeout = "long",
 )
