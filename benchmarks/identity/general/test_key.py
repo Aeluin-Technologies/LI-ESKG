@@ -73,3 +73,70 @@ class KeyTest(unittest.TestCase):
         for k, v in charge.items():
             with self.assertRaises(ValueError):
                 call(data | {k: v - 1})
+
+
+class ProjectionTest(unittest.TestCase):
+    def test_scalar_projection_and_residual(self):
+        from .key_model import Dictionary, key, project
+        from .sources import Row
+
+        rows = (
+            Row(0, 0, (None, "")),
+            Row(1, 1, ("", "é海abcde")),
+            Row(2, 1, ("é", "海")),
+        )
+        a = Dictionary(rows)
+        self.assertEqual(project(rows), [(None, ""), ("", "é海abcd"), ("é", "海")])
+        self.assertEqual(key(("", None), (3, 0)), ("", None))
+        self.assertEqual(key(("abc", ""), (0, 3)), (None, ""))
+        self.assertEqual(a.mass((None, "unknown"), (3, 0)), 0.5 * (1 / 3 + 2 / 5))
+        p = (1 + 1 / 1112065) / 3
+        self.assertAlmostEqual(
+            a.mass(("é", "?"), (3, 0)),
+            0.5 * (1 / 3 + 3 / 5 * p * (1 + 1 / 1112065) / 2),
+        )
+        self.assertAlmostEqual(
+            a.mass(("é", "海"), (1, 1)),
+            0.5 * (1 / 3 + 3 / 5 * p * 4 / 5 * (1 + 1 / 1112065) / 4),
+        )
+        with self.assertRaises(ValueError):
+            project((*rows, Row(3, 0, ("x" * 65537, None))))
+        with self.assertRaises(ValueError):
+            project((*rows, Row(3, 0, ("x" + chr(0xD800), None))))
+
+    def test_saturated_and_extremes(self):
+        from .key_model import solve
+
+        for rate in ("fixed", "integrated"):
+            x = solve([0] * 512, [0] * 512, [0] * 512, [1.0], rate)
+            self.assertLess(abs(x.audit["training"][0]), 1e-10)
+            self.assertLess(abs(x.audit["prediction"][0]), 1e-10)
+            self.assertAlmostEqual(x.table[0, 0][0], 1 / 513)
+            self.assertAlmostEqual(x.audit["prediction"][1], 0.5)
+            self.assertAlmostEqual(
+                x.audit["prediction"][2], 1 / 3 if rate == "integrated" else 1 / 4
+            )
+            pooled = solve([0, 1], [0, 0], list(range(512)), [1.0 / 1024] * 512, rate)
+            self.assertEqual(len(pooled.table), 1)
+            z = solve(
+                [0, 1],
+                [0, 1],
+                [h for h in range(256) for _ in range(2)],
+                [1 / 256] * 256,
+                rate,
+            )
+            self.assertEqual(len(z.table), 32896)
+            self.assertAlmostEqual(z.table[0, 0][0], z.table[255, 255][0])
+            self.assertAlmostEqual(z.table[1, 2][0], z.table[0, 255][0])
+
+    def test_positional_and_duplicate(self):
+        original = request()
+        for raw in (
+            json.dumps(list(original.values())),
+            json.dumps(original | {"selection": list(SPEC.values())}),
+            '{"rate":"fixed",' + json.dumps(original)[1:],
+            json.dumps(original | {"labels": [True, False]}),
+            json.dumps(original | {"work": 10**10 + 1}),
+        ):
+            with self.assertRaises(ValueError):
+                licorne.general_key_v1(raw)
