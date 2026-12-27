@@ -1,0 +1,21 @@
+# Independent prospective mathematical review of T5
+
+Reviewed the two proposed protocols and Python workers on the worktree based at 189776c. The proposed transition preserves the target in real arithmetic under the stated assumptions. Proceed to private implementation with the checks below. Rust execution and study results remain outside this review.
+
+For global scenario s, set α_h = θπ_sh and let f_ih denote the row emission after jointly integrating the row shock across fields. A compatible marked partition has weight proportional to p(s) Γ(θ)/Γ(θ+n) times the product over tables of α_h Γ(size) and member emissions. Summing tables within history h gives the rising factorial (α_h)_{m_h}. Ordered history assignments require no multinomial coefficient.
+
+Draw s using integrated blocks and then their histories conditional on s. Discard the tables completely. Each history update uses (m_{−i,h}+α_h) f_ih at fixed s. Restore all tables independently within histories by Ewens seating with birth weight α_h and one unit per earlier row of that history. Copying an earlier row gives the required size bias. Canonicalize globally and retain the paired scenario. These conditional steps imply invariance without requiring reversibility. The argument requires zero discount, positive masses, no residual table interactions and fixed final θ throughout each sweep.
+
+At either orientation the conditional link estimate is the normalized update probability of the partner history divided by 1+α_h. Sum the remaining history probabilities and the same-history split contribution directly. Enforce the T4 ceiling 1/(1+θ min π_sh) with 1e−10 slack on the reported conditional means even out of equilibrium. Sampled table frequencies may exceed that ceiling. Unbiased posterior interpretation requires stationarity.
+
+The small oracle correctly compares 4,140 partitions and 65,536 ordered assignments per scenario. The DP change of measure includes both the table-count factor and the gamma normalization. Check absolute evidence, prior normalization, both tails, scenarios, centered scores and conditional anchor reconstruction at deterministic tolerance. Keep Monte Carlo discrepancies descriptive. The oracle cannot verify each private transition. A tiny fixed transition identity would strengthen implementation coverage.
+
+For all six scale contrasts verify the individual T4 archive digests, request identity, prior and signed T5 minus T4 changes at the final gate. Preserve undefined rates, empirical Binder interpretation and all diagnostic vetoes across 33 small and 21 scale traces. Repeated draws and a single seeded workload limit inference. Successful controls establish neither convergence nor improved identification. Maintain abstention and publication denial.
+
+## Static implementation addendum
+
+Reviewed the working diff against 189776c, including sampler/reseat.rs, the binding and research journal. No blocking mathematical discrepancy found. The scenario refresh integrates old blocks, then reset samples full history classes. Allocation reconstructs counts, removes each row exactly once and uses centered row log emissions with the fixed roster concentration. No abandoned table influences this sweep. Each history has a separate list of earlier seats and a shared global birth counter. Canonicalization reads only the new labels. The saved scenario stays paired with that world, while the target score integrates scenarios. Literal supplements exclude this method.
+
+Both query directions use the current partner before reassignment. The separation calculation retains the nonmodal sum directly for a modal partner. For a nonmodal partner the subtraction leaves at least the unit modal weight. Chain summaries require twice the retained mass and preserve duplicates. Scaling rejects underflowed positive weights. Finite random resolution still limits rare moves.
+
+The explicit binding preserves abstention. The journal binds the method in the input and scenarios in the outcome, rechecks permission and uses the same method for anchor replay. The one-history fixture checks both tails at θ=8 while permitting separate identities. This was static review only. The new ceiling checks and measured outcomes remain for follow-up.

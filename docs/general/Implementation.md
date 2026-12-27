@@ -32,10 +32,11 @@ model. No new public identity contract is introduced.
 | Does the inference method matter? | [T2 matched approximation](SetTruthResults.md#matched-posterior-at-eight-observations) | Six MCMC kernels retain diagnostic vetoes. VI uses enumeration. SMC has finite order sensitivity. |
 | Can source quality be learned? | [T3 direct audits](SetTruthAuditResults.md) | Twelve rates pass marginal coverage under the simulation prior. Final reports alone cannot separate the stages. |
 | Can the same law handle short and long histories? | [T4 all-pair study](SetTruthPopulationResults.md) | The four-state M-EP design imposes a low link ceiling. Switching to DP produces many false links. Neither qualifies. |
+| Can a global redraw improve agreement? | [T5 trajectory sweeps](SetTruthReseatingResults.md) | The DP chains agree more closely. False joins and undefined tail diagnostics still rule out promotion. |
 
 The evidence layers are separate. [K5](TransferResults.md) uses real
 records with verified training and a different observation law.
-T1–T4 are synthetic studies. Their controlled results cannot supply a
+T1–T5 are synthetic studies. Their controlled results cannot supply a
 missing real-world calibration or transfer guarantee.
 
 ## Data path

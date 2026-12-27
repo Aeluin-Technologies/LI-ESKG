@@ -69,7 +69,8 @@ positivity in both directions. These conditional estimates support
 diagnostics only. Score the actual redrawn worlds for all-pair counts.
 
 This construction preserves the [same link ceiling](SetTruthCeiling.md).
-A finite draw average can exceed it. Do not truncate results or infer
+The maximum conditional estimate must satisfy this ceiling within
+1e−10. A finite draw frequency can exceed it. Never clip results or infer
 posterior correctness from satisfying the bound.
 
 ## Measurement and refusals

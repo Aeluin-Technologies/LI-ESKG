@@ -65,7 +65,9 @@ to these two observations gives the two conditional estimates
     link = p / (1 + α_h)
     separate = sum_{k != h} p_k + p α_h / (1 + α_h).
 
-Accumulate both tails without subtraction and average both orientations
+Compute separation directly. When h has maximal weight use the sum
+of all other weights. Otherwise subtract its weight from the total,
+which leaves at least the modal weight. Average both orientations
 as in the existing chain summaries. Check the maximum conditional
 estimate against the [T4 ceiling](SetTruthCeiling.md) plus 1e−10
 in every oracle and population run. Each contribution is bounded
@@ -86,6 +88,9 @@ input pinning, budget, cancellation, outcome commitment, replay and
 abstention requirements. Guides must be valid, but never filter
 assignments. Retain the identity of the chosen transition in the
 journal. A different method requires a separate scientific revision.
+The Book admits at most 131,072 guides per request. The private
+200,000-guide worker at 4,096 observations measures inference only.
+It cannot issue a journal receipt for that workload.
 The protocol excludes nonzero discount, literal urns, constraints
 between blocks, and uncertain shared rates outside the scenario law.
 The sampler uses finite precision and a deterministic pseudorandom

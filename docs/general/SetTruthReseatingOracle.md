@@ -50,7 +50,9 @@ anchor's history directly from the assigned value of row 7.
 Check prior totals, absolute log evidence, scenario probabilities, both
 pair tails and anchor marginals against the partition enumeration.
 Use strict absolute error below 1e-10 for deterministic identities.
-The [T4 ceiling](SetTruthCeiling.md) applies to exact probabilities only.
+The [T4 ceiling](SetTruthCeiling.md) applies to exact probabilities
+and T5's conditional estimates. An empirical frequency of sampled
+links can exceed the ceiling. Neither check certifies convergence.
 
 ## Sampling and vetoes
 
