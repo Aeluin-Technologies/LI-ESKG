@@ -503,6 +503,10 @@ def partition_review(request: str) -> str:
     """Exact private loss comparison for 2–6 observations, without writes."""
     ...
 
+def general_token_v1(request: str) -> str:
+    """Evaluate the private training-only token channel for alternative parents."""
+    ...
+
 def general_sample_risk_v1(request: str) -> str:
     """Compare hypothetical private actions from equal-weight partition draws."""
     ...

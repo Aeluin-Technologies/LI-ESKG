@@ -19,6 +19,7 @@ mod sealed;
 mod storage;
 mod study;
 mod subset;
+mod token;
 mod workspace;
 
 use core::{
@@ -53,6 +54,7 @@ fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
         subset::general_sample_risk_v1,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(token::general_token_v1, module)?)?;
     module.add_function(wrap_pyfunction!(general::general_decide, module)?)?;
     module
         .add_function(wrap_pyfunction!(identity::resolve_identity, module)?)?;
