@@ -142,10 +142,60 @@ def reference(tails, evidence, prior):
     return logs, np.exp(logs) @ FUNCTIONS[indices], pairs
 
 
+def relabel(d, queries):
+    """Reverse both rosters and rebuild every first-occurrence dictionary."""
+    fine, parents, labels = {}, {}, {}
+    training = [fine.setdefault(i, len(fine)) for i in d.training[::-1]]
+    observed = [fine.setdefault(i, len(fine)) for i in d.observed[::-1]]
+    mapping = [parents.setdefault(d.parent[i], len(parents)) for i in fine]
+    renamed = Design(
+        training,
+        [labels.setdefault(k, len(labels)) for k in d.labels[::-1]],
+        d.train_sources[::-1],
+        observed,
+        d.sources[::-1],
+        mapping,
+        [d.fine[i] for i in fine],
+        [d.coarse[j] for j in parents],
+    )
+    last = len(observed) - 1
+    return evaluate(renamed, [(last - j, last - i) for i, j in queries])
+
+
+def compare_renamed(errors, base, other, swap):
+    tag = "reversal" if swap else "relabelling"
+    names = {"source_0": "source_1", "source_1": "source_0"} if swap else {}
+    if [names.get(k, k) for k in base[3]["resolution"]] != other[3]["resolution"]:
+        raise ArithmeticError("design changed")
+    for a, b in zip(base[:2], other[:2], strict=True):
+        validate(
+            errors,
+            tag,
+            a.baseline.logs,
+            b.baseline.logs[[0, 2, 1, 3]] if swap else b.baseline.logs,
+        )
+        for x, y in (
+            (a.baseline.tails, b.baseline.tails),
+            (a.lower, b.lower),
+            (a.upper, b.upper),
+        ):
+            validate(errors, tag, np.log(x), np.log(y))
+        means = b.baseline.means.copy()
+        bounds = np.array(b.audit["bounds"])
+        if swap:
+            means = means[[1, 0, 2]]
+            means[2] *= -1
+            bounds = bounds[:, [1, 0, 2]]
+            bounds[:, 2] = -bounds[::-1, 2]
+        validate(errors, tag, a.baseline.means, means)
+        validate(errors, tag, a.audit["bounds"], bounds)
+
+
 def compare(d, errors):
     queries, ref, norm, count = direct(d)
     validate(errors, "normalization", norm, 0)
-    cut, joint, _, audit = evaluate(d, queries)
+    original = evaluate(d, queries)
+    cut, joint, _, audit = original
     t, u, tails = (np.asarray([ref[k][i] for k in CELLS]) for i in range(3))
     validate(errors, "odds", audit["log_odds"], [x[2] - x[1] for x in (t, u, t + u)])
     for item, evidence in ((cut, t), (joint, t + u)):
@@ -172,17 +222,8 @@ def compare(d, errors):
         train_sources=[1 - s for s in d.train_sources],
         sources=[1 - s for s in d.sources],
     )
-    reverse = evaluate(flip, queries)
-    for result, other in zip((cut, joint), reverse[:2], strict=True):
-        validate(
-            errors,
-            "reversal",
-            np.log(result.baseline.tails),
-            np.log(other.baseline.tails),
-        )
-        validate(
-            errors, "reversal", result.baseline.means[:2], other.baseline.means[1::-1]
-        )
+    compare_renamed(errors, original, evaluate(flip, queries), True)
+    compare_renamed(errors, original, relabel(d, queries), False)
     return count
 
 
