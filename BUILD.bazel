@@ -651,7 +651,7 @@ qualification_test(
         runner = "build/qualify.sh",
         timeout = "long",
     )
-    for name in ["continuous_tests", "continuous_oracle", "continuous_recovery", "transfer_tests", "transfer_oracle"]
+    for name in ["continuous_tests", "continuous_oracle", "continuous_recovery", "transfer_tests", "transfer_oracle", "truth_methods_tests"]
 ]
 
 qualification_test(
