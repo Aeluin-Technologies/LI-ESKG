@@ -176,6 +176,24 @@ class Forest(unittest.TestCase):
         self.close(info["max_range"], 0)
         self.close(info["log_evidence"], f.relative(model, rows, pi)[0])
 
+    def test_first_present_after_absence_uses_unmodified_base(self):
+        for strength in (1 / 130817, 1 / 100003, 1 / 50021):
+            model = replace(example(), strength=(strength, strength))
+            log_b, _ = f.relative(model, ((None, None), ("λ", "abc")), model.joint)
+            self.assertLess(abs(log_b - math.log(0.4 * 0.1)), 1e-14)
+
+    def test_strength_counts_only_observed_admissible_negatives(self):
+        # The second field is present on only one negative cross-source pair.
+        rows = roster((("abc", ""), ("abc", ""), ("abc", None), ("other", "")))
+        model = f.fit(Population(rows, frozenset({(0, 1)}), "cross_source", "toy"))
+        self.assertEqual(model.complete, 1)
+        self.assertEqual(model.strength, (3 / 2, 1 / 2))
+        self.close(model.joint[2, 2], 0.2)
+        design = [[0, 1, 2, 3]]
+        for queries in ([], [(0, 1), (0, 1)], [(0, 4)], [(1, 0)], [(1, 1)]):
+            with self.assertRaises(ValueError):
+                f.solve(model, f.project(rows), design, queries, model.joint)
+
     def test_refusals(self):
         m = example()
         for orders in ([], [[0, 0]], [[1, 2]], [[0]], [[False, True]], [[0, 1]] * 101):
