@@ -66,7 +66,6 @@ def partitions(size):
 def direct(rows, shared):
     n = len(rows)
     joint = {}
-    likelihood = {}
     for z in partitions(n):
         k = 1 + max(z)
         prior = (
@@ -89,7 +88,6 @@ def direct(rows, shared):
                 if shared:
                     value /= math.factorial(counts.total())
         joint[z] = prior * value
-        likelihood[z] = value
     evidence = math.fsum(joint.values())
     return {z: v / evidence for z, v in joint.items()}, math.log(evidence)
 
@@ -160,6 +158,54 @@ class Literal(unittest.TestCase):
                     rtol=0,
                     atol=1e-10 if len(rows) == 2 else 0.05,
                 )
+
+    def test_monitor_budget_and_veto(self):
+        from .literal import STUDY, precision
+
+        data = case(ROWS)
+        data["method"] = "collapsed"
+        data["budget"] = STUDY
+        full = solve(data | {"monitor": [2, 17]})
+        self.assertEqual(precision(full, [2, 17])["checked"], 4)
+        with self.assertRaises(ValueError):
+            precision(full, [17, 2])
+        with self.assertRaises(ValueError):
+            solve(
+                data
+                | {"monitor": [2, 17], "budget": STUDY | {"bytes": full["bytes"] - 1}}
+            )
+        full["conditional"][0][0] = 0
+        with self.assertRaises(ValueError):
+            precision(full, [2, 17])
+        two = solve(
+            case(ROWS[:2]) | {"method": "collapsed", "budget": STUDY, "monitor": [0]}
+        )
+        self.assertEqual(precision(two, [0])["passed"], 0)
+
+    def test_limits(self):
+        data = case(ROWS)
+        budget = data["budget"] | {"burn": 1, "draws": 2, "chains": 2}
+        data.update(
+            method="collapsed",
+            budget=budget,
+            monitor=list(range(32)),
+            queries=list(combinations(range(9), 2)),
+        )
+
+        def roster(n):
+            return {
+                "LiteralUrnV1": {"training": TRAIN * 1024, "rows": [["𐀀🙂a", None]] * n}
+            }
+
+        result = solve(data | {"law": roster(864)})
+        self.assertEqual(len(result["conditional"]), 128)
+        for override in (
+            {"law": roster(865)},
+            {"monitor": list(range(33))},
+            {"method": "exact", "monitor": []},
+        ):
+            with self.assertRaises(ValueError):
+                solve(data | {"law": roster(9)} | override)
 
     def test_refusals(self):
         data = case(ROWS)

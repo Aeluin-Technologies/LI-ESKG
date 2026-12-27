@@ -107,7 +107,7 @@ def structured(train: Population, rows: tuple[Row, ...], queries: list, base: fl
     return expit(z), expit(-z)
 
 
-def _v1(train, rows, monitor):
+def _v1(train, rows, monitor, *, budget=BUDGET):
     """Categorical v1 using exact training vocabulary. Unseen values are uninformative."""
     import licorne
     from latent import channel_fit
@@ -141,7 +141,7 @@ def _v1(train, rows, monitor):
         "sources": [r.source for r in rows],
         "channels": channels,
         "method": "collapsed",
-        "budget": BUDGET,
+        "budget": budget,
     }
     report = json.loads(licorne.latent_sample(json.dumps(request)))[0]
     n = len(rows)
@@ -320,10 +320,9 @@ def compare(train: Population, test: Population, stream: int = 0):
 
 
 def _legacy(dataset):
+    import retrieval
     import retrieval_v2
     import retrieval_v3
-
-    import retrieval
 
     if dataset == "cora":
         train, test = retrieval.cora(), retrieval_v2.cora_holdout()

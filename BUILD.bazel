@@ -477,6 +477,17 @@ qualification_test(
     for dataset in ["abt-buy", "amazon-google", "dblp-acm", "dblp-scholar", "sn", "restaurant", "cora"]
 ]
 
+[
+    qualification_test(
+        name = "literal_" + dataset.replace("-", "_"),
+        args = ["general", "literal", dataset],
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
+]
+
 qualification_test(
     name = "general_mannheim",
     args = ["general", "mannheim"],
