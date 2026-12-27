@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path("docs/general/supplements")
 PANELS = ("sn", "restaurant", "cora", "abt_buy", "amazon_google", "dblp_acm")
+POPULATION_TRUTH = "67e45c25f5396c89bace227dad43edb062fb140c"
 AUDITS = "fa99de1a2e7e9119d614be93a4bec5617a7fb1ab"
 SET_TRUTH = "6154352ee7390effb9621a93da8d5175e8680d83"
 TRANSFER = "0503a1a85c612828b9a91f8b44e9876992f1b3f1"
@@ -66,6 +67,7 @@ def snapshot() -> dict:
                 KEY,
                 NESTED,
                 RESOLUTION,
+                POPULATION_TRUTH,
                 AUDITS,
                 SET_TRUTH,
                 TRANSFER,
@@ -121,6 +123,18 @@ def snapshot() -> dict:
             9,
         ),
         (AUDITS, {"general_truth_recovery", "general_truth_transfer"}, 7),
+        (
+            POPULATION_TRUTH,
+            {
+                "truth_population_504_mep",
+                "truth_population_504_dp",
+                "truth_population_864_mep",
+                "truth_population_864_dp",
+                "truth_population_4096_mep",
+                "truth_population_4096_dp",
+            },
+            9,
+        ),
         (TRANSFER, TRANSFER_PANELS | {"general_transfer_oracle"}, 19),
         (CONTINUOUS, {"general_continuous_recovery", "general_continuous_oracle"}, 5),
         (
@@ -3100,6 +3114,113 @@ def audited_instruments(data: dict) -> None:
                 )
 
 
+def population_coassignment(data: dict) -> None:
+    for n, long_count, short_count in ((504, 1, 92), (864, 1, 272), (4096, 6, 1088)):
+        a, b = (data[f"truth_population_{n}_{k}"] for k in ("mep", "dp"))
+        name = f"population {n}"
+        common = a["input_sha256"]
+        require(common == b["input_sha256"] and len(bytes.fromhex(common)) == 32, name)
+        control = data[f"truth_scale_{n}"]
+        require(a["diagnostics"] == control["diagnostics"], name)
+        pairs = {
+            "true_long": long_count * math.comb(320, 2),
+            "true_short": short_count,
+            "false_long_long": math.comb(long_count, 2) * 320**2,
+            "false_short_short": math.comb(short_count, 2) * 4,
+            "false_long_short": 640 * long_count * short_count,
+        }
+        total = math.comb(n, 2)
+        positive = pairs["true_long"] + pairs["true_short"]
+        require(sum(pairs.values()) == total, name)
+        for arm, r in (("mep", a), ("dp", b)):
+            h = r["worker"]
+            require(
+                r["protocol"] == "T4_population"
+                and r["n"] == n
+                and r["arm"] == arm
+                and r["status"] == "computed"
+                and r["method"] == "indexed_collapsed"
+                and r["draws"] == 4096
+                and r["queries"] == 16
+                and r["guides"] == (200000 if n == 4096 else 8000)
+                and r["budget"] == control["budget"]
+                and r["reservation"] == control["reservation"]
+                and h["verified"] is True
+                and h["online"] == h["cpus"] == 8
+                and h["guest_physical_bytes"] == 32 * 2**30
+                and r["reference_pass"] is True
+                and 0 < r["seconds"]["total"] <= 1800
+                and 0 < r["usage"]["max_rss_kib"] <= 16 * 2**20
+                and r["diagnostics"]["status"] == "indeterminate"
+                and r["diagnostics"]["monitored"] == 21
+                and r["diagnostics"]["unmonitored"] == 0,
+                name,
+            )
+            family, parameter, theta = (
+                ("mep-v1", "lambda_ppm", n)
+                if arm == "mep"
+                else ("ep-v1", "theta_ppm", 1)
+            )
+            require(
+                r["selection"]
+                == {
+                    "profile": "custom_partition_model",
+                    "prior": {"family": family, parameter: 1000000, "discount_ppm": 0},
+                },
+                name,
+            )
+            bound = r["bound"]
+            smallest = math.exp(-0.15) / (
+                2 * math.exp(-0.15) + math.exp(0.35) + math.exp(0.20)
+            )
+            require(
+                bound["theta"] == theta
+                and abs(bound["minimum_mass"] - smallest) < 1e-10
+                and abs(bound["link_ceiling"] - 1 / (1 + theta * smallest)) < 1e-10,
+                name,
+            )
+            pooled = r["overlap"]["global"]
+            chains = r["overlap"]["chains"]
+            require(len(chains) == 4, name)
+            for summary, draws in [(pooled, 4096)] + [(s, 1024) for s in chains]:
+                for label, count in pairs.items():
+                    cell = summary[label]
+                    mean = cell["mean"]
+                    require(
+                        cell["pairs"] == count
+                        and 0 <= mean <= count
+                        and (mean * draws).is_integer(),
+                        name,
+                    )
+                    if count:
+                        require(abs(cell["rate"] - mean / count) < 1e-10, name)
+                    else:
+                        require(cell["rate"] is None, name)
+                hit = summary["true_long"]["mean"] + summary["true_short"]["mean"]
+                false = sum(summary[k]["mean"] for k in pairs if k.startswith("false_"))
+                require(
+                    summary["tp"] == hit
+                    and summary["fp"] == false
+                    and summary["fn"] == positive - hit
+                    and summary["tn"] == total - positive - false
+                    and abs(summary["recall"] - hit / positive) < 1e-10
+                    and abs(summary["binder"] - (positive - hit + false) / total)
+                    < 1e-10,
+                    name,
+                )
+                if hit + false:
+                    require(
+                        abs(summary["precision"] - hit / (hit + false)) < 1e-10, name
+                    )
+                else:
+                    require(summary["precision"] is None, name)
+            for label in pairs:
+                require(
+                    pooled[label]["mean"] * 4 == sum(c[label]["mean"] for c in chains),
+                    name,
+                )
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -3123,5 +3244,6 @@ if __name__ == "__main__":
     source_study(reports)
     continuous_sources(reports)
     transfer_controls(reports)
+    population_coassignment(reports)
     audited_instruments(reports)
     set_truth_controls(reports)
