@@ -3,6 +3,7 @@
 
 pub mod decision;
 mod exact;
+pub mod independent;
 pub mod large;
 pub mod learning;
 mod literal;
