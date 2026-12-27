@@ -2,12 +2,13 @@
 //! The host owns the durable journal, authorized values and independent head.
 //! Retain the lease through the protected use of any returned value.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use li_core::dependence::{Projection, wire};
 use li_core::partition::Selection;
 use li_core::population::{Budget, PopulationPin};
 use li_core::scoped::Ref;
+use li_core::truth;
 use li_inference::population::general::{Method, Request, Run, infer};
 use li_storage::ledger::research::{Digest, Domain, Header, digest};
 
@@ -80,11 +81,87 @@ pub trait Authority {
     ) -> Result<(), Error>;
 }
 
+const SETS: &str = "set_trajectory_v1";
+
+#[derive(Clone)]
+struct Snapshot {
+    cut: i64,
+    rows: Vec<(i64, Digest)>,
+}
+
+impl Snapshot {
+    fn new(projection: &truth::Projection) -> Result<Self, Error> {
+        let rows = projection
+            .rows
+            .iter()
+            .map(|r| {
+                let pin = digest(Domain::Input, &(SETS, "occurrence", r))
+                    .ok_or(Error::Invalid)?;
+                Ok((r.recorded_at, pin))
+            })
+            .collect::<Result<_, Error>>()?;
+        Ok(Self {
+            cut: projection.known_at,
+            rows,
+        })
+    }
+}
+
+// One effective occurrence per key at a cut. Reusing an immutable
+// reference cannot silently update the values or the recording clock.
+#[derive(Default)]
+struct Lineage<'a> {
+    head: Option<Option<i64>>,
+    seen: BTreeSet<(&'a str, &'a str)>,
+    occurrences: BTreeMap<&'a str, (&'a str, Digest)>,
+}
+
+impl<'a> Lineage<'a> {
+    fn admit(
+        &mut self,
+        h: &'a Header,
+        snapshot: Option<&Snapshot>,
+    ) -> Result<(), Error> {
+        let previous = match (self.head, snapshot) {
+            (None, _) | (Some(None), None) => None,
+            (Some(Some(last)), Some(next)) if last < next.cut => Some(last),
+            _ => return Err(Error::Conflict),
+        };
+        self.head = Some(snapshot.map(|s| s.cut));
+        if let Some(s) = snapshot {
+            if h.observations.len() != s.rows.len() {
+                return Err(Error::Conflict);
+            }
+            for (id, &(recorded, pin)) in h.observations.iter().zip(&s.rows) {
+                if recorded > s.cut {
+                    return Err(Error::Conflict);
+                }
+                let fresh = self.seen.insert((id.key(), id.revision()));
+                if let Some((rev, old)) =
+                    self.occurrences.insert(id.key(), (id.revision(), pin))
+                {
+                    if (rev == id.revision() && old != pin) ||
+                        (rev != id.revision() &&
+                            (!fresh ||
+                                previous.is_none_or(|cut| {
+                                    recorded <= cut
+                                })))
+                    {
+                        return Err(Error::Conflict);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Opaque, non-publishable handle. Only a typed solve can create one.
 #[derive(Clone)]
 pub struct Receipt {
     header: Header,
     ordinal: usize,
+    snapshot: Option<Snapshot>,
     input: Digest,
     outcome: Digest,
     seal: Digest,
@@ -93,6 +170,12 @@ impl Receipt {
     /// Sequence number starting at one, independent of event time.
     pub fn ordinal(&self) -> usize {
         self.ordinal
+    }
+
+    /// Inclusive recording cut of a set-valued snapshot. Legacy
+    /// transactions expose only their ordinal.
+    pub fn known_at(&self) -> Option<i64> {
+        self.snapshot.as_ref().map(|s| s.cut)
     }
 
     /// Transport-independent host commitment.
@@ -116,6 +199,22 @@ impl Receipt {
     }
 
     fn expected(&self, head: Option<Digest>) -> Result<Digest, Error> {
+        if let Some(s) = &self.snapshot {
+            return digest(
+                Domain::Revision,
+                &(
+                    SETS,
+                    s.cut,
+                    &s.rows,
+                    head,
+                    self.ordinal,
+                    &self.header,
+                    self.input,
+                    self.outcome,
+                ),
+            )
+            .ok_or(Error::Invalid);
+        }
         digest(
             Domain::Revision,
             &(head, self.ordinal, &self.header, self.input, self.outcome),
@@ -166,6 +265,7 @@ impl Book {
         if self.retired || self.entries.len() > MAX_REVISIONS {
             return Err(Error::Uncertain);
         }
+        let mut lineage = Lineage::default();
         let mut keys = BTreeSet::new();
         let mut previous = None;
         let mut count = 0;
@@ -184,6 +284,7 @@ impl Book {
                 return Err(Error::Conflict);
             }
             allowed(lease.allow(h))?;
+            lineage.admit(h, r.snapshot.as_ref())?;
             previous = Some(&h.operation);
             head = Some(r.seal);
         }
@@ -207,6 +308,27 @@ impl Book {
         let view = self.entries.get(..known).ok_or(Error::Invalid)?;
         Ok(view.iter().rev().find(|r| {
             (r.header.valid_from..r.header.valid_until).contains(&event)
+        }))
+    }
+
+    /// Find a set-valued revision at a valid instant and recording cut.
+    /// This clock is separate from the transaction ordinal in `as_of`.
+    ///
+    /// # Errors
+    /// Rejects a legacy history, denied lease or missing host anchor.
+    pub fn snapshot_at(
+        &self,
+        lease: &impl Authority,
+        event: i64,
+        known_at: i64,
+    ) -> Result<Option<&Receipt>, Error> {
+        self.audit(lease)?;
+        if self.entries.iter().any(|r| r.snapshot.is_none()) {
+            return Err(Error::Invalid);
+        }
+        Ok(self.entries.iter().rev().find(|r| {
+            r.known_at().is_some_and(|c| c <= known_at) &&
+                (r.header.valid_from..r.header.valid_until).contains(&event)
         }))
     }
 
@@ -281,8 +403,43 @@ impl Book {
         p: &Plan,
         live: impl Fn() -> bool,
     ) -> Result<Run, Error> {
+        self.solve_inner(lease, p, false, live)
+    }
+
+    /// Solve a set_trajectory_v1 snapshot on a separate research lineage.
+    /// The host must authorize the complete effective report set at this cut,
+    /// including negative reads and the exact local vocabulary definitions.
+    /// Every corrected report needs a new revision and recording time.
+    /// The host retains the complete typed input and result under its lease.
+    ///
+    /// # Errors
+    /// Rejects invalid projections, stale cuts, mixing with legacy histories,
+    /// changing an immutable report, revocation and uncertain writes.
+    pub fn solve_sets(
+        &mut self,
+        lease: &mut impl Authority,
+        p: &Plan,
+        live: impl Fn() -> bool,
+    ) -> Result<Run, Error> {
+        self.solve_inner(lease, p, true, live)
+    }
+
+    fn solve_inner(
+        &mut self,
+        lease: &mut impl Authority,
+        p: &Plan,
+        sets: bool,
+        live: impl Fn() -> bool,
+    ) -> Result<Run, Error> {
         allowed(live())?;
         let retry = self.admit(lease, p)?;
+        if self
+            .entries
+            .last()
+            .is_some_and(|r| r.snapshot.is_some() != sets)
+        {
+            return Err(Error::Conflict);
+        }
         let h = &p.header;
         let head = self.entries.last().map(Receipt::seal);
         let input = lease.extract(p)?;
@@ -308,14 +465,37 @@ impl Book {
             return Err(Error::Conflict);
         }
         allowed(live() && lease.allow(h) && lease.approved(p, &pin))?;
-        let projection: Projection =
-            wire::decode(&input.projection).map_err(|_| Error::Invalid)?;
-        if projection.observations.rows.len() != input.order.len() {
-            return Err(Error::Invalid);
-        }
-        let law = projection
-            .compile_checked(&live)
-            .map_err(|_| Error::Invalid)?;
+        let (law, snapshot) = if sets {
+            let projection: truth::Projection =
+                wire::decode(&input.projection).map_err(|_| Error::Invalid)?;
+            if projection.rows.len() != input.order.len() {
+                return Err(Error::Invalid);
+            }
+            let law = projection
+                .compile_checked(&live)
+                .map_err(|_| Error::Invalid)?;
+            let snapshot = Snapshot::new(&projection)?;
+            if retry.is_none() {
+                let mut lineage = Lineage::default();
+                for r in &self.entries {
+                    lineage.admit(&r.header, r.snapshot.as_ref())?;
+                }
+                lineage.admit(h, Some(&snapshot))?;
+            }
+            (law, Some(snapshot))
+        } else {
+            let projection: Projection =
+                wire::decode(&input.projection).map_err(|_| Error::Invalid)?;
+            if projection.observations.rows.len() != input.order.len() {
+                return Err(Error::Invalid);
+            }
+            (
+                projection
+                    .compile_checked(&live)
+                    .map_err(|_| Error::Invalid)?,
+                None,
+            )
+        };
         let request = Request {
             method: p.method,
             selection: p.selection,
@@ -351,6 +531,7 @@ impl Book {
         let mut entry = Receipt {
             header: h.clone(),
             ordinal: self.entries.len() + 1,
+            snapshot,
             input: pin,
             outcome,
             seal: [0; 32],

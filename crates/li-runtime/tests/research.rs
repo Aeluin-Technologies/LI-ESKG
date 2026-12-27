@@ -86,6 +86,7 @@ const DATA: &str = r#"{"classes":[0,1],"states":[{"versions":[{"since":0,"fields
 
 #[derive(Default)]
 struct Host {
+    snapshot: Option<String>,
     history: Vec<Receipt>,
     deny: bool,
     swap: bool,
@@ -111,7 +112,9 @@ impl Authority for Host {
         if self.swap {
             order.reverse();
         }
-        let projection = if self.raw {
+        let projection = if let Some(snapshot) = &self.snapshot {
+            snapshot.clone()
+        } else if self.raw {
             r#"{"classes":[0],"scenarios":[{"log_mass":[[0],[0]],"prior":[1],"weight":1}]}"#.into()
         } else if self.changed {
             DATA.replace("0.04", "0.05")
@@ -263,5 +266,115 @@ fn raw_projection_denied_fit_revocation_and_changed_plan_cannot_replay() -> Test
         Err(Error::Conflict)
     ));
     assert_eq!(host.history.len(), 1);
+    Ok(())
+}
+const SETS: &str = r#"{"version":"set_trajectory_v1","known_at":30,"domains":[2],"classes":[0,1],"states":[{"versions":[{"since":0,"values":[[0]]}]},{"versions":[{"since":0,"values":[[1]]}]},{"versions":[{"since":0,"values":[[0,1]]}]}],"scenarios":[{"weight":1,"prior":[0.4,0.4,0.2],"features":[],"sources":[[{"since":0,"shock":0,"clean":[{"sensitivity":0.92,"specificity":0.94,"omission":0.04,"introduction":0.02,"missing":{"kind":"mcar","rate":0.1}}],"degraded":[{"sensitivity":0.92,"specificity":0.94,"omission":0.04,"introduction":0.02,"missing":{"kind":"mcar","rate":0.1}}]}]]}],"rows":[{"source":0,"valid_at":10,"observed_at":20,"recorded_at":25,"context":false,"reports":[[0]]},{"source":0,"valid_at":11,"observed_at":21,"recorded_at":26,"context":false,"reports":[[1]]}]}"#;
+
+#[test]
+fn retrospective_corrections_keep_the_original_snapshot() -> Test {
+    let mut lease = Host {
+        snapshot: Some(SETS.to_owned()),
+        ..Host::default()
+    };
+    let first = plan()?;
+    let mut book = Book::default();
+    let a = book.solve_sets(&mut lease, &first, || true)?;
+    let mut correction = first.clone();
+    correction.header.operation = pin(Kind::Operation, "fix")?;
+    correction.header.previous = Some(first.header.operation.clone());
+    correction.header.valid_from = 11;
+    let revised = SETS;
+    let payload = revised
+        .replace("\"reports\":[[1]]", "\"reports\":[[0]]")
+        .replace("\"recorded_at\":26", "\"recorded_at\":39")
+        .replace("\"known_at\":30", "\"known_at\":40");
+    lease.snapshot = Some(payload.clone());
+    assert!(matches!(
+        book.solve_sets(&mut lease, &correction, || true),
+        Err(Error::Conflict)
+    ));
+    let old = pin(Kind::Observation, "r2")?;
+    let changed = Ref::new(
+        old.tenant(),
+        old.issuer().clone(),
+        Kind::Observation,
+        "r2",
+        "r2",
+    )?;
+    *correction.header.observations.last_mut().ok_or("missing")? = changed;
+    for cut in [29, 30] {
+        lease.snapshot = Some(
+            SETS.replace("\"known_at\":30", &format!("\"known_at\":{cut}")),
+        );
+        assert!(book.solve_sets(&mut lease, &correction, || true).is_err());
+    }
+    lease.snapshot = Some(payload);
+    let b = book.solve_sets(&mut lease, &correction, || true)?;
+    assert_ne!(a.report.probabilities, b.report.probabilities);
+    let mut book = Book::reopen(&lease, lease.history.clone())?;
+    for (event, cut, expected) in [
+        (10, 29, None),
+        (10, 40, Some(30)),
+        (11, 39, Some(30)),
+        (11, 40, Some(40)),
+        (100, 40, None),
+    ] {
+        assert_eq!(
+            book.snapshot_at(&lease, event, cut)?
+                .and_then(Receipt::known_at),
+            expected
+        );
+    }
+    lease.snapshot = Some(SETS.into());
+    assert_eq!(book.solve_sets(&mut lease, &first, || true)?, a);
+    assert_eq!(lease.history.len(), 2);
+    let mut resurrect = first.clone();
+    resurrect.header.operation = pin(Kind::Operation, "resurrect")?;
+    resurrect.header.previous = Some(correction.header.operation.clone());
+    lease.snapshot = Some(
+        SETS.replace("\"known_at\":30", "\"known_at\":50")
+            .replace("\"recorded_at\":26", "\"recorded_at\":49"),
+    );
+    assert!(matches!(
+        book.solve_sets(&mut lease, &resurrect, || true),
+        Err(Error::Conflict)
+    ));
+    lease.snapshot = None;
+    let mut mixed = correction.clone();
+    mixed.header.previous = Some(correction.header.operation.clone());
+    mixed.header.operation = pin(Kind::Operation, "legacy")?;
+    assert!(book.solve(&mut lease, &mixed, || true).is_err());
+    lease.deny = true;
+    assert!(book.snapshot_at(&lease, 11, 40).is_err());
+    Ok(())
+}
+
+#[test]
+fn sets_reject_unverified_custody_and_legacy_lineage() -> Test {
+    let mut host = Host::default();
+    let mut book = Book::default();
+    let mut p = plan()?;
+    book.solve(&mut host, &p, || true)?;
+    p.header.previous = Some(p.header.operation.clone());
+    p.header.operation = pin(Kind::Operation, "sets")?;
+    host.snapshot = Some(SETS.into());
+    assert!(book.solve_sets(&mut host, &p, || true).is_err());
+    assert!(book.snapshot_at(&host, 10, 31).is_err());
+    let mut book = Book::default();
+    let mut fresh = Host {
+        snapshot: Some(SETS.into()),
+        unapproved: true,
+        ..Host::default()
+    };
+    assert!(matches!(
+        book.solve_sets(&mut fresh, &plan()?, || true),
+        Err(Error::Denied)
+    ));
+    fresh.unapproved = false;
+    assert!(book.solve_sets(&mut fresh, &plan()?, || false).is_err());
+    fresh.snapshot =
+        Some(SETS.replace("\"recorded_at\":26", "\"recorded_at\":31"));
+    assert!(book.solve_sets(&mut fresh, &plan()?, || true).is_err());
+    assert!(fresh.history.is_empty());
     Ok(())
 }
