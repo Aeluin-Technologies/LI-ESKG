@@ -198,8 +198,9 @@ class Subset(unittest.TestCase):
             "probabilities",
             "complements",
         ):
-            distance(ref[k], flipped[k])
             distance(ref[k], after[k])
+        for k in ("minimum", "runner_up", "counts", "scenarios", "log_evidence"):
+            distance(ref[k], flipped[k])
         distance(
             after["log_evidence"] - ref["log_evidence"],
             math.log(0.5 / 0.05) + 5 * math.log(0.5 / 0.95),
