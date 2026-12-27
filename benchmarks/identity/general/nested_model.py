@@ -37,6 +37,41 @@ PRIORS = {
 PROJECTIONS = {"first": (3, 0), "second": (0, 3)}
 
 
+def source_design(
+    labels: list[int], training: list[int], sources: list[int]
+) -> list[str]:
+    """Independently recover the grid classes by products of rate numerators."""
+    blocks = {}
+    for s, k in zip(training, labels, strict=True):
+        blocks.setdefault(k, Counter())[s] += 1
+
+    def products(groups):
+        return {
+            (s, t)
+            for g in groups
+            for s, t in combinations_with_replacement((0, 1), 2)
+            if g[s] and g[t] and (s != t or g[s] >= 2)
+        }
+
+    def describe(marks):
+        columns = {}
+        signature = []
+        for pair in ((1, 1), (1, 3), (3, 1), (3, 3)):
+            v = tuple(pair[i] * pair[j] for i, j in sorted(marks))
+            signature.append(columns.setdefault(v, len(columns)))
+        return {
+            (0, 0, 0, 0): "none",
+            (0, 0, 1, 1): "source_0",
+            (0, 1, 0, 1): "source_1",
+            (0, 1, 1, 2): "unordered",
+            (0, 1, 2, 3): "ordered",
+        }[tuple(signature)]
+
+    left = products(blocks.values())
+    right = products([Counter(sources)])
+    return [describe(m) for m in (left, right, left | right)]
+
+
 @dataclass(frozen=True, repr=False)
 class Design:
     """One common A-only projection, in first occurrence order in T then U."""
@@ -80,8 +115,8 @@ class Design:
             raise ValueError("marked quota")
         return [index[tag] for tag in tags], work, space
 
-    def solve(self, cell: str) -> Exact:
-        if cell not in CELLS:
+    def solve(self, cell: str, *, inspect_rates: bool = False) -> Exact:
+        if cell not in CELLS or (inspect_rates and cell not in PRIORS["hierarchical"]):
             raise ValueError("unknown cell")
         groups, work, space = self.shape()
         request = vars(self) | {
@@ -90,10 +125,25 @@ class Design:
             "work": work,
             "bytes": space,
         }
-        raw = licorne.general_nested_v1(json.dumps(request, allow_nan=False))
+        bridge = (
+            licorne.general_nested_v2 if inspect_rates else licorne.general_nested_v1
+        )
+        raw = bridge(json.dumps(request, allow_nan=False))
         if type(raw) is not str or len(raw) > 32 << 20 or not raw.isascii():
             raise ValueError("oversized study")
         x = json.loads(raw)
+        extra = {}
+        origin = "private_nested_v1"
+        if inspect_rates:
+            origin = "private_nested_v2"
+            expected = source_design(self.labels, self.train_sources, self.sources)
+            if (
+                type(x) is not dict
+                or x.pop("resolution", None) != expected
+                or (len(self.fine) == 1 and self.fine[0] >= 1 - 1e-12)
+            ):
+                raise ValueError("unverified source resolution")
+            extra["resolution"] = expected
         counts = Counter(groups)
         cells = [
             (i, j)
@@ -116,7 +166,7 @@ class Design:
                 "bytes",
                 "dropped",
             }
-            or x["origin"] != "private_nested_v1"
+            or x["origin"] != origin
             or x["publishable"] is not False
             or x["abstain"] is not True
             or x["cell"] != cell
@@ -153,7 +203,8 @@ class Design:
             groups,
             table,
             {k: x[k] for k in ("work", "bytes", "training", "prediction", "dropped")}
-            | {"group_count": len(counts), "group_pairs": len(table)},
+            | {"group_count": len(counts), "group_pairs": len(table)}
+            | extra,
         )
 
 
