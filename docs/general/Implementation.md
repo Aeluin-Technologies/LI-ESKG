@@ -16,6 +16,28 @@ Describe the population, the record and entity size regime, the source files, wh
 
 Keep alternatives as distinct runs. The shared [registry](../../crates/li-core/src/partition.rs) binds the complete selection to the experiment. No change was made to the Splink provider, v1 output, GOL schemas or Amarth consumer.
 
+## Set-valued and time-varying truth
+
+Use the [worked example](SetTruthUsage.md) to choose between simultaneous
+membership, competing hypotheses, changing truth and inconsistent reports.
+The host can replay a private partition and authorize a separate trajectory
+query on its original evidence. The likelihood remains conditional on a
+finite vocabulary, an explicit history support and a defensible source
+model. No new public identity contract is introduced.
+
+| Question | Experiment | Current finding |
+|---|---|---|
+| Can an observation support two simultaneous values? | [T1 exact oracle](SetTruthResults.md#exact-behavior) | Yes on controlled support. A high marginal can coexist with a tie. |
+| Can a later correction change our view of the past? | [Bitemporal journal and occurrence times](SetTruthUsage.md#follow-one-revision-in-rust) | Replaying the original input reproduces the earlier answer. A new cut can change both attributes and links. |
+| Does the inference method matter? | [T2 matched approximation](SetTruthResults.md#matched-posterior-at-eight-observations) | Six MCMC kernels retain diagnostic vetoes. VI uses enumeration. SMC has finite order sensitivity. |
+| Can source quality be learned? | [T3 direct audits](SetTruthAuditResults.md) | Twelve rates pass marginal coverage under the simulation prior. Final reports alone cannot separate the stages. |
+| Can the same law handle short and long histories? | [T4 all-pair study](SetTruthPopulationResults.md) | The four-state M-EP design imposes a low link ceiling. Switching to DP produces many false links. Neither qualifies. |
+
+The evidence layers are separate. [K5](TransferResults.md) uses real
+records with verified training and a different observation law.
+T1–T4 are synthetic studies. Their controlled results cannot supply a
+missing real-world calibration or transfer guarantee.
+
 ## Data path
 
 1. The host supplies a preauthorized [projection](../../crates/li-core/src/dependence.rs). Each trajectory has versioned field values. An event chooses the latest valid version. A separate stale regime may measure its predecessor. A change of source parameters uses a different declared source regime. No information after the event time repairs a past report.
