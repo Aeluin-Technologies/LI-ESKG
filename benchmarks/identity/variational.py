@@ -12,6 +12,7 @@ from time import perf_counter
 
 import numpy as np
 from latent import Field, Study, studies
+from population_metrics import canonical
 from scipy.special import betaln, digamma, logsumexp, softmax
 from stability import F, I, report
 
@@ -181,7 +182,7 @@ def solve(case: Study, k: int, stochastic: bool) -> VariationalFit:
 
 def compare(case: Study) -> None:
     n = len(case.sources)
-    truth = np.array(case.truth, dtype=np.int64)
+    truth = np.array(canonical(case.truth), dtype=np.int64)
     i, j = np.triu_indices(n, 1)
     y = truth[i] == truth[j]
     reference = None

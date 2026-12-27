@@ -5,12 +5,13 @@ import math
 import unittest
 from collections.abc import Iterator
 from itertools import combinations
+from unittest.mock import patch
 
 import numpy as np
 from latent import Field, Study
 from li_splink.bridge import PartitionSpec
 from scipy.special import logsumexp
-from variational import solve
+from variational import compare, solve
 
 
 def worlds(w: tuple[int, ...], n: int) -> Iterator[tuple[int, ...]]:
@@ -90,6 +91,24 @@ class EvidenceBound(unittest.TestCase):
                     ),
                     flush=True,
                 )
+
+    def test_bootstrap_has_no_empty_entities(self) -> None:
+        case = Study(
+            "sparse",
+            [0] * 4,
+            [Field(4, [0, 0, 1, 1], [200000])],
+            PartitionSpec("mep-v1", lambda_ppm=250000, discount_ppm=500000),
+            0.25,
+            [0, 0, 2, 2],
+        )
+        with (
+            patch("variational.report", return_value={}) as score,
+            patch("builtins.print"),
+        ):
+            compare(case)
+        self.assertEqual(score.call_count, 4)
+        for call in score.call_args_list:
+            np.testing.assert_array_equal(call.args[2], [0, 0, 1, 1])
 
     def test_reject_ordinary_prior(self) -> None:
         case = Study(
