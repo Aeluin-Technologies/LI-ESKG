@@ -388,3 +388,11 @@ qualification_test(
     runner = "build/qualify.sh",
     timeout = "long",
 )
+
+qualification_test(
+    name = "general_core",
+    args = ["general_core"],
+    inputs = [":workspace"],
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
