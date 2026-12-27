@@ -6,6 +6,7 @@
 #![deny(unsafe_code, missing_docs)]
 
 pub mod pipeline;
+pub mod sealed;
 
 pub use pipeline::{
     BatchPhase, BoundedIngress, Committed, Decided, HostMaterializer,

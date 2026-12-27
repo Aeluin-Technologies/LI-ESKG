@@ -295,6 +295,12 @@ impl FactorBuffer {
 
 /// Opaque provider boundary dispatched once per batch, not per candidate.
 pub trait FactorProvider: Send + Sync {
+    /// Opt in to scoped sizing, provenance and explicit hard support.
+    /// Legacy providers cannot silently satisfy this capability.
+    fn scoped(&self) -> Option<&dyn crate::admission::ScopedProvider> {
+        None
+    }
+
     /// Returns provider, schema, model, and calibration provenance.
     fn artifact(&self) -> ProviderArtifact;
 

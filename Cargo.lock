@@ -848,6 +848,7 @@ dependencies = [
  "li-storage",
  "li-workspace",
  "smallvec",
+ "tempfile",
  "thiserror",
  "tracing",
 ]
@@ -856,6 +857,7 @@ dependencies = [
 name = "li-storage"
 version = "0.2.0"
 dependencies = [
+ "blake3",
  "bytes",
  "hashbrown 0.17.1",
  "li-core",
@@ -946,6 +948,8 @@ dependencies = [
  "parking_lot",
  "pyo3",
  "pyo3-async-runtimes",
+ "serde",
+ "serde_json",
  "smallvec",
  "tempfile",
  "tokio",

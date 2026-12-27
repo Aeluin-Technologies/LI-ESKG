@@ -7,6 +7,7 @@ mod h3_provider;
 mod inference;
 mod model;
 mod provider;
+mod sealed;
 mod storage;
 mod workspace;
 
@@ -51,6 +52,11 @@ fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyInteroperabilityProjector>()?;
     module.add_class::<PyBatchResult>()?;
     module.add_class::<PyAsyncResolver>()?;
+    module.add_class::<sealed::collective::LocalEvidence>()?;
+    module.add_class::<sealed::collective::LocalCollective>()?;
+    module.add_class::<sealed::LocalLane>()?;
+    module.add_class::<sealed::LocalOccurrence>()?;
+    module.add_class::<sealed::LocalOperation>()?;
     module.add("QueueFullError", module.py().get_type::<QueueFullError>())?;
     module.add(
         "ResolverClosedError",

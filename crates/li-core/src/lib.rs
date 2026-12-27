@@ -14,8 +14,12 @@ pub mod host;
 pub mod identity;
 pub mod ids;
 pub mod inference;
+pub mod likelihood;
 pub mod observation;
+pub mod partition;
+pub mod population;
 pub mod probability;
+pub mod scoped;
 
 pub use command::*;
 pub use decision::*;
