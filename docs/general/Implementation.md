@@ -109,6 +109,9 @@ against the K3 grid in a synthetic Python reference. All seven continuous
 fits meet the recovery screen at 512 verified pairs per source. None
 does at 16 or 128. At 512 the better predictive law depends on whether
 the true rates are on the grid. The production paths are unchanged.
+[K5](TransferResults.md) extends the continuous fit to verified groups
+and evaluates both collective and pair-only predictions. None of the
+30 primary fits clears both paired 2% allowances against Splink.
 The [same-worker control](HistoryControl.md) documents a GitHub performance
 alert. All studies withhold publication.
 
