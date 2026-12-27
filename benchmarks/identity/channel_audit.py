@@ -5,6 +5,30 @@ import math
 
 import numpy as np
 from latent import PANEL_NAMES, Study, studies
+from stability import B, I
+
+
+def wedges(n: int, a: I, b: I, truth: I, edges: B) -> int:
+    """Count two edges sharing a row, requiring three distinct entities."""
+    u = np.r_[a[edges], b[edges]]
+    v = np.r_[b[edges], a[edges]]
+    degree = np.bincount(u, minlength=n)
+    by_entity = np.bincount(n * u + truth[v], minlength=n * n)
+    return int((degree @ (degree - 1) - by_entity @ (by_entity - 1)) // 2)
+
+
+def independent_multiple(masks: I, agreements: list[B]) -> float:
+    """Expected count if field agreements permute separately within each mask."""
+    total = 0.0
+    for pattern in np.unique(masks):
+        group = masks == pattern
+        none, one = 1.0, 0.0
+        for agree in agreements:
+            p = float(agree[group].mean())
+            one = one * (1 - p) + none * p
+            none *= 1 - p
+        total += int(group.sum()) * max(0.0, 1 - none - one)
+    return total
 
 
 def audit(case: Study) -> dict[str, object]:
@@ -25,10 +49,23 @@ def audit(case: Study) -> dict[str, object]:
     anchor = np.full((n, n), 0.2 / (n - 1))
     np.fill_diagonal(anchor, 0.0)
     channels = []
+    masks = np.zeros(len(a), dtype=np.int64)
+    agreements: list[B] = []
     for f in case.fields:
         values = np.array([-1 if v is None else v for v in f.values])
         shared = (values[a] >= 0) & (values[b] >= 0)
         agree = shared & (values[a] == values[b])
+        masks = 2 * masks + shared
+        agreements.append(agree[~same])
+        potential = wedges(n, a, b, truth, shared & ~same)
+        observed = wedges(n, a, b, truth, agree & ~same)
+        available = int((shared & ~same).sum())
+        matches = int((agree & ~same).sum())
+        reference = (
+            potential * matches * (matches - 1) / (available * (available - 1))
+            if available > 1
+            else 0.0
+        )
         actual += agree
         union |= agree
         copy = 1 - np.array(f.redraw_ppm)[source] / 1e6
@@ -40,6 +77,7 @@ def audit(case: Study) -> dict[str, object]:
         channels.append(
             {
                 "levels": f.levels,
+                "three_entity_wedges": [observed, reference, potential],
                 "positive": [
                     int((same & shared).sum()),
                     int((same & agree).sum()),
@@ -70,6 +108,7 @@ def audit(case: Study) -> dict[str, object]:
         "pin": case.pin(),
         "positive": int(same.sum()),
         "channels": channels,
+        "permuted_nonlinks": independent_multiple(masks[~same], agreements),
         "true_multiple": [
             int(((actual >= 2) & same).sum()),
             float(expected_multiple[same].sum()),
@@ -106,6 +145,13 @@ def check() -> None:
     hit = record["mixture_hit"]
     assert isinstance(hit, float) and math.isclose(hit, 0.6)
     assert record["pairs"] == 3
+    a, b = np.triu_indices(4, 1)
+    star = a == 0
+    assert wedges(4, a, b, np.array([0, 1, 1, 2]), star) == 2
+    assert wedges(4, a, b, np.arange(4), star) == 3
+    col = np.array([True, True, False, False])
+    assert independent_multiple(np.zeros(4, dtype=np.int64), [col, col]) == 1
+    assert independent_multiple(np.array([1, 1, 2, 2]), [col, col]) == 2
 
 
 if __name__ == "__main__":
