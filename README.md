@@ -12,6 +12,11 @@ event-state knowledge graph. The implementation separates three planes:
 
 ## Identity hypotheses
 
+The [generative evidence study](docs/latent/Results.md) evaluates source
+distortion, five sampling methods, variational inference, blocking and
+abstention. See the [mathematical assumptions](docs/latent/Design.md)
+before comparing results. This research path cannot publish identities.
+
 The experimental [global population route](docs/v3/Population.md) keeps
 all occurrences in a single question. Read the [qualification report](docs/v3/Qualification.md)
 before using the measured probabilities and the [handoff contract](docs/v3/Consumer.md)
