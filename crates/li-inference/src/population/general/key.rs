@@ -189,6 +189,17 @@ pub fn infer(p: &Problem<'_>, live: impl Fn() -> bool) -> Fallible<Estimate> {
             return Err(Numeric);
         }
     }
+    // The fixed law is a point mass. Check the propagated moments,
+    // then report the analytical constants without summation drift.
+    let prediction = match (p.rate, prediction) {
+        (Rate::Fixed, [log, mean, second])
+            if (mean - 0.5).abs() < 1e-10 && (second - 0.25).abs() < 1e-10 =>
+        {
+            [log, 0.5, 0.25]
+        },
+        (Rate::Fixed, _) => return Err(Numeric),
+        (Rate::Integrated, values) => values,
+    };
     Ok(Estimate {
         groups,
         tails,
