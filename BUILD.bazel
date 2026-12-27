@@ -447,3 +447,26 @@ qualification_test(
     },
     timeout = "eternal",
 )
+
+qualification_test(
+    name = "general_public_tests",
+    args = ["general", "public_tests"],
+    inputs = [":general_inputs"],
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+[
+    qualification_test(
+        name = "public_" + dataset.replace("-", "_"),
+        args = ["general", "public", dataset] + (["--retrieval-only"] if dataset == "dblp-scholar" else []),
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        exec_properties = {
+            "EstimatedCPU": "8",
+            "EstimatedMemory": "32GiB",
+        } if dataset == "dblp-scholar" else {},
+        timeout = "eternal",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "dblp-scholar", "sn", "restaurant", "cora"]
+]

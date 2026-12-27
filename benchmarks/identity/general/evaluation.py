@@ -300,3 +300,16 @@ def noninferiority(domains: dict[str, list[dict[str, np.ndarray]]]) -> dict:
         "valid": len(valid),
         "upper": [[*key, value] for key, value in upper.items()],
     }
+
+
+def risk_bound(errors: int, validations: int, *, independent: bool) -> float | None:
+    """One-sided Clopper-Pearson upper bound for independent, predeclared decisions."""
+    from scipy.stats import beta
+
+    if not 0 <= errors <= validations:
+        raise ValueError("invalid risk counts")
+    if validations == 0 or not independent:
+        return None
+    if errors == validations:
+        return 1.0
+    return float(beta.ppf(0.95, errors + 1, validations - errors))

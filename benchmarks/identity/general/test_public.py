@@ -1,0 +1,134 @@
+"""Public data admission and separation checks."""
+
+import io
+import unittest
+from zipfile import ZipFile
+
+from general.sources import archive, fetch
+
+
+class Acquisition(unittest.TestCase):
+    def test_denies_unknown_origin_before_io(self):
+        with self.assertRaises(ValueError):
+            fetch("https://example.invalid/records.zip")
+
+    def test_zip_admission(self):
+        for name in ("../x.csv", "x/y.csv/../z.csv", "x\\y.csv", "/x.csv"):
+            stream = io.BytesIO()
+            with ZipFile(stream, "w") as data:
+                data.writestr(name, "id,title\n")
+            with self.assertRaises(ValueError):
+                archive(stream.getvalue())
+
+    def test_exact_members(self):
+        stream = io.BytesIO()
+        with ZipFile(stream, "w") as data:
+            data.writestr("a.csv", "id,title\n")
+        with self.assertRaises(ValueError):
+            archive(stream.getvalue(), {"b.csv"})
+
+
+class Split(unittest.TestCase):
+    def test_components(self):
+        from general.sources import Population, Row
+        from general.splits import split_by_component
+
+        rows = tuple(Row(i, i % 2, ("foo", "bar")) for i in range(60))
+        data = Population(rows, frozenset({(1, 2), (2, 3)}), "cross_source", "test")
+        train, test = split_by_component(data)
+        a, b = ({row.key for row in sample.records} for sample in (train, test))
+        self.assertTrue(a.isdisjoint(b))
+        self.assertTrue({1, 2, 3} <= a or {1, 2, 3} <= b)
+        with self.assertRaises(ValueError):
+            Population(rows, frozenset({(1, 3)}), "cross_source", "test")
+
+    def test_blocked(self):
+        from general.sources import Population, Row
+        from general.splits import split_by_component
+
+        rows = tuple(Row(i, i % 2, ("foo", "bar")) for i in range(10))
+        data = Population(
+            rows,
+            frozenset({(0, 1), (1, 2), (4, 5)}),
+            "listed_pairs",
+            "test",
+            (
+                frozenset({(1, 2), (2, 3), (4, 5)}),
+                frozenset({(6, 7)}),
+                frozenset({(0, 1), (8, 9)}),
+            ),
+        )
+        train, test = split_by_component(data)
+        self.assertEqual({row.key for row in train.records}, {4, 5})
+        self.assertEqual({row.key for row in test.records}, {0, 1, 8, 9})
+
+
+class Projection(unittest.TestCase):
+    def test_dictionary(self):
+        from general.projection import design
+        from general.sources import Row
+
+        records = tuple(
+            Row(i, i % 2, ("small" if i % 2 else "larger", "venue"), str(i % 2))
+            for i in range(40)
+        )
+        projection, stats = design(records, (Row(1, 1, ("never seen", "z"), "new"),))
+        self.assertNotIn("never seen", str(projection["states"]))
+        self.assertEqual(stats["unrepresented"][0], 1)
+        self.assertEqual(
+            projection["observations"]["rows"][0]["fields"][0], {"Text": "never seen"}
+        )
+
+
+class Comparators(unittest.TestCase):
+    def test_control(self):
+        from general.public import structured
+        from general.sources import Population, Row
+
+        records = tuple(
+            Row(i, 0, (x, "location")) for i, x in enumerate(["first", "first", "last"])
+        )
+        train = Population(records, frozenset({(0, 1)}), "all_pairs", "fixture")
+        p, q = structured(train, records, train.pairs(), 1 / 3)
+        self.assertEqual(len(p), 3)
+        self.assertGreater(p[0], p[1])
+        for a, b in zip(p, q, strict=True):
+            self.assertAlmostEqual(a + b, 1.0)
+
+
+class Pinned(unittest.TestCase):
+    def test_digest_drift(self):
+        from unittest.mock import patch
+
+        from general.sources import _raw
+
+        with patch("general.sources.fetch", return_value=b"not an archive"):
+            with self.assertRaises(ValueError):
+                _raw("abt-buy")
+
+    def test_no_follow_redirect(self):
+        from unittest.mock import patch
+
+        from general.sources import RESOURCES
+
+        with patch("general.sources.HTTPSConnection") as factory:
+            connection = factory.return_value
+            connection.getresponse.return_value.status = 302
+            with self.assertRaises(OSError):
+                fetch(RESOURCES["abt-buy"])
+            self.assertEqual(connection.request.call_count, 1)
+            connection.close.assert_called_once()
+
+    def test_oversized(self):
+        from general.sources import LIMIT
+
+        with self.assertRaises(ValueError):
+            archive(bytes(LIMIT + 1))
+
+    def test_static(self):
+        from general.sources import _record
+
+        row = _record(0, 0, {"name": "Sample", "price": "$12.04", "id": "supplier ID"})
+        self.assertEqual(row.text, ("sample", None))
+        self.assertEqual(row.numeric, 1204)
+        self.assertIsNone(row.time)

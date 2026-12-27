@@ -1,0 +1,434 @@
+"""Private public benchmark worker. Only aggregate diagnostics may leave the worker."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import resource
+from collections import Counter
+from time import perf_counter, process_time
+
+import numpy as np
+from scipy.special import expit
+
+from . import evaluation
+from .projection import fit
+from .sources import DATA, Population, Row
+from .splits import components, split_by_component
+
+SEED = 20261227
+BUDGET = {
+    "chains": 4,
+    "draws": 256,
+    "burn": 128,
+    "seed": SEED,
+    "work": 100_000_000_000,
+    "bytes": 536870912,
+}
+SPEC = {
+    "profile": "standard_entity_resolution",
+    "prior": {"family": "mep-v1", "lambda_ppm": 1_000_000, "discount_ppm": 0},
+}
+DOMAINS = {
+    "sn": "procurement",
+    "restaurant": "restaurant",
+    "cora": "bibliography",
+    **{k: "bibliography" if k.startswith("dblp") else "products" for k in DATA},
+}
+
+
+def structured(train: Population, rows: tuple[Row, ...], queries: list, base: float):
+    """Unblocked two-field Splink control. Fit smoothed m and u on training only."""
+    from li_splink.adapter import database, register_projection
+    from splink import DuckDBAPI, Linker, SettingsCreator
+    from splink.comparison_library import ExactMatch
+
+    edges = train.pairs()
+    comparisons = []
+    for field, name in enumerate(("nm", "pc")):
+        tally = [[1, 1], [1, 1]]
+        for i, j in edges:
+            x, y = train.records[i].text[field], train.records[j].text[field]
+            if x and y:
+                tally[int((i, j) in train.annotation)][int(x == y)] += 1
+        u, m = ([a / sum(v) for a in v[::-1]] for v in tally)
+        comparisons.append(
+            ExactMatch(name).configure(m_probabilities=m, u_probabilities=u)
+        )
+    settings = SettingsCreator(
+        link_type="dedupe_only",
+        blocking_rules_to_generate_predictions=[],
+        comparisons=comparisons,
+        probability_two_random_records_match=base,
+        retain_matching_columns=False,
+    )
+    with database() as db:
+        db.execute(
+            """CREATE TABLE projected AS SELECT unnest(?::BIGINT[]) AS unique_id,
+               unnest(?::VARCHAR[]) AS nm, unnest(?::VARCHAR[]) AS pc""",
+            [
+                list(range(len(rows))),
+                [r.text[0] for r in rows],
+                [r.text[1] for r in rows],
+            ],
+        )
+        linker = Linker(register_projection(DuckDBAPI(db)), settings, log_level=None)
+        result = linker.inference.predict().as_record_list()
+    weights = {}
+    for item in result:
+        pair = tuple(sorted((int(item["unique_id_l"]), int(item["unique_id_r"]))))
+        if pair in weights:
+            raise ValueError("duplicate Splink pair")
+        weights[pair] = float(item["match_weight"])
+    z = np.asarray([weights[pair] for pair in queries]) * np.log(2)
+    if not np.isfinite(z).all():
+        raise ValueError("invalid Splink odds")
+    return expit(z), expit(-z)
+
+
+def _v1(train, rows, monitor):
+    """Categorical v1 using exact training vocabulary. Unseen values are uninformative."""
+    import licorne
+    from latent import channel_fit
+
+    channels = []
+    for field in range(3):
+
+        def value(r, k=field):
+            return (*r.text, r.category)[k]
+
+        vocabulary = {
+            v: i
+            for i, v in enumerate(sorted({value(r) for r in train.records if value(r)}))
+        }
+        if not vocabulary:
+            continue
+        levels = max(2, len(vocabulary))
+        noise = channel_fit(
+            [vocabulary.get(value(r)) for r in train.records], train.annotation, levels
+        )
+        channels.append(
+            {
+                "levels": levels,
+                "values": [vocabulary.get(value(r)) for r in rows],
+                "redraw_ppm": [noise, noise],
+            }
+        )
+    request = {
+        "law": "categorical-redraw/v1",
+        "selection": SPEC,
+        "sources": [r.source for r in rows],
+        "channels": channels,
+        "method": "collapsed",
+        "budget": BUDGET,
+    }
+    report = json.loads(licorne.latent_sample(json.dumps(request)))[0]
+    n = len(rows)
+    for name in ("probabilities", "complements"):
+        report[name] = [
+            report[name][i * (2 * n - i - 1) // 2 + j - i - 1] for i, j in monitor
+        ]
+    d = len(report["worlds"])
+    report.update(masses=[1 / d] * d, scenarios=[0] * d, scenario_count=1)
+    return report
+
+
+def _sample(train, test, queries, name):
+    import licorne
+
+    from .posterior import decide, diagnose, tails
+
+    monitor = sorted(random.Random(SEED).sample(queries, min(32, len(queries))))
+    stats = {}
+    if name == "v1":
+        report = _v1(train, test.records, monitor)
+    else:
+        projection, stats = fit(train, test.records)
+        req = {
+            "projection": projection,
+            "method": "collapsed",
+            "budget": BUDGET,
+            "selection": SPEC,
+            "queries": monitor,
+            "guides": [],
+        }
+        report = json.loads(licorne.general_infer(json.dumps(req, allow_nan=False)))
+    predictions = tails(report, queries)
+    boundary = min(8, len(monitor))
+    diag = diagnose(
+        report, monitor, 4, list(range(boundary)), list(range(boundary, len(monitor)))
+    )
+    diag["unmonitored"] = len(queries) - len(monitor)
+    diag["metrics_checked"] = len(diag.pop("metrics", {}))
+    decisions = []
+    actual = components(test)
+    for d in decide(report, "indeterminate", 5.0, 1.0):
+        labels = d.pop("labels", None)
+        if labels is not None:
+            if test.universe == "all_pairs" and all(
+                (actual[i] == actual[j]) == ((i, j) in test.annotation)
+                for i, j in queries
+            ):
+                d["complete_partition"] = evaluation.partition(actual, labels)
+            else:
+                tp = fp = fn = 0
+                for i, j in queries:
+                    same = labels[i] == labels[j]
+                    truth = (i, j) in test.annotation
+                    tp += same and truth
+                    fp += same and not truth
+                    fn += not same and truth
+                d["admissible_pairs"] = {
+                    "tp": tp,
+                    "fp": fp,
+                    "fn": fn,
+                    "pair": evaluation._prf(tp, tp + fp, tp + fn),
+                    "false_merge_rate": fp / (tp + fp) if tp + fp else None,
+                    "false_split_rate": fn / (tp + fn) if tp + fn else None,
+                    "binder": (fp + fn) / len(queries),
+                }
+        decisions.append(d)
+    return predictions, {
+        "diagnostics": diag,
+        "projection": stats,
+        "decisions": decisions,
+        "work": report["work"],
+        "bytes": report["bytes"],
+    }
+
+
+def compare(train: Population, test: Population, stream: int = 0):
+    """Compare frozen systems on an identical held-out pair frame."""
+    queries = test.pairs()
+    if not queries:
+        raise ValueError("empty pair frame")
+    y = [edge in test.annotation for edge in queries]
+    base = (len(train.annotation) + 1) / (len(train.pairs()) + 2)
+    predictions = {"prevalence": (np.full(len(y), base), np.full(len(y), 1 - base))}
+    details = {}
+    for name in ("splink", "v1", "v2"):
+        try:
+            if name == "splink":
+                predictions[name] = structured(train, test.records, queries, base)
+            else:
+                predictions[name], details[name] = _sample(train, test, queries, name)
+        except Exception as error:
+            details[name] = {"status": "unavailable", "error": type(error).__name__}
+    unit = components(test)
+    scores = {name: evaluation.scores(y, p, q) for name, (p, q) in predictions.items()}
+    draws = evaluation.bootstrap(unit, queries, y, predictions, stream=stream)
+    intervals = evaluation.intervals(draws)
+    calibrated = scores.get("v2", {})
+    eligible = (
+        test.universe != "listed_pairs"
+        and len(set(unit)) >= 30
+        and min(sum(y), len(y) - sum(y)) >= 30
+        and len(scores) == 4
+        and calibrated.get("slope") is not None
+        and 0.9 <= calibrated["slope"] <= 1.1
+        and calibrated["ece"] <= 0.03
+        and all(
+            x["interval"] is not None for t in intervals.values() for x in t.values()
+        )
+        and all(
+            details[k].get("diagnostics", {}).get("status") == "passed"
+            for k in ("v1", "v2")
+        )
+    )
+    return {
+        "training": len(train.records),
+        "test": len(test.records),
+        "units": len(set(unit)),
+        "universe": test.universe,
+        "pair_count": len(y),
+        "resampling": "observed positive components, conditional on fixed fitted models and source effects",
+        "risk_bound_95": evaluation.risk_bound(0, 0, independent=False),
+        "independent_risk_validations": 0,
+        "publication": False,
+        "eligible": eligible,
+        "scores": scores,
+        "intervals": intervals,
+        "details": details,
+        "budget": BUDGET,
+        "selection": SPEC,
+    }, draws
+
+
+def _legacy(dataset):
+    import retrieval_v2
+    import retrieval_v3
+
+    import retrieval
+
+    if dataset == "cora":
+        train, test = retrieval.cora(), retrieval_v2.cora_holdout()
+        schema = retrieval_v2.FieldSchema.PUBLICATION_TITLE
+    else:
+        load = retrieval.procurement if dataset == "sn" else retrieval_v3.restaurant
+        train, test = load(development=True), load()
+        schema = retrieval_v2.FieldSchema.NAME
+    metrics = retrieval_v2.summary(test, schema)
+    union = metrics["union"]
+    metrics["passed"] = union["recall"] >= 0.99 and union["reduction"] >= {
+        "sn": 0.65,
+        "restaurant": 0.85,
+    }.get(dataset, 0.0)
+
+    def adapt(p):
+        rows = []
+        for i, row in enumerate(p.rows):
+            if dataset == "cora":
+                detail = " ".join(row.context)
+                category = None
+            else:
+                detail = next((x[2:] for x in row.context if x.startswith("0:")), None)
+                category = row.code or next(
+                    (x[2:] for x in row.context if x.startswith("1:")), None
+                )
+            rows.append(Row(i, 0, (row.name or None, detail or None), category))
+        return Population(tuple(rows), p.truth, "all_pairs", p.name)
+
+    return adapt(train), adapt(test), metrics
+
+
+def run(dataset: str, retrieval_only: bool = False):
+    """Measure the complete acquisition-to-scoring path before bounded posterior inference."""
+    from .retrieval import indexed
+    from .sources import load_public
+
+    start = perf_counter()
+    cpu = process_time()
+    task = dataset.removeprefix("mannheim-")
+    result = {
+        "dataset": dataset,
+        "domain": DOMAINS[task],
+        "publication": False,
+        "status": "indeterminate",
+    }
+    if task in DATA:
+        p = load_public(dataset)
+        result["prepare_seconds"] = perf_counter() - start
+        result["source_pin"] = p.pin
+        left = sum(r.source == 0 for r in p.records)
+        actual = [left, len(p.records) - left, len(p.annotation)]
+        result.update(
+            edition="Mannheim CompERBench listed pairs"
+            if p.splits
+            else "Wisconsin DeepMatcher Raw cross-file mapping",
+            upstream="Leipzig Database Group, Koepcke, Thor and Rahm (VLDB 2010)",
+            catalogue_counts=list(DATA[task][1:]),
+            observed_counts=actual,
+            left_count_delta=left - DATA[task][1],
+            count_note="Two additional distinct DBLP identifiers relative to the advertised count. Both retained."
+            if task == "dblp-acm"
+            else None,
+            scope="listed test positives only"
+            if p.splits
+            else "full direct cross-source mapping",
+            retrieval_idf="transductive unlabelled records",
+        )
+        if p.splits:
+            train_edges, validation, test_edges = p.splits
+            unit = components(p)
+            exposed = {unit[i] for edge in test_edges | validation for i in edge}
+            result["purged_training_pairs"] = sum(
+                unit[i] in exposed or unit[j] in exposed for i, j in train_edges
+            )
+            metrics = indexed(p.records, p.annotation & test_edges, test_edges)
+        else:
+            if actual != [
+                2616 if task == "dblp-acm" else DATA[task][1],
+                *DATA[task][2:],
+            ]:
+                raise ValueError("unexpected source counts")
+            unit = components(p)
+            a, b = (
+                Counter(
+                    k for k, r in zip(unit, p.records, strict=True) if r.source == s
+                )
+                for s in (0, 1)
+            )
+            result["additional_edges_if_closed"] = sum(
+                v * b[k] for k, v in a.items()
+            ) - len(p.annotation)
+            metrics = indexed(p.records, p.annotation, None)
+    else:
+        train, test, metrics = _legacy(task)
+    result["retrieval"] = metrics
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    result.update(
+        wall_seconds=perf_counter() - start,
+        cpu_seconds=process_time() - cpu,
+        peak_rss_kib=usage.ru_maxrss,
+        block_inputs=usage.ru_inblock,
+        block_outputs=usage.ru_oublock,
+    )
+    if task == "dblp-scholar":
+        result["cost_passed"] = (
+            result["wall_seconds"] < 3600 and usage.ru_maxrss < 32 * 1024**2
+        )
+    if retrieval_only:
+        return result, {}
+    try:
+        if task in DATA:
+            train, test = split_by_component(p)
+        result["posterior"], draws = compare(train, test, list(DOMAINS).index(task))
+        if result.get("additional_edges_if_closed", 0) > 0:
+            result["posterior"]["eligible"] = False
+            result["posterior"]["scope_warning"] = (
+                "reference is not transitively complete"
+            )
+    except Exception as error:
+        result["posterior"] = {"status": "unavailable", "error": type(error).__name__}
+        draws = {}
+    return result, draws
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "dataset", choices=[*DOMAINS, *("mannheim-" + k for k in DATA), "all"]
+    )
+    parser.add_argument("--retrieval-only", action="store_true")
+    args = parser.parse_args()
+    domains = {}
+    tasks = list(DOMAINS) if args.dataset == "all" else [args.dataset]
+    complete = True
+    for dataset in tasks:
+        try:
+            result, draws = run(dataset, args.retrieval_only)
+            if result.get("posterior", {}).get("eligible"):
+                domains.setdefault(result["domain"], []).append(draws)
+            else:
+                complete = False
+            print(json.dumps(result, allow_nan=False), flush=True)
+        except Exception as error:
+            complete = False
+            print(
+                json.dumps(
+                    {
+                        "dataset": dataset,
+                        "status": "unavailable",
+                        "error": type(error).__name__,
+                        "publication": False,
+                    }
+                ),
+                flush=True,
+            )
+    if args.dataset == "all":
+        print(
+            json.dumps(
+                {
+                    "noninferiority": evaluation.noninferiority(
+                        domains if complete else {}
+                    ),
+                    "publication": False,
+                },
+                allow_nan=False,
+            )
+        )
+
+
+if __name__ == "__main__":
+    main()

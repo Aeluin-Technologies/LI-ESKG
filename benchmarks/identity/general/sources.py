@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import csv
-from collections import Counter
 import hashlib
 import io
 import json
 import re
-from time import sleep
+from collections import Counter
 from dataclasses import dataclass
-from typing import Literal
 from http.client import HTTPSConnection
+from time import sleep
+from typing import Literal
 from urllib.parse import urlsplit
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
@@ -238,43 +238,129 @@ def _table(data: bytes):
     return encoding, result
 
 
-def _inspect(key, mannheim):
-    tables = []
-    ids = []
-    for i, raw in enumerate(_files(key, mannheim)):
-        encoding, table = _table(raw)
-        record = {"encoding": encoding, "width": dict(Counter(len(r) for r in table))}
-        if i < 2:
-            index = {r[0] for r in table[1:]}
-            record.update(
-                rows=len(table) - 1,
-                unique_ids=len(index),
-                nonempty=sum(bool(v) for v in index),
-                unique_rows=len({tuple(r) for r in table[1:]}),
+def _record(key: int, source: int, fields: dict[str, str]) -> Row:
+    def cleaned(value):
+        return " ".join(re.findall(r"\w+", value.casefold())) or None
+
+    primary = cleaned(fields.get("name", fields.get("title", "")))
+    secondary = cleaned(fields.get("authors", fields.get("description", "")))
+    category = cleaned(fields.get("manufacturer", fields.get("venue", "")))
+    year = fields.get("year", "").strip()
+    tick = int(year) if re.fullmatch(r"[12][0-9]{3}", year) else None
+    price = fields.get("price", "").strip().removeprefix("$").replace(",", "")
+    cents = None
+    if re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,2})?", price):
+        whole, _, fraction = price.partition(".")
+        cents = int(whole) * 100 + int(fraction.ljust(2, "0"))
+    return Row(key, source, (primary, secondary), category, cents, tick)
+
+
+def load_public(dataset: str) -> Population:
+    """Load one digest-pinned edition. Never substitute blocked pairs for full linkage."""
+    key = dataset.removeprefix("mannheim-")
+    if key not in DATA:
+        raise ValueError("unknown dataset")
+    mannheim = dataset != key
+    raw = _files(key, mannheim)
+    records = []
+    indices = []
+    for source, data in enumerate(raw[:2]):
+        _, table = _table(data)
+        index = {}
+        header = [x.strip().lower() for x in table[0]]
+        for row in table[1:]:
+            if not row[0] or row[0] in index:
+                raise ValueError("ambiguous identifier")
+            index[row[0]] = len(records)
+            records.append(
+                _record(
+                    len(records), source, dict(zip(header[1:], row[1:], strict=True))
+                )
             )
-            ids.append(index)
-        else:
-            labels = Counter(
-                r[-1].lower()
-                if r[-1].lower() in {"true", "false", "1", "0", "yes", "no"}
-                else "?"
-                for r in table
+        indices.append(index)
+    labels = set()
+    splits = []
+    for data in raw[2:]:
+        _, table = _table(data)
+        edges = set()
+        for row in table[1:]:
+            if len(row) != (3 if mannheim else 2):
+                raise ValueError("mapping schema")
+            pair = indices[0][row[0]], indices[1][row[1]]
+            if pair in edges:
+                raise ValueError("duplicate annotation")
+            edges.add(pair)
+            if mannheim and row[2].lower() not in ("true", "false", "1", "0"):
+                raise ValueError("mapping label")
+            if not mannheim or row[2].lower() in ("true", "1"):
+                labels.add(pair)
+        if mannheim:
+            splits.append(frozenset(edges))
+    pin = (
+        hashlib.sha256(
+            "".join(PINS[key + "/" + part] for part in PARTS).encode()
+        ).hexdigest()
+        if mannheim
+        else PINS[key]
+    )
+    return Population(
+        tuple(records),
+        frozenset(labels),
+        "listed_pairs" if mannheim else "cross_source",
+        pin,
+        tuple(splits),
+    )
+
+
+def _inspect(key):
+    from urllib.parse import unquote
+
+    parts = [_table(raw)[1][1:] for raw in _files(key, True)]
+    labels = Counter((a, b, c) for table in parts[2:] for a, b, c in table)
+    pairs = Counter((a, b) for a, b, _ in labels)
+    result = {
+        "key": key,
+        "conflicts": sum(v > 1 for v in pairs.values()),
+        "duplicates": sum(v - 1 for v in labels.values()),
+    }
+    for j in (0, 1):
+        ids = {r[0] for r in parts[j]}
+        refs = {p[j] for p in pairs}
+
+        def aggregate(seq):
+            return {
+                "count": len(seq),
+                "avg_length": sum(map(len, seq)) / len(seq),
+                "common_delimiters": [
+                    c for c in "/:_-.%#?&=\\+" if all(c in v for v in seq)
+                ],
+            }
+
+        stats = [aggregate(ids), aggregate(refs)]
+        for f in (
+            str.casefold,
+            unquote,
+            lambda x: re.sub("[^a-z0-9]", "", x.casefold()),
+            lambda x: x.rsplit("/", 1)[-1],
+            lambda x: x.split("_", 1)[-1],
+        ):
+            l, r = set(map(f, ids)), set(map(f, refs))
+            stats.append([len(l), len(r), len(l & r)])
+        for l, r in ((ids, refs), (refs, ids)):
+            stats.append(
+                [
+                    (i, c)
+                    for i in range(1, 28)
+                    if (c := sum(v[i:] in l for v in r)) > len(r) / 2
+                ]
             )
-            record.update(
-                labels=dict(labels),
-                unique=len({tuple(r[:2]) for r in table}),
-                align=[sum(r[j] in ids[j] for r in table) for j in (0, 1)],
-                reverse=[sum(r[1 - j] in ids[j] for r in table) for j in (0, 1)],
-            )
-        tables.append(record)
-    return tables
+        result[j] = stats
+    return result
 
 
 if __name__ == "__main__":
-    for mannheim in (False, True):
-        for key in DATA:
-            try:
-                status = _inspect(key, mannheim)
-            except Exception as error:
-                status = type(error).__name__
-            print(json.dumps([key, mannheim, status]), flush=True)
+    for key in DATA:
+        try:
+            print(json.dumps(_inspect(key)), flush=True)
+        except Exception as error:
+            print(type(error).__name__, flush=True)
