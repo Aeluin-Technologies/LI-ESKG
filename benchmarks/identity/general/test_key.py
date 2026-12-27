@@ -56,6 +56,7 @@ class KeyTest(unittest.TestCase):
             {"work": 0},
             {"bytes": 0},
             {"selection": SPEC | {"profile": "general_clustering"}},
+            {"selection": SPEC | {"profile": {"standard_entity_resolution": None}}},
             {"held": [0, 1]},
             {"eligible": True},
         ):

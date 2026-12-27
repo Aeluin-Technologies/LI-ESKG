@@ -1,7 +1,7 @@
 //! Confidential K1 count solver. The host must verify roster provenance,
 //! training labels, the fitted dictionary and release authorization.
 use li_core::dependence::wire;
-use li_core::partition::Selection;
+use li_core::partition::{Prior, Profile, Selection};
 use li_inference::finite::SolveError;
 use li_inference::population::general::key::{Problem, Rate, infer};
 use pyo3::exceptions::PyKeyboardInterrupt;
@@ -32,7 +32,20 @@ impl<'de> Visitor<'de> for NamedSelection {
         self,
         map: A,
     ) -> Result<Selection, A::Error> {
-        Selection::deserialize(MapAccessDeserializer::new(map))
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            profile: String,
+            prior: Prior,
+        }
+        let fields = Fields::deserialize(MapAccessDeserializer::new(map))?;
+        if fields.profile != "standard_entity_resolution" {
+            return Err(serde::de::Error::custom(INVALID));
+        }
+        Ok(Selection {
+            profile: Profile::StandardEntityResolution,
+            prior: fields.prior,
+        })
     }
 }
 fn selection<'de, D: serde::Deserializer<'de>>(

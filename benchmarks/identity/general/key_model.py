@@ -150,7 +150,23 @@ def solve(
         if i != j or multiplicity[i] > 1
     ]
     if (
-        result["origin"] != "private_key_v1"
+        set(result)
+        != {
+            "origin",
+            "publishable",
+            "abstain",
+            "groups",
+            "tails",
+            "bytes",
+            "work",
+            "training",
+            "prediction",
+            "dropped",
+        }
+        or result["origin"] != "private_key_v1"
+        or any(type(i) is not int for i in result["groups"])
+        or type(result["work"]) is not int
+        or type(result["bytes"]) is not int
         or result["publishable"] is not False
         or result["abstain"] is not True
         or result["groups"] != groups
@@ -164,7 +180,8 @@ def solve(
     for name in ("training", "prediction"):
         log, mean, second = result[name]
         if (
-            not math.isfinite(log)
+            any(type(x) is not float for x in (log, mean, second))
+            or not math.isfinite(log)
             or not 0 < mean < 1
             or not mean * mean - 1e-12 <= second <= mean
             or (rate == "fixed" and (mean, second) != (0.5, 0.25))
@@ -172,7 +189,14 @@ def solve(
             raise ValueError("invalid moments")
     table = {}
     for pair, (a, b, p, q) in zip(cells, result["tails"], strict=True):
-        if (a, b) != pair or not (0 < p <= 1 and 0 < q <= 1 and abs(p + q - 1) < 1e-10):
+        if (
+            type(a) is not int
+            or type(b) is not int
+            or type(p) is not float
+            or type(q) is not float
+            or (a, b) != pair
+            or not (0 < p <= 1 and 0 < q <= 1 and abs(p + q - 1) < 1e-10)
+        ):
             raise ValueError("invalid pair estimate")
         table[pair] = (p, q)
     return Exact(
