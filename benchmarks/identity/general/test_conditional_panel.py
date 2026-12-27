@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from . import conditional_panel as p
-from . import fitted_copy, forest, token_copy
+from . import fitted_copy, fitted_frames, forest, token_copy
 from . import fitted_panel as f3
 from .splits import InsufficientFrame, closed_groups
 from .test_fitted_copy import sample
@@ -33,7 +33,16 @@ class PanelTests(unittest.TestCase):
     def test_denial(self):
         with self.assertRaises(ValueError):
             p.run("sn", "third")
-        with patch.object(f3, "prepare", side_effect=InsufficientFrame("secret")):
+        with (
+            patch.object(
+                f3, "prepare", side_effect=InsufficientFrame("lost frozen training")
+            ),
+            self.assertRaisesRegex(ValueError, "lost frozen"),
+        ):
+            p.run("abt-buy", "third")
+        with patch.object(
+            f3, "prepare", side_effect=fitted_frames.ThirdFrameShortage("secret")
+        ):
             result = p.run("abt-buy", "third")
             self.assertEqual(result["refusal"], "insufficient_support")
             self.assertTrue(result["abstain"])
@@ -99,6 +108,8 @@ class PanelTests(unittest.TestCase):
                 )
             )
             self.assertEqual(set(out[1]["partition"]), {"CC", "CJ", "JC", "JJ"})
+            for field in ("omitted_mass_bound", "omitted_weights", "omitted_products"):
+                self.assertEqual(out[1]["audit"]["control"][field], study.audit[field])
         with patch.object(p.c, "native", side_effect=ArithmeticError("private")):
             self.assertIsNone(
                 p.forecast(study, x, closed_groups(t), td, y, ud, closed_groups(u))
