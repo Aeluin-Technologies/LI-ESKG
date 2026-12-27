@@ -417,6 +417,14 @@ filegroup(
     for name in ["oracle", "methods", "literal_tests", "forest_tests", "learning_oracle", "learning", "subset_oracle", "subset_tests", "recovery_tests", "recovery", "recovery_extension"]
 ]
 
+qualification_test(
+    name = "general_subset_study",
+    args = ["general", "subset_study"],
+    inputs = [":general_inputs"],
+    runner = "build/qualify.sh",
+    timeout = "eternal",
+)
+
 [
     qualification_test(
         name = "simulation_" + str(index),
