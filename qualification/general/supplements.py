@@ -11,6 +11,11 @@ MATRIX = "1ce66801bfc096d502c4d68508fe69b0675b8bc6"
 RESCUE = "a803f1686e2f3c39d5c23bd3a9be5f9f4e3c13e5"
 
 
+GROUP = "4479fbb72553fe80c0870c32607c638910b169a3"
+RECOVERY = "9c149e12b1d1880e13e5bf9d202d43fd3d1e34fb"
+EXTENSION = "4c80cb08f46d840a6c462b51dde37e467bd43065"
+
+
 def require(condition: bool, key: str) -> None:
     if not condition:
         raise ValueError(f"inconsistent aggregate at {key}")
@@ -22,6 +27,10 @@ def reject(value: str) -> None:
 
 def snapshot() -> dict:
     manifest = json.loads((ROOT / "manifest.json").read_text())
+    require(
+        set(manifest) == {c[:7] for c in (MATRIX, RESCUE, GROUP, RECOVERY, EXTENSION)},
+        "manifest",
+    )
     reports = {}
     for commit, targets, count in (
         (
@@ -31,6 +40,9 @@ def snapshot() -> dict:
             94,
         ),
         (RESCUE, {"rescue_names", "rescue_fields"}, 4),
+        (GROUP, {"group_" + name for name in PANELS}, 8),
+        (RECOVERY, {"general_recovery"}, 2),
+        (EXTENSION, {"general_recovery_extension"}, 3),
     ):
         entry = manifest[commit[:7]]
         require(
@@ -184,8 +196,121 @@ def retrieval(data: dict) -> None:
             )
 
 
+def groups(data: dict) -> None:
+    totals = {"GG": 0, "FG": 0}
+    below = {"GG": 0, "FG": 0}
+    queries = 0
+    for name in PANELS:
+        key = "group_" + name
+        r = data[key]
+        require(
+            r["protocol"] == "G1"
+            and r["dataset"].replace("-", "_") == name
+            and r["selection"] == data["literal_" + name]["selection"]
+            and r["queries"]
+            == data["literal_" + name]["scores"]["urn_conditional"]["n"]
+            and r["budget"] == data["literal_" + name]["budget"] | {"work": 10**12}
+            and r["fg_minus_gg"]["empirical"]["log_loss"]["interval"] is None,
+            key,
+        )
+        queries += r["queries"]
+        for arm in totals:
+            diag = r["diagnostics"][arm]
+            counts = diag["counts"]
+            binary = diag["binary_and_structure"]
+            require(
+                counts["schedule"] == arm
+                and 0 < counts["gaps"] <= r["queries"]
+                and len(counts["updates"]) == 5
+                and all(
+                    0 <= c <= u
+                    for c, u in zip(counts["changes"], counts["updates"], strict=True)
+                )
+                and (sum(counts["updates"]) > 0) == (arm == "FG")
+                and diag["status"] == binary["status"] == "indeterminate"
+                and binary["conditional_gap"] > 0.1
+                and binary["unmonitored"] == r["queries"] - 32
+                and diag["conditional_sides"]["checked"] == 64
+                and r["scores"][arm + "_empirical"]["log_loss"] == "infinite",
+                key,
+            )
+            totals[arm] += counts["gaps"]
+            below[arm] += diag["conditional_pairs_below_uniform_step"]
+        require(
+            all(
+                r["diagnostics"]["GG"][k] == r["diagnostics"]["FG"][k]
+                for k in ("solver_work", "solver_bytes")
+            ),
+            key,
+        )
+    require(
+        queries == 451717
+        and totals == {"GG": 25771, "FG": 3793}
+        and below == {"GG": 1, "FG": 448},
+        "G1",
+    )
+
+
+def recovery(data: dict) -> None:
+    h1 = data["general_recovery"]
+    require(
+        h1["protocol"] == "H1"
+        and h1["status"] == "indeterminate"
+        and h1["replicates"] == 1000
+        and h1["shortages"] == 8
+        and h1["minimum_accepted"] == 5079
+        and all(
+            k not in h1
+            for k in (
+                "parameters",
+                "predictive_discrepancy",
+                "permutation",
+                "median_bias",
+            )
+        ),
+        "H1",
+    )
+    h2 = data["general_recovery_extension"]
+    require(
+        h2["protocol"] == "H2"
+        and h2["status"] == "local_pass"
+        and h2["replicates"] == 1000
+        and h2["shortages"] == 0
+        and h2["first_block_shortages"] == 7
+        and h2["maximum_blocks"] == 4
+        and h2["block_limit"] == 16
+        and h2["total_blocks"] == 1009
+        and h2["block_size"] == 16384
+        and h2["retained"] == 8192
+        and h2["without_source_2"] == "nonidentifiable",
+        "H2",
+    )
+    names = {
+        "source_0_error",
+        "source_1_error",
+        "source_2_error",
+        "latent_equality",
+        "shared_error",
+    }
+    require(set(h2["parameters"]) == names, "H2 contrasts")
+    biases = []
+    for name, p in h2["parameters"].items():
+        require(
+            p["sd"] > 0 and 0.90 <= p["coverage"] <= 0.98 and 0 < p["width"] <= 1, name
+        )
+        bias = abs(p["truth"] - p["mean"]) / p["sd"]
+        require(abs(p["standardized_bias"] - bias) < 1e-10, name)
+        biases.append(bias)
+    require(
+        abs(h2["median_bias"] - sorted(biases)[2]) < 1e-10 and h2["median_bias"] < 0.15,
+        "H2 bias",
+    )
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
     literal(reports)
     retrieval(reports)
+    groups(reports)
+    recovery(reports)
