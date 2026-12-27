@@ -6,7 +6,7 @@ import hashlib
 import io
 import json
 import re
-from concurrent.futures import ThreadPoolExecutor
+from time import sleep
 from http.client import HTTPSConnection
 from urllib.parse import urlsplit
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
@@ -99,7 +99,17 @@ def _discover(key: str) -> dict:
     return result
 
 
+RESOURCES.update({f"{key}/pubs": "https://pubs.dbs.uni-leipzig.de/files/datasets/" + item[0] + ".zip" for key,item in DATA.items()})
+RESOURCES.update({f"{key}/www": "https://www.dbs.uni-leipzig.de/files/datasets/" + item[0] + ".zip" for key,item in DATA.items()})
+
 if __name__ == "__main__":
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for record in pool.map(_discover, RESOURCES):
-            print(json.dumps(record), flush=True)
+    for key in RESOURCES:
+        if key.endswith("/"):
+            continue
+        if key.endswith(("csv","zip")):
+            sleep(4)
+        record=_discover(key)
+        if record.get("code")==429:
+            sleep(12)
+            record=_discover(key)
+        print(json.dumps(record), flush=True)
