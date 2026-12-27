@@ -436,6 +436,18 @@ _REFERENCE_GUEST = {
     "workload-isolation-type": "firecracker",
 }
 
+[
+    qualification_test(
+        name = "general_standard_" + str(n),
+        args = ["general", "scale", str(n)],
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        exec_properties = _REFERENCE_GUEST,
+        timeout = "long",
+    )
+    for n in [504, 864]
+]
+
 qualification_test(
     name = "general_large",
     args = ["general", "scale"],

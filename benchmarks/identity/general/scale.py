@@ -5,6 +5,7 @@ import os
 import platform
 import random
 import resource
+import sys
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -72,6 +73,8 @@ def limits() -> dict:
         "platform": platform.machine(),
         "kernel": platform.release(),
         "cpus": affinity,
+        "cpu_max": cpu,
+        "memory_max": memory,
         "quota": cores,
         "ram_bytes": ram,
         "online": online,
@@ -82,7 +85,7 @@ def limits() -> dict:
     }
 
 
-def sample() -> tuple[list[dict], dict]:
+def sample(n: int = N) -> tuple[list[dict], dict]:
     """Finite trajectories with common source-quality failures and MCAR."""
     rng = random.Random(SEED)
     values = [[(h >> (j % 3)) & 1 for j in range(F)] for h in range(8)]
@@ -101,7 +104,7 @@ def sample() -> tuple[list[dict], dict]:
         for s in range(F)
     ]
     rows = []
-    for i in range(N // 2):
+    for i in range(n // 2):
         latent = rng.choice(values)
         for j in range(2):
             s = (i + j) % F
@@ -137,7 +140,7 @@ def sample() -> tuple[list[dict], dict]:
     }
 
 
-def guides(rows: list[dict]) -> list[tuple[int, int]]:
+def guides(rows: list[dict], maximum: int = M) -> list[tuple[int, int]]:
     """Index the first three observed fields, stop at a fixed storage budget."""
     postings = defaultdict(list)
     for i, r in enumerate(rows):
@@ -149,7 +152,7 @@ def guides(rows: list[dict]) -> list[tuple[int, int]]:
         for j, i in enumerate(group):
             for k in group[j + 1 :]:
                 pairs.append((i, k))
-                if len(pairs) == M:
+                if len(pairs) == maximum:
                     return sorted(pairs)
     raise ValueError("insufficient guide density")
 
@@ -172,12 +175,16 @@ def usage() -> dict:
 
 def main() -> None:
     """Measure all stages separately and retain every diagnostic failure."""
+    n = int(sys.argv[1]) if len(sys.argv) == 2 else N
+    if n not in (504, 864, N) or len(sys.argv) > 2:
+        raise ValueError("unknown scale")
+    maximum = M if n == N else 8000
     start = time.perf_counter()
     worker = limits()
-    rows, projection = sample()
+    rows, projection = sample(n)
     prepared = time.perf_counter()
-    edges = guides(rows)
-    queries = edges[::12500]
+    edges = guides(rows, maximum)
+    queries = edges[:: maximum // 16]
     budget = {
         "chains": 4,
         "burn": 512,
@@ -222,8 +229,10 @@ def main() -> None:
                 },
                 "usage": stats,
                 "reservation": [report["work"], report["bytes"]],
+                "standard_completed": n != N and len(report["worlds"]) == 4096,
                 "reference_pass": bool(
-                    worker["verified"]
+                    n == N
+                    and worker["verified"]
                     and elapsed <= 1800
                     and stats["max_rss_kib"] <= 16 << 20
                 ),
