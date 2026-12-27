@@ -25,16 +25,48 @@ def direct(params, left=0, right=1):
 
 
 class Recovery(unittest.TestCase):
+    def strict(self, actual, expected):
+        self.assertEqual(actual.shape, expected.shape)
+        self.assertTrue(np.isfinite(actual).all() and np.isfinite(expected).all())
+        self.assertLess(float(np.max(np.abs(actual - expected))), 1e-10)
+
+    def test_continuous_rejection_stream(self):
+        hits = np.array([1597, 1516, 1454, 1425, 1473])
+        counts = [(h.N, int(k)) for k in hits]
+
+        def generator():
+            return h.stream(20, 5, h.Study.H2)
+
+        samples, first, blocks = h.batch(counts, generator(), h.Study.H2)
+        self.assertGreater(blocks, 1)
+        self.assertIsNotNone(samples)
+        rng = generator()
+        proposals = rng.beta(hits + 1, 1 + h.N - hits, size=(2 * blocks * h.KEEP, 5))
+        valid = [h.inverse(block) for block in np.split(proposals, blocks)]
+        self.assertEqual(first, len(valid[0]))
+        self.assertLess(sum(map(len, valid[:-1])), h.KEEP)
+        np.testing.assert_array_equal(samples, np.concatenate(valid)[: h.KEEP])
+        self.assertEqual(
+            h.batch([(h.N, 0)] * 5, generator(), h.Study.H2), (None, 0, 16)
+        )
+        self.assertEqual(h.batch([(h.N, 0)] * 5, generator(), h.Study.H1), (None, 0, 1))
+        for purpose in range(8):
+            for study, root in ((h.Study.H1, 20261230), (h.Study.H2, 20261231)):
+                target = np.random.default_rng(
+                    np.random.SeedSequence([root, 20, purpose])
+                )
+                np.testing.assert_array_equal(
+                    h.stream(20, purpose, study).random(8), target.random(8)
+                )
+
     def test_cells_and_aggregate_law(self):
         for theta in (h.TRUTH, np.array([0.3, 0.65, 0.47, 0.24, 0.81]), h.ALIAS):
             expected = direct(theta)
             actual = h.table(theta[None, :])[0]
             self.assertLess(abs(math.fsum(actual) - 1), 1e-10)
-            np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-10)
+            self.strict(actual, expected)
             p = h.agreement(theta)
-            np.testing.assert_allclose(
-                h.inverse(p[None, :]), theta[None, :], rtol=0, atol=1e-10
-            )
+            self.strict(h.inverse(p[None, :]), theta[None, :])
             for i, (l, r, x, y) in enumerate(
                 ((0, 1, 0, 2), (0, 2, 0, 2), (1, 2, 0, 2), (0, 1, 0, 3), (0, 1, 0, 1))
             ):
@@ -49,13 +81,9 @@ class Recovery(unittest.TestCase):
                     )
                     self.assertLess(abs(total - (p[i] if same else 1 - p[i])), 1e-10)
             rates = h.marginals(actual)
-            np.testing.assert_allclose(rates[0], 0.5, atol=1e-10, rtol=0)
-            np.testing.assert_allclose(
-                rates[1], expected.reshape(4, 4).sum(axis=1), rtol=0, atol=1e-10
-            )
-            np.testing.assert_allclose(
-                rates[2], expected.reshape(4, 4).sum(axis=0), rtol=0, atol=1e-10
-            )
+            self.strict(rates[0], np.full(4, 0.5))
+            self.strict(rates[1], expected.reshape(4, 4).sum(axis=1))
+            self.strict(rates[2], expected.reshape(4, 4).sum(axis=0))
 
     def test_shared_parameters_and_swaps(self):
         params = np.stack([h.TRUTH, np.array([0.3, 0.65, 0.47, 0.24, 0.81])])
@@ -69,19 +97,15 @@ class Recovery(unittest.TestCase):
                 ]
             )
             result = h.assign(cells, (a, b, c, d))
-            np.testing.assert_allclose(
-                result, scores / scores.sum(), rtol=0, atol=1e-10
-            )
+            self.strict(result, scores / scores.sum())
             if a == b or c == d:
-                np.testing.assert_allclose(result, 0.5, rtol=0, atol=1e-10)
+                self.strict(result, np.full(2, 0.5))
 
     def test_nonidentification_and_refusals(self):
         self.assertNotEqual(h.TRUTH[0], h.ALIAS[0])
-        np.testing.assert_allclose(
+        self.strict(
             h.agreement(h.TRUTH)[[0, 3, 4]],
             h.agreement(h.ALIAS)[[0, 3, 4]],
-            rtol=0,
-            atol=1e-10,
         )
         counts = [(h.N, 1500)] * 5
         for design in (

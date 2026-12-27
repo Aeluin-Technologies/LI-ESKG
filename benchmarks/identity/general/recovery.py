@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from enum import Enum
 from itertools import product
 from time import perf_counter
 
@@ -30,11 +31,22 @@ NAMES = (
 SIGNS = np.array(list(product((-1, 1), repeat=4)), dtype=float).T
 
 
-def stream(replicate: int, purpose: int) -> np.random.Generator:
+class Study(Enum):
+    """Fixed root and cap for each independent recovery experiment."""
+
+    H1 = (20261230, 1)
+    H2 = (20261231, 16)
+
+
+def stream(
+    replicate: int, purpose: int, study: Study = Study.H1
+) -> np.random.Generator:
     """Assign one independent stream per collection and purpose."""
     if not 0 <= replicate < REPS or not 0 <= purpose < 8:
         raise ValueError("invalid study stream")
-    return np.random.default_rng(np.random.SeedSequence([20261230, replicate, purpose]))
+    return np.random.default_rng(
+        np.random.SeedSequence([study.value[0], replicate, purpose])
+    )
 
 
 def _check(theta: Matrix) -> None:
@@ -77,18 +89,37 @@ def inverse(p: Matrix) -> Matrix:
 
 
 def fit(counts: Design, rng: np.random.Generator) -> tuple[Matrix | None, int]:
-    """Draw the truncated product Beta posterior from counts alone."""
+    """Replay the original single-block H1 experiment."""
+    samples, first, _ = batch(counts, rng, Study.H1)
+    return samples, first
+
+
+def batch(
+    counts: Design, rng: np.random.Generator, study: Study
+) -> tuple[Matrix | None, int, int]:
+    """Accept in stream order up to the prespecified proposal cap."""
+    if not isinstance(study, Study):
+        raise TypeError("unregistered budget")
     if len(counts) != 5 or any(
         type(n) is not int or type(k) is not int or n != N or not 0 <= k <= n
         for n, k in counts
     ):
         raise ValueError("invalid training counts")
     hits = np.array([k for _, k in counts])
-    proposals = rng.beta(1 + hits, 1 + N - hits, size=(2 * KEEP, 5))
-    valid = inverse(proposals)
-    if len(valid) < KEEP:
-        return None, len(valid)
-    return valid[:KEEP], len(valid)
+    retained = np.empty((KEEP, 5))
+    used = first = 0
+    limit = study.value[1]
+    for block in range(1, limit + 1):
+        valid = inverse(rng.beta(1 + hits, 1 + N - hits, size=(2 * KEEP, 5)))
+        if block == 1:
+            first = len(valid)
+        take = min(KEEP - used, len(valid))
+        retained[used : used + take] = valid[:take]
+        used += take
+        del valid
+        if used == KEEP:
+            return retained, first, block
+    return None, first, limit
 
 
 def table(theta: Matrix) -> Matrix:
@@ -154,13 +185,13 @@ def _reports(rng: np.random.Generator, n: int, l: int, r: int) -> NDArray[np.int
     return np.column_stack((*source(l), *source(r)))
 
 
-def training(rep: int) -> Design:
+def training(rep: int, study: Study) -> Design:
     """Keep only agreements of observed fields on distinct groups."""
     result = []
     for j, (l, r, x, y) in enumerate(
         ((0, 1, 0, 2), (0, 2, 0, 2), (1, 2, 0, 2), (0, 1, 0, 3), (0, 1, 0, 1))
     ):
-        records = _reports(stream(rep, j), N, l, r)
+        records = _reports(stream(rep, j, study), N, l, r)
         result.append((N, int(np.count_nonzero(records[:, x] == records[:, y]))))
     return result
 
@@ -178,8 +209,8 @@ def _summary(values: Matrix) -> Matrix:
     )
 
 
-def _validation(rep: int) -> Matrix:
-    rows = _reports(stream(rep, 6), N, 0, 1)
+def _validation(rep: int, study: Study) -> Matrix:
+    rows = _reports(stream(rep, 6, study), N, 0, 1)
     index = (rows > 0) @ np.array([8, 4, 2, 1])
     return np.bincount(index, minlength=16) / N
 
@@ -193,8 +224,8 @@ def _distance(before: Matrix, after: Matrix) -> list[float]:
     ]
 
 
-def _permutation(rep: int, alternatives: tuple[Matrix, ...]) -> Matrix:
-    rng = stream(rep, 7)
+def _permutation(rep: int, study: Study, alternatives: tuple[Matrix, ...]) -> Matrix:
+    rng = stream(rep, 7, study)
     rows = _reports(rng, 2, 0, 1)
     left, right = ((rows > 0).reshape(2, 2, 2) @ np.array([2, 1])).T
     reverse = int(rng.integers(2))
@@ -205,13 +236,15 @@ def _permutation(rep: int, alternatives: tuple[Matrix, ...]) -> Matrix:
     )
 
 
-def evaluate() -> dict:
+def evaluate(study: Study) -> dict:
     """Report all replicates or withhold the batch on insufficient support."""
     truth = _parameters(TRUTH[None, :])[0]
     known = table(TRUTH[None, :])
     summaries, discrepancies, distances, scores, counts = [], [], [], [], []
+    blocks = []
     for rep in range(REPS):
-        draws, count = fit(training(rep), stream(rep, 5))
+        draws, count, used = batch(training(rep, study), stream(rep, 5, study), study)
+        blocks.append(used)
         counts.append(count)
         if draws is None:
             continue
@@ -222,27 +255,45 @@ def evaluate() -> dict:
         cells = table(draws)
         prediction = cells.mean(axis=0)
         distances.append(
-            [_distance(prediction, known[0]), _distance(prediction, _validation(rep))]
+            [
+                _distance(prediction, known[0]),
+                _distance(prediction, _validation(rep, study)),
+            ]
         )
         scores.append(
-            _permutation(rep, (cells, table(draws.mean(axis=0, keepdims=True)), known))
+            _permutation(
+                rep, study, (cells, table(draws.mean(axis=0, keepdims=True)), known)
+            )
         )
 
     result = {
-        "protocol": "H1",
+        "protocol": study.name,
         "replicates": REPS,
         "entities_per_collection": N,
         "retained": KEEP,
-        "proposed": 2 * KEEP,
-        "minimum_accepted": min(counts),
-        "mean_accepted": float(np.mean(counts)),
-        "shortages": sum(n < KEEP for n in counts),
+        "shortages": REPS - len(summaries),
         "status": "indeterminate",
         "abstain": True,
         "publication": False,
         "eligible": False,
         "without_source_2": "nonidentifiable",
     }
+    if study is Study.H1:
+        result.update(
+            proposed=2 * KEEP,
+            minimum_accepted=min(counts),
+            mean_accepted=float(np.mean(counts)),
+        )
+    else:
+        result.update(
+            first_block_shortages=sum(n < KEEP for n in counts),
+            first_block_minimum=min(counts),
+            first_block_mean=float(np.mean(counts)),
+            total_blocks=sum(blocks),
+            maximum_blocks=max(blocks),
+            block_limit=study.value[1],
+            block_size=2 * KEEP,
+        )
     if len(summaries) != REPS:
         return result
     means, lo, hi = np.stack(summaries, axis=1)
@@ -289,8 +340,9 @@ def evaluate() -> dict:
 
 
 if __name__ == "__main__":
-    sys.excepthook = lambda *_: print("private H1 worker failed", file=sys.stderr)
+    sys.excepthook = lambda *_: print("private recovery worker failed", file=sys.stderr)
     start = perf_counter()
-    report = evaluate()
+    study = Study[sys.argv[1]] if len(sys.argv) == 2 else Study.H1
+    report = evaluate(study)
     report.update(worker=limits(), usage=usage(), seconds=perf_counter() - start)
     print(json.dumps(report, allow_nan=False))
