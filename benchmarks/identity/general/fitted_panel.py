@@ -142,13 +142,14 @@ def evaluate(dataset: str, fresh: bool) -> dict:
         "splink": structured(train, test.records, queries, base),
         "f2": control,
     }
-    study = fitted_copy.compute(
-        x, closed_groups(t), y, queries, forest.orders(len(t.records)), design
-    )
-    predictions.update({k: tuple(v.tails) for k, v in study.arms.items()})
-    diagnostics = {k: v.summary for k, v in study.arms.items()}
-    audit = study.audit
-    del study
+    labels = closed_groups(t)
+    td = forest.orders(len(t.records))
+    try:
+        study = fitted_copy.compute(x, labels, y, queries, td, design)
+    except ArithmeticError:
+        study = None
+    if study is not None:
+        predictions.update({k: tuple(v.tails) for k, v in study.arms.items()})
     truth = [p in test.annotation for p in queries]
     scores = {
         name: evaluation.scores(truth, *pred) for name, pred in predictions.items()
@@ -165,6 +166,10 @@ def evaluate(dataset: str, fresh: bool) -> dict:
     intervals = evaluation.intervals(draws)
     if not fresh:
         _verify(frozen, scores, intervals)
+    if study is None:
+        return fixed | {"refusal": "numerical"}
+    diagnostics = {k: v.summary for k, v in study.arms.items()}
+    audit = study.audit
     delta = contrasts(draws)
     return fixed | {
         "refusal": None,
@@ -206,8 +211,6 @@ def run(dataset: str, fresh: bool) -> dict:
         return status | evaluate(dataset, fresh)
     except InsufficientFrame:
         return status | {"refusal": "insufficient_support"}
-    except ArithmeticError:
-        return status | {"refusal": "numerical"}
 
 
 if __name__ == "__main__":

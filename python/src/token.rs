@@ -2,6 +2,7 @@
 use std::cell::Cell;
 
 use li_core::dependence::wire;
+use li_inference::finite::SolveError;
 use li_inference::population::general::token::{
     Arm, Design, Problem, Report, Strength, channel, joint_channel,
 };
@@ -131,7 +132,12 @@ fn solve(input: Input, strength: Option<Strength>) -> PyResult<String> {
         None => channel(&problem, live),
         Some(s) => joint_channel(&problem, s, live),
     }
-    .map_err(|_| value_error(INVALID))?;
+    .map_err(|error| match (strength, error) {
+        (Some(_), SolveError::Numeric) => {
+            pyo3::exceptions::PyArithmeticError::new_err(INVALID)
+        },
+        _ => value_error(INVALID),
+    })?;
     let output = Output {
         origin: if strength.is_some() {
             "private_token_strength_v1"
