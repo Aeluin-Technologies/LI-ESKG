@@ -361,3 +361,14 @@ qualification_test(
     runner = "build/qualify.sh",
     timeout = "long",
 )
+
+qualification_test(
+    name = "latent_evidence",
+    args = [],
+    inputs = glob(["docs/latent/evidence/*"]),
+    runner = "qualification/latent/check.py",
+    exec_properties = {
+        "container-image": "docker://docker.io/library/python:3.13-slim-bookworm",
+    },
+    timeout = "short",
+)
