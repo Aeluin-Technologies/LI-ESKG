@@ -138,17 +138,15 @@ impl<'a> Lineage<'a> {
                 }
                 let fresh = self.seen.insert((id.key(), id.revision()));
                 if let Some((rev, old)) =
-                    self.occurrences.insert(id.key(), (id.revision(), pin))
-                {
-                    if (rev == id.revision() && old != pin) ||
+                    self.occurrences.insert(id.key(), (id.revision(), pin)) &&
+                    ((rev == id.revision() && old != pin) ||
                         (rev != id.revision() &&
                             (!fresh ||
                                 previous.is_none_or(|cut| {
                                     recorded <= cut
-                                })))
-                    {
-                        return Err(Error::Conflict);
-                    }
+                                }))))
+                {
+                    return Err(Error::Conflict);
                 }
             }
         }
