@@ -1,5 +1,7 @@
 //! A joint scenario/class refresh followed by random-order reallocation.
-use super::study::Supplement;
+mod group;
+
+use super::study::{Schedule, Supplement};
 use super::{
     Fallible, Invalid, Law, Marginals, Method, Numeric, Rates, Request, Run,
     Stream, at, at_mut, check, incident, literal, moves, score,
@@ -403,6 +405,34 @@ impl<'a> Workspace<'a> {
     }
 }
 
+fn start_chain(
+    state: &mut Workspace<'_>,
+    chain: usize,
+    rng: &mut Stream,
+    seed: Option<u64>,
+) -> Fallible<()> {
+    if let Some(seed) = seed {
+        // Reserve 2^32 SplitMix steps per scheduled chain. This is above
+        // 864 + 5120 * 4 * 864 for the one-state literal law.
+        *rng = Stream(seed.wrapping_add(
+            ((chain as u64) << 32).wrapping_mul(0x9e3779b97f4a7c15),
+        ));
+        for (i, slot) in state.order.iter_mut().enumerate() {
+            *slot = i;
+        }
+    }
+    rng.shuffle(&mut state.order)?;
+    let width = match chain {
+        0 => 1,
+        1 => state.labels.len(),
+        _ => chain,
+    };
+    for (slot, i) in state.labels.iter_mut().zip(&state.order) {
+        *slot = *i / width;
+    }
+    Ok(())
+}
+
 pub(super) fn sample(
     law: &Law,
     r: &Request<'_>,
@@ -418,20 +448,44 @@ pub(super) fn sample(
     let mass = 1. / (b.chains * b.draws) as f64;
     let mut rng = Stream(b.seed);
     for chain in 0..b.chains {
-        rng.shuffle(&mut state.order)?;
-        let width = match chain {
-            0 => 1,
-            1 => law.size(),
-            _ => chain,
-        };
-        for (slot, i) in state.labels.iter_mut().zip(&state.order) {
-            *slot = *i / width
-        }
+        start_chain(
+            &mut state,
+            chain,
+            &mut rng,
+            supplement.schedule.map(|_| b.seed),
+        )?;
         for sweep in 0..b.burn + b.draws {
             check(live)?;
             let t = scenario(law, &state.labels, &mut rng)?;
             state.reset(law, t, &mut rng)?;
             let prior = law.log_prior(t).ok_or(Invalid)?;
+            if let Some(schedule) = supplement.schedule {
+                match schedule {
+                    Schedule::Double => {
+                        rng.shuffle(&mut state.order)?;
+                        for k in 0..state.order.len() {
+                            check(live)?;
+                            state.step(
+                                at(&state.order, k)?,
+                                prior,
+                                &mut rng,
+                                None,
+                            )?;
+                        }
+                    },
+                    Schedule::Field => {
+                        group::sweep(
+                            &mut state,
+                            sweep % 2,
+                            &mut rng,
+                            &mut supplement.stats,
+                            live,
+                        )?;
+                    },
+                }
+                check(live)?;
+                state.reset(law, t, &mut rng)?;
+            }
             let save = sweep >= b.burn;
             rng.shuffle(&mut state.order)?;
             for k in 0..state.order.len() {
@@ -475,6 +529,10 @@ pub(super) fn sample(
             }
         }
         summary.finish_chain(b.draws)?;
+    }
+    if supplement.schedule.is_some() {
+        supplement.stats.gaps =
+            summary.range.iter().filter(|&&(x, y)| y - x > 0.10).count();
     }
     run.report.max_gap =
         summary.range.iter().map(|&(x, y)| y - x).fold(0., f64::max);

@@ -44,8 +44,8 @@ fn fit(training: &[Prefixes], live: &impl Fn() -> bool) -> Fallible<Alphabet> {
 
 #[derive(Clone, Copy)]
 pub(super) struct Atom {
-    key: usize,
-    base: f64,
+    pub(super) key: usize,
+    pub(super) base: f64,
 }
 
 pub(super) type Row = [Option<Atom>; 2];
@@ -113,6 +113,38 @@ struct Counts {
 pub(super) struct Block([Counts; 2]);
 
 impl Block {
+    pub(super) fn contains(&self, field: usize, key: usize) -> Fallible<bool> {
+        Ok(self.0.get(field).ok_or(Invalid)?.seen.contains_key(&key))
+    }
+
+    /// Predict an entire class without mutating destination statistics.
+    /// Include reinforcement by earlier incoming reports. The base measure
+    /// does not vary across destinations and cancels in the heat bath.
+    pub(super) fn group(&self, members: &[Row]) -> Fallible<f64> {
+        let mut delta = 0.;
+        for (f, counts) in self.0.iter().enumerate() {
+            let mut observed = counts.total;
+            for (i, row) in members.iter().enumerate() {
+                let Some(atom) = row.get(f).ok_or(Invalid)? else {
+                    continue;
+                };
+                let earlier = members
+                    .get(..i)
+                    .ok_or(Invalid)?
+                    .iter()
+                    .filter_map(|r| r.get(f).copied().flatten())
+                    .filter(|a| a.key == atom.key)
+                    .count();
+                let c = earlier +
+                    counts.seen.get(&atom.key).copied().unwrap_or_default();
+                delta +=
+                    (c as f64 / atom.base).ln_1p() - (observed as f64).ln_1p();
+                observed += 1;
+            }
+        }
+        Ok(delta)
+    }
+
     pub(super) fn predict(&self, row: Row) -> f64 {
         let mut delta = 0.;
         for (counts, field) in self.0.iter().zip(row) {

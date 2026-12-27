@@ -3,7 +3,9 @@ use std::cell::Cell;
 
 use li_core::partition::Selection;
 use li_core::population::{Budget, Report};
-use li_inference::population::general::study::{self, Observation, Prefixes};
+use li_inference::population::general::study::{
+    self, Observation, Prefixes, Schedule,
+};
 use li_inference::population::general::{Method, Request};
 use pyo3::prelude::*;
 use pyo3::types::PyString;
@@ -26,9 +28,27 @@ enum Input {
     TrajectoryV2(Projection),
 }
 
+#[derive(Default, Deserialize)]
+#[serde(try_from = "String")]
+struct Requested(Option<Schedule>);
+
+impl TryFrom<String> for Requested {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "GG" => Ok(Self(Some(Schedule::Double))),
+            "FG" => Ok(Self(Some(Schedule::Field))),
+            _ => Err("invalid schedule"),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Study {
+    #[serde(default)]
+    schedule: Requested,
     law: Input,
     selection: Selection,
     method: String,
@@ -38,7 +58,17 @@ struct Study {
 }
 
 #[derive(Serialize)]
+struct Comparison {
+    schedule: &'static str,
+    updates: [usize; 5],
+    changes: [usize; 5],
+    gaps: usize,
+}
+
+#[derive(Serialize)]
 struct Output {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comparison: Option<Comparison>,
     origin: &'static str,
     publishable: bool,
     #[serde(flatten)]
@@ -73,11 +103,17 @@ fn evaluate(input: Study) -> PyResult<String> {
         guides: &[],
     };
     let polls = Cell::new(0u32);
-    let result = study::run(model, &request, &input.monitor, || {
-        polls.set(polls.get().wrapping_add(1));
-        !polls.get().is_multiple_of(256) ||
-            Python::attach(|py| py.check_signals().is_ok())
-    })
+    let result = study::run_with_schedule(
+        model,
+        &request,
+        &input.monitor,
+        input.schedule.0,
+        || {
+            polls.set(polls.get().wrapping_add(1));
+            !polls.get().is_multiple_of(256) ||
+                Python::attach(|py| py.check_signals().is_ok())
+        },
+    )
     .map_err(value_error)?;
     let run = result.run;
     let report = run.report;
@@ -93,7 +129,21 @@ fn evaluate(input: Study) -> PyResult<String> {
     {
         return Err(value_error("invalid study result"));
     }
+    let comparison = match (input.schedule.0, result.comparison) {
+        (None, None) => None,
+        (Some(arm), Some(stats)) => Some(Comparison {
+            schedule: match arm {
+                Schedule::Double => "GG",
+                Schedule::Field => "FG",
+            },
+            updates: stats.updates,
+            changes: stats.changes,
+            gaps: stats.gaps,
+        }),
+        _ => return Err(value_error("invalid study result")),
+    };
     encode(&Output {
+        comparison,
         origin: "private_study_v1",
         publishable: false,
         report,

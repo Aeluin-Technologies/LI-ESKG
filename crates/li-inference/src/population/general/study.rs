@@ -1,5 +1,26 @@
 //! Private L1 experiment. No conversion to a persisted model or receipt.
 use li_core::dependence::Projection;
+use li_core::partition::Prior;
+
+/// Private matched two-pass schedules under the fixed L1 target.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Schedule {
+    /// Ordinary update on both passes.
+    Double,
+    /// Field-restricted updates followed by an ordinary pass.
+    Field,
+}
+
+/// Counts over all chains. Only gap counts exclude warmup.
+#[derive(Default)]
+pub struct Statistics {
+    /// Attempted conditional reallocations by size 2 through 6.
+    pub updates: [usize; 5],
+    /// Changed placements by size, ignoring vacant slot renumbering.
+    pub changes: [usize; 5],
+    /// Number of conditional query gaps strictly above 0.10.
+    pub gaps: usize,
+}
 
 pub use super::literal::Prefixes;
 use super::{
@@ -21,6 +42,8 @@ pub enum Observation<'a> {
 pub struct ResultSet {
     /// The ordinary distribution and summary.
     pub run: Run,
+    /// Present only on an explicit matched schedule.
+    pub comparison: Option<Statistics>,
     /// Number of global mixture components.
     pub scenarios: usize,
     /// Restorable absolute row log mass.
@@ -33,6 +56,8 @@ pub struct ResultSet {
 
 #[derive(Default)]
 pub(super) struct Supplement<'a> {
+    pub(super) schedule: Option<Schedule>,
+    pub(super) stats: Statistics,
     pub(super) rows: &'a [literal::Row],
     pub(super) monitor: &'a [usize],
     pub(super) conditional: Vec<(f64, f64)>,
@@ -45,6 +70,7 @@ fn resources(
     n: usize,
     training: usize,
     monitors: usize,
+    scheduled: bool,
 ) -> Fallible<(u64, u64)> {
     let b = request.budget;
     if !(2..=8).contains(&b.chains) ||
@@ -81,6 +107,14 @@ fn resources(
                 (b.chains * (b.draws + b.burn)) as u64 * n * (32 * n + 128);
         }
     }
+    if scheduled {
+        // Both arms reserve the same ceiling. A group of s rows uses at
+        // most s times six prior-report comparisons per destination per
+        // field. Each row participates in at most one group per pass.
+        bytes += 4096 * n + 4096;
+        work +=
+            (b.chains * (b.draws + b.burn)) as u64 * n * (128 * n + 512) + q;
+    }
     if bytes > b.bytes || work > b.work {
         return Err(SolveError::Budget);
     }
@@ -99,7 +133,34 @@ pub fn run(
     monitor: &[usize],
     live: impl Fn() -> bool,
 ) -> Fallible<ResultSet> {
+    run_with_schedule(observation, request, monitor, None, live)
+}
+
+/// Select a private two-pass schedule explicitly, or preserve L1 with None.
+/// Only the common final pass contributes observations.
+///
+/// # Errors
+/// In addition to the errors of [run], refuse schedules outside the
+/// registered G1 comparison and withhold the entire result on failure.
+pub fn run_with_schedule(
+    observation: Observation<'_>,
+    request: &Request<'_>,
+    monitor: &[usize],
+    schedule: Option<Schedule>,
+    live: impl Fn() -> bool,
+) -> Fallible<ResultSet> {
     check(&live)?;
+    if schedule.is_some() &&
+        (!matches!(observation, Observation::LiteralUrnV1(..)) ||
+            request.method != Method::Collapsed ||
+            request.selection.prior !=
+                (Prior::MicroEp {
+                    lambda_ppm: 1_000_000,
+                    discount_ppm: 0,
+                }))
+    {
+        return Err(Invalid);
+    }
     let (n, training) = match observation {
         Observation::TrajectoryV2(p) => (p.observations.rows.len(), 0),
         Observation::LiteralUrnV1(t, r) |
@@ -121,7 +182,7 @@ pub fn run(
         return Err(Invalid);
     }
     let (extra_work, extra_bytes) =
-        resources(request, n, training, monitor.len())?;
+        resources(request, n, training, monitor.len(), schedule.is_some())?;
     if !pairs(n, request.queries) {
         return Err(Invalid);
     }
@@ -138,6 +199,8 @@ pub fn run(
     };
     let (_, _, count) = reserve(&law, request)?;
     let mut supplement = Supplement {
+        schedule,
+        stats: Statistics::default(),
         rows: &rows,
         monitor,
         extra_work,
@@ -154,6 +217,7 @@ pub fn run(
     check(&live)?;
     Ok(ResultSet {
         run,
+        comparison: schedule.map(|_| supplement.stats),
         conditional: supplement.conditional,
         scenarios: law.scenarios(),
         offset: law.total_offset(),
