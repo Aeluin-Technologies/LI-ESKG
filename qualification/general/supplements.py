@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path("docs/general/supplements")
 PANELS = ("sn", "restaurant", "cora", "abt_buy", "amazon_google", "dblp_acm")
+SET_TRUTH = "6154352ee7390effb9621a93da8d5175e8680d83"
 TRANSFER = "0503a1a85c612828b9a91f8b44e9876992f1b3f1"
 CONTINUOUS = "e3eb0a544b496ec8eaa8a26f9ed2151533fe0333"
 RESOLUTION = "4556753afc9b357765b50be054a28a9fb0917a58"
@@ -64,6 +65,7 @@ def snapshot() -> dict:
                 KEY,
                 NESTED,
                 RESOLUTION,
+                SET_TRUTH,
                 TRANSFER,
                 CONTINUOUS,
                 COLLISION,
@@ -102,6 +104,17 @@ def snapshot() -> dict:
                 "independent_504",
                 "independent_864",
                 "independent_4096",
+            },
+            9,
+        ),
+        (
+            SET_TRUTH,
+            {
+                "general_truth_oracle",
+                "general_truth_comparison",
+                "truth_scale_504",
+                "truth_scale_864",
+                "truth_scale_4096",
             },
             9,
         ),
@@ -2827,6 +2840,155 @@ def transfer_fit(v, test, name):
             )
 
 
+def set_truth_controls(data: dict) -> None:
+    name = "general_truth_oracle"
+    r = data[name]
+    require(
+        r["protocol"] == "T1_oracle"
+        and r["support_checks"] == 100
+        and r["partitions"] == 5294
+        and r["seed"] == 20270111
+        and len(r["errors"]) == 15
+        and all(0 <= v < 1e-10 for v in r["errors"].values()),
+        name,
+    )
+    contrasts = r["controlled"]
+    require(
+        contrasts["single"]["multiple"] < contrasts["multiple"]["multiple"]
+        and contrasts["multiple"]["tie"] is True
+        and contrasts["error"]["changed"] < contrasts["change"]["changed"]
+        and contrasts["error"]["disagrees"] > contrasts["change"]["disagrees"]
+        and contrasts["unchecked"]["tie"] is True
+        and contrasts["unchecked"]["disagrees"] is None
+        and abs(contrasts["unchecked"]["link"] - 1 / 3) < 1e-10,
+        name,
+    )
+
+    name = "general_truth_comparison"
+    t = data[name]
+    require(
+        t["protocol"] == "T2"
+        and t["seed"] == r["seed"]
+        and (t["rows"], t["trajectories"], t["scenarios"], t["query_count"])
+        == (8, 4, 2, 28)
+        and (t["rust_chain_count"], t["rust_retained_draws"], t["rust_total_sweeps"])
+        == (24, 24576, 36864)
+        and t["budget_per_rust_method"] == r["comparison"]["budget"],
+        name,
+    )
+    e = t["exact"]
+    require(
+        e["partitions"] == 4140
+        and e["joint_cells"] == 8280
+        and all(
+            0 <= e[k] < 1e-10
+            for k in ("max_pair_error", "max_partition_error", "max_complement_error")
+        )
+        and abs(
+            e["mean_pair_probability"]
+            - r["comparison"]["methods"]["exact"]["mean_pair_probability"]
+        )
+        < 1e-10,
+        name,
+    )
+    v = t["structured_vi"]
+    require(
+        v["stationary"] is True
+        and 0 < v["iterations"] <= 128
+        and 0 < v["elbo_gap"]
+        and 0 < v["joint_tv"] <= 1
+        and 0 < v["max_pair_error"] <= 1,
+        name,
+    )
+    require(
+        set(t["rust"])
+        == {
+            "auxiliary",
+            "partial",
+            "collapsed",
+            "uniform_split",
+            "guided_split",
+            "indexed_collapsed",
+        },
+        name,
+    )
+    for kernel, record in t["rust"].items():
+        d = record["diagnostics"]
+        require(
+            record["retained"] == 4096
+            and 0 < record["work"] <= 100_000_000_000
+            and 0 < record["reserved_bytes"] <= 536870912
+            and d["status"] == "indeterminate"
+            and d["required"] == 33
+            and d["failed"] == d["tail_missing"] > 0
+            and d["tail_missing"] + d["tail_available"] == 33
+            and 0 <= record["mean_pair_error"] <= record["max_pair_error"] <= 1
+            and record["guides"] == (8 if kernel == "guided_split" else 0)
+            and record["proposed_merges"] + record["proposed_splits"]
+            == (6144 if kernel.endswith("_split") else 0),
+            kernel,
+        )
+    s = t["smc"]
+    require(
+        s["distinct_orders"]
+        == s["paired_trials"]
+        == s["natural"]["runs"]
+        == s["permuted"]["runs"]
+        == 24
+        and s["particles_per_run"] == 1024
+        and s["particle_updates_per_arm"] == 196608
+        and s["resampling_stages_per_arm"] == 168
+        and 0 <= s["max_exact_permutation_error"] < 1e-10,
+        name,
+    )
+    for metric, interval in s["paired_differences"].items():
+        a, b = (s[k]["across_seeds"][metric]["mean"] for k in ("permuted", "natural"))
+        require(
+            abs(a - b - interval["mean"]) < 1e-10
+            and interval["interval95"][0]
+            <= interval["mean"]
+            <= interval["interval95"][1],
+            metric,
+        )
+    for n in (504, 864, 4096):
+        name = f"truth_scale_{n}"
+        o = data[name]
+        h, d = o["worker"], o["diagnostics"]
+        require(
+            o["protocol"] == "T1_scale"
+            and o["n"] == n
+            and o["status"] == "computed"
+            and o["method"] == "indexed_collapsed"
+            and o["draws"] == 4096
+            and o["budget"] == r["comparison"]["budget"]
+            and o["reports_per_long_entity"] == 320
+            and o["queries"] == o["sources"] == o["fields"] == 16
+            and h["verified"] is True
+            and h["online"] == h["cpus"] == 8
+            and h["guest_physical_bytes"] == 32 * 2**30
+            and o["reference_pass"] is True
+            and 0 < o["seconds"]["total"] <= 1800
+            and 0 < o["usage"]["max_rss_kib"] <= 16 * 2**20
+            and d["status"] == "indeterminate"
+            and d["monitored"] == 21
+            and d["unmonitored"] == 0
+            and d["constant"] > 0,
+            name,
+        )
+        cond = o["conditional_comparison"]
+        emp = o["empirical_diagnostic"]
+        require(
+            cond["positive"] == emp["positive"]
+            and cond["prior"] == emp["prior"]
+            and abs(cond["prior"]["mean_probability"] - 1 / (1 + n)) < 1e-12
+            and cond["posterior"]["impossible"] == 0
+            and math.isfinite(cond["posterior"]["log_loss"])
+            and (emp["posterior"]["log_loss"] == "infinite")
+            == (emp["posterior"]["impossible"] > 0),
+            name,
+        )
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -2850,3 +3012,4 @@ if __name__ == "__main__":
     source_study(reports)
     continuous_sources(reports)
     transfer_controls(reports)
+    set_truth_controls(reports)

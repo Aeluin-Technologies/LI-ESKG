@@ -275,6 +275,28 @@
     "tracked_files": 659,
     "tree": "9ccd2dcc925bb8582a9abe93a02a8e0a2785e7aa"
   },
+  "6154352": {
+    "commit": "6154352ee7390effb9621a93da8d5175e8680d83",
+    "invocation": "24c6e7de-6508-4417-99bd-06137c9e9df3",
+    "passed": 9,
+    "seconds": {
+      "general_truth_comparison": 73.4,
+      "general_truth_oracle": 44.1,
+      "truth_scale_4096": 168.4,
+      "truth_scale_504": 47.3,
+      "truth_scale_864": 60.8
+    },
+    "sha256": {
+      "general_truth_comparison": "36f77def3965e30feea99c2ee1cbdd98869532274529f2f6224f12b06cf0b0bf",
+      "general_truth_oracle": "67c6e5de62b40587940e350fb5f54459a32bbf4d911837b8d1d397a2225be38f",
+      "truth_scale_4096": "b234f77f5505bcc0173897d24df858cbb69bae1b3a75dd1788481838abbceda6",
+      "truth_scale_504": "ad84b1c941bcf1b5b6445ecdb4fcaf3a71c44a081b566d9dd84c50d4c7699acb",
+      "truth_scale_864": "9505509bcecccaf59ecb1a44beb77f901887dbfd7bffcbeb584c42330e9d86fa"
+    },
+    "test_cache": false,
+    "tracked_files": 882,
+    "tree": "0e422889c767cd4bcf4ee76fe89302464c0c535a"
+  },
   "674d2dc": {
     "commit": "674d2dc5d76988ea5c1a1b3889d8e60c6dad8636",
     "invocation": "01ca10f5-efcc-4c03-b52a-022f1359b7ae",
