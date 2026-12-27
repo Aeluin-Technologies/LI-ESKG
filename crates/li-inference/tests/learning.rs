@@ -6,7 +6,7 @@ use li_core::partition::{Prior, Profile, Selection};
 use li_core::population::Budget;
 use li_inference::finite::SolveError;
 use li_inference::population::general::learning::{
-    Panel, Prediction, learn_predict,
+    Panel, Prediction, Review, learn_predict,
 };
 use li_inference::population::general::{Method, Request};
 
@@ -64,6 +64,55 @@ fn run(
         req,
         live,
     )
+}
+
+#[test]
+fn malformed_forecasts_fail_before_contradictory_training() -> Test {
+    let mut training = projection()?;
+    let rows = training.observations.rows.clone();
+    training
+        .observations
+        .rows
+        .push(rows.first().ok_or("missing fixture")?.clone());
+    let review = |left, right, positive| Review {
+        left,
+        right,
+        positive,
+        sensitivity_ppm: 1_000_000,
+        false_positive_ppm: 0,
+    };
+    let panel = Panel {
+        size: 3,
+        reviews: vec![
+            review(0, 1, true),
+            review(0, 2, false),
+            review(1, 2, true),
+        ],
+    };
+    let evaluate = |forecast| {
+        learn_predict(
+            training.clone(),
+            std::slice::from_ref(&panel),
+            forecast,
+            &request(),
+            || true,
+        )
+    };
+    assert!(matches!(
+        evaluate(rows.clone()),
+        Err(SolveError::Infeasible)
+    ));
+    for fault in 0..3 {
+        let mut malformed = rows.clone();
+        let row = malformed.last_mut().ok_or("missing fixture")?;
+        match fault {
+            0 => row.fields.clear(),
+            1 => row.source = 1,
+            _ => row.document = 1,
+        }
+        assert!(matches!(evaluate(malformed), Err(SolveError::Invalid)));
+    }
+    Ok(())
 }
 
 #[test]
