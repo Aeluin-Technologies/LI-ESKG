@@ -14,6 +14,7 @@ case "$1" in
     collision)
         "$PYO3_PYTHON" -B -m unittest general.test_collision
         exec "$PYO3_PYTHON" -B -m general.collision ;;
+    truth_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_truth ;;
     truth_methods_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_truth_methods ;;
     transfer_oracle) exec "$PYO3_PYTHON" -B -m general.transfer_oracle ;;
     transfer_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_transfer general.test_transfer_panel ;;

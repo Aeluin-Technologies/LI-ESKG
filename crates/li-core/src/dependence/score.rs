@@ -71,6 +71,28 @@ impl Law {
         lse(&terms)
     }
 
+    /// Normalized trajectory log probabilities conditional on one
+    /// scenario and a nonempty block of distinct observations.
+    ///
+    /// # Errors
+    /// Invalid membership, an unknown scenario or failed normalization.
+    pub fn trajectory_logs(
+        &self,
+        t: usize,
+        members: &[usize],
+    ) -> Result<Vec<f64>, ModelError> {
+        if members.is_empty() {
+            return Err(ModelError::Design);
+        }
+        let normalizer = self.centered_block(t, members)?;
+        let mut terms = self.log_prior(t).ok_or(ModelError::Design)?.to_vec();
+        self.accumulate(t, members, &mut terms)?;
+        for term in &mut terms {
+            *term -= normalizer
+        }
+        Ok(terms)
+    }
+
     pub(super) fn accumulate(
         &self,
         t: usize,
