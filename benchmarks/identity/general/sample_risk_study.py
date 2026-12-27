@@ -105,7 +105,7 @@ def compare(arm: dict, scores: dict, minimum: list[float]) -> dict:
             if not error < TOL:
                 raise ArithmeticError("inconsistent empirical score")
             discrepancy = max(discrepancy, error)
-        if g in arm["search"] and r is not None and r != g:
+        if g is not None and g in arm["search"] and r != g:
             raise ArithmeticError("inconsistent unique solutions")
         rows[key] = pair(
             minimum[j],
