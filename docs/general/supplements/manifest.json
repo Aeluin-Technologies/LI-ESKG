@@ -57,6 +57,44 @@
     "tracked_files": 534,
     "tree": "844452c08cabc1362816ce08c56712cad1d4b326"
   },
+  "418c061": {
+    "commit": "418c0610bcdf85069b48d4d7edecc728d3dbc3aa",
+    "invocation": "f7fe0567-d204-4877-b785-4fe05d7a6d7d",
+    "passed": 16,
+    "seconds": {
+      "general_nested_oracle": 16.4,
+      "nested_additional_abt_buy": 68.2,
+      "nested_additional_amazon_google": 86.1,
+      "nested_additional_dblp_acm": 73.5,
+      "nested_original_abt_buy": 57.2,
+      "nested_original_amazon_google": 56.7,
+      "nested_original_cora": 66.5,
+      "nested_original_dblp_acm": 124.6,
+      "nested_original_restaurant": 53.0,
+      "nested_original_sn": 52.6,
+      "nested_third_abt_buy": 61.2,
+      "nested_third_amazon_google": 57.1,
+      "nested_third_dblp_acm": 78.1
+    },
+    "sha256": {
+      "general_nested_oracle": "d8ddb425c04ce59639403334107e181655ea6dc91f92888790fce5aea87d550b",
+      "nested_additional_abt_buy": "576143d6404637058e8815c1b64b9424fc632a113cbc08e7b5e15b73bbafdfc0",
+      "nested_additional_amazon_google": "fd8a30ac52c12808c1a00735473d715d3bbf9a2d84bd12b87dc1533d12ab5f23",
+      "nested_additional_dblp_acm": "c407e0b2257193b831e52dbf13d50ca2257e4fb928fe5f15f940a37434dab0e9",
+      "nested_original_abt_buy": "d2b5fce2f6b4f7e5f7170758ce91af9333f035d8d164abe2e9ac45f026a4d6d4",
+      "nested_original_amazon_google": "77970f71f1d368ffe0dbf83ca952756f115607d9f867fbba58c39880ca51a249",
+      "nested_original_cora": "42f581d2bc057bcfccff3886ce05a1dafee041edfa9f132ebe4c444a2f587f03",
+      "nested_original_dblp_acm": "5392581099fc63e6a5fd33bc2b1e5bbd608b62bcb53c3d480f199ac85887775c",
+      "nested_original_restaurant": "de974e2e30463dbc705c2e1ef1024a2b42d0f9e4cea75f2f323fda5a84771c8e",
+      "nested_original_sn": "97bbd095696e6717a3ab8f2e5afa262569e2a7a61abe5fdad5d596c9a007a017",
+      "nested_third_abt_buy": "2dd746a97fcd1aea0e4f17137a206a55a430b768f0ea0a8da37e290de57241a9",
+      "nested_third_amazon_google": "02bd8991d6a82e5606af3a3b344bbc476ede7b49f0a8d1ae9b42d440804da794",
+      "nested_third_dblp_acm": "a076efc586ad97723407b38e91b72a7126f406a6cbd49655789f272990843581"
+    },
+    "test_cache": false,
+    "tracked_files": 775,
+    "tree": "ab5c70db7523f6c79dfaa8ca9a236104ac156bb0"
+  },
   "4479fbb": {
     "commit": "4479fbb72553fe80c0870c32607c638910b169a3",
     "invocation": "8bbd3472-a69f-4b12-b855-1743a75c6b3f",

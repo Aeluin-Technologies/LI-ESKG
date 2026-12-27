@@ -9,10 +9,12 @@ from pathlib import Path
 
 ROOT = Path("docs/general/supplements")
 PANELS = ("sn", "restaurant", "cora", "abt_buy", "amazon_google", "dblp_acm")
+NESTED = "418c0610bcdf85069b48d4d7edecc728d3dbc3aa"
 KEY = "7d8d2a7c6ea8e734dc97952f3749b05438a78ea9"
 KEY_PANELS = {"key_original_" + n for n in PANELS} | {
     "key_" + f + "_" + n for f in ("additional", "third") for n in PANELS[3:]
 }
+NESTED_PANELS = {k.replace("key_", "nested_", 1) for k in KEY_PANELS}
 COLLISION = "999e5d130a25c4168434eb059ed313308ed21ada"
 INDEPENDENT = "c2555fd8214e348a8a054b0c90d80fe0d4d0c43d"
 MATRIX = "1ce66801bfc096d502c4d68508fe69b0675b8bc6"
@@ -53,6 +55,7 @@ def snapshot() -> dict:
                 MATRIX,
                 INDEPENDENT,
                 KEY,
+                NESTED,
                 COLLISION,
                 RESCUE,
                 GROUP,
@@ -92,6 +95,7 @@ def snapshot() -> dict:
             },
             9,
         ),
+        (NESTED, NESTED_PANELS | {"general_nested_oracle"}, 16),
         (KEY, KEY_PANELS | {"general_key_oracle"}, 16),
         (COLLISION, {"general_collision"}, 4),
         (RESCUE, {"rescue_names", "rescue_fields"}, 4),
@@ -1852,6 +1856,279 @@ def key_study(data: dict) -> None:
     )
 
 
+def nested_floor(name: str, prior: dict, report: dict) -> None:
+    """Compare partial preservation with the analytic K1 bound on each fixed frame."""
+    n = report["roster"]
+    d = prior["support"]["33"]["distinct"]
+    g = prior["audit"]["fixed33"]["group_count"]
+    b = n - d - g + 3
+    frame = report["scores"]["fixed33"]
+    p = frame["positive"] - prior["support"]["33"]["positive_equal"]
+    expected = {
+        "original": (7, 129, 65095),
+        "additional": (6, 133, 64900),
+        "third": (9, 124, 65311),
+    }
+    require(d > g and (b, p, frame["n"]) == expected[report["frame"]], name)
+    share = p / frame["n"]
+    limits = {"brier": share * (1 - b / n) ** 2, "log_loss": share * math.log(n / b)}
+    for metric, limit in limits.items():
+        below = metric == "brier" or report["frame"] != "additional"
+        require(
+            frame[metric] >= limit > 1.05 * report["scores"]["splink"][metric],
+            name,
+        )
+        for tag in ("first_equal", "first_partial"):
+            loss = report["scores"][tag][metric]
+            require(loss < frame[metric] and (loss < limit) == below, name)
+
+
+def nested_weights(name: str, cells: dict, kind: str) -> None:
+    """Reconstruct discrete posterior weights from the cell log evidence ratios."""
+    prior = (
+        {"low_low": 0.5, "high_high": 0.5}
+        if kind == "pooled"
+        else {
+            "low_low": 5 / 16,
+            "low_high": 3 / 16,
+            "high_low": 3 / 16,
+            "high_high": 5 / 16,
+        }
+    )
+    cell = cells[kind]
+    previous = 0.0
+    log_weights = [math.log(p) for p in prior.values()]
+    for stage in ("training", "prediction"):
+        log_weights = [
+            w + cells[k][stage] for w, k in zip(log_weights, prior, strict=True)
+        ]
+        m = max(log_weights)
+        total = m + math.log(math.fsum(math.exp(x - m) for x in log_weights))
+        require(
+            abs(cell[stage] - (total - previous)) < 1e-10
+            and all(
+                abs(x - total - y) < 1e-10
+                for x, y in zip(log_weights, cell[stage + "_logs"], strict=True)
+            ),
+            name,
+        )
+        previous = total
+        for key in (stage + "_dropped", stage + "_moment_dropped", "tail_dropped"):
+            require(type(cell[key]) is int and cell[key] >= 0, name)
+
+
+def nested_study(data: dict) -> None:
+    """Check the K2 roster, all contrasts and coherent two-source updates."""
+    oracle = data["general_nested_oracle"]
+    require(
+        oracle["protocol"] == "K2"
+        and oracle["cases"] == 14
+        and oracle["partitions"] == 11453
+        and set(oracle["errors"])
+        == {
+            "normalization",
+            "evidence",
+            "tails",
+            "log_tails",
+            "moments",
+            "control",
+            "single_source",
+            "permutation",
+        }
+        and all(0 <= x < 1e-10 for x in oracle["errors"].values()),
+        "nested oracle",
+    )
+    axes = ("first", "second")
+    arms = ("equal", "partial", "pooled", "hierarchical")
+    parts = ("low_low", "low_high", "high_low", "high_high")
+    refs = ("fixed33", "prevalence", "splink")
+    totals = [0, 0, 0, 0, 0, 0]
+    for name in sorted(NESTED_PANELS):
+        r = data[name]
+        prior = data[name.replace("nested_", "key_", 1)]
+        require(
+            r["protocol"] == "K2"
+            and set(r["audit"]) == set(axes)
+            and r["worker"]["verified"] is True
+            and all(
+                r[k] == prior[k]
+                for k in (
+                    "dataset",
+                    "frame",
+                    "selection",
+                    "training",
+                    "roster",
+                    "units",
+                    "universe",
+                    "folds",
+                    "stream",
+                    "resamples",
+                )
+            ),
+            name,
+        )
+        for ref in refs:
+            for m in ("brier", "log_loss"):
+                require(
+                    abs(r["scores"][ref][m] - prior["scores"][ref][m]) < 1e-10
+                    and all(
+                        abs(x - y) < 1e-10
+                        for x, y in zip(
+                            r["intervals"][ref][m]["interval"],
+                            prior["intervals"][ref][m]["interval"],
+                            strict=True,
+                        )
+                    ),
+                    name,
+                )
+        if name.endswith("_dblp_acm"):
+            nested_floor(name, prior, r)
+        count = r["scores"]["fixed33"]
+        totals[0] += count["n"]
+        totals[1] += count["positive"]
+        comparisons = {}
+        expected = set(refs)
+        for a in axes:
+            audit = r["audit"][a]
+            cells = audit["cells"]
+            for kind in ("pooled", "hierarchical"):
+                nested_weights(name, cells, kind)
+            require(
+                set(cells) == set(parts) | set(arms) | {"joint"}
+                and 0 <= audit["max_log_control_error"] < 1e-10
+                and (
+                    audit["single_source_gap"] is None
+                    or 0 <= audit["single_source_gap"] < 1e-10
+                ),
+                name,
+            )
+            for k in (*parts, "joint", "partial", "equal"):
+                cell = cells[k]
+                require(
+                    0 < cell["work"] <= 60_000_000_000
+                    and 0 < cell["bytes"] <= 2**28
+                    and 1 <= cell["group_pairs"] <= 130816
+                    and 1 <= cell["group_count"] <= r["roster"]
+                    and len(cell["dropped"]) == 3
+                    and all(type(x) is int and x >= 0 for x in cell["dropped"])
+                    and all(
+                        cell[x] == cells["joint"][x]
+                        for x in ("work", "bytes", "group_pairs", "group_count")
+                    ),
+                    name,
+                )
+            for stage in ("training", "prediction"):
+                for cell in cells.values():
+                    require(
+                        math.isfinite(cell[stage])
+                        and math.isfinite(cell["log_" + stage])
+                        and abs(
+                            cell["log_" + stage]
+                            - cell[stage]
+                            - cells["joint"]["log_" + stage]
+                            + cells["joint"][stage]
+                        )
+                        < 1e-10,
+                        name,
+                    )
+                for k in ("pooled", "hierarchical"):
+                    logs = cells[k][stage + "_logs"]
+                    mean, second = cells[k][stage + "_moments"]
+                    w = [math.exp(x) for x in logs]
+                    require(
+                        len(w) == (2 if k == "pooled" else 4)
+                        and abs(math.fsum(w) - 1) < 1e-10
+                        and len(mean) == len(second) == 2,
+                        name,
+                    )
+                    for s in (0, 1):
+                        rate = (
+                            (0.25, 0.75)
+                            if k == "pooled"
+                            else (
+                                (0.25, 0.25, 0.75, 0.75)
+                                if s == 0
+                                else (0.25, 0.75, 0.25, 0.75)
+                            )
+                        )
+                        for power, value in ((1, mean[s]), (2, second[s])):
+                            require(
+                                abs(
+                                    value
+                                    - math.fsum(
+                                        x * y**power
+                                        for x, y in zip(w, rate, strict=True)
+                                    )
+                                )
+                                < 1e-10,
+                                name,
+                            )
+            for arm in arms:
+                tag = a + "_" + arm
+                expected.add(tag)
+                x = r["scores"][tag]
+                require(
+                    x["n"] == count["n"]
+                    and x["positive"] == count["positive"]
+                    and 0 <= x["ece"] <= 1
+                    and 0 <= x["average_precision"] <= 1,
+                    name,
+                )
+                totals[2] += 1
+                totals[3] += x["slope"] is not None and 0.9 <= x["slope"] <= 1.1
+                totals[4] += all(
+                    x[m] <= 1.02 * r["scores"]["splink"][m]
+                    for m in ("brier", "log_loss")
+                )
+                totals[5] += all(
+                    r["differences"][tag + "_minus_splink_2pct"][m]["interval"][1] <= 0
+                    for m in ("brier", "log_loss")
+                )
+                for ref in ("fixed33", "splink"):
+                    for ending, q in (("", 1.0), ("_2pct", 1.02), ("_5pct", 1.05)):
+                        comparisons[tag + "_minus_" + ref + ending] = (tag, ref, q)
+            for x, y in (("hierarchical", "pooled"), ("pooled", "partial")):
+                comparisons[a + "_" + x + "_minus_" + y] = (
+                    a + "_" + x,
+                    a + "_" + y,
+                    1.0,
+                )
+        for arm in arms:
+            comparisons["first_minus_second_" + arm] = (
+                "first_" + arm,
+                "second_" + arm,
+                1.0,
+            )
+        require(
+            expected == set(r["scores"]) == set(r["intervals"])
+            and len(comparisons) == 56
+            and comparisons.keys() == r["points"].keys() == r["differences"].keys(),
+            name,
+        )
+        for tag, (x, y, mult) in comparisons.items():
+            for m in ("brier", "log_loss"):
+                require(
+                    abs(
+                        r["points"][tag][m]
+                        - (r["scores"][x][m] - mult * r["scores"][y][m])
+                    )
+                    < 1e-10,
+                    name,
+                )
+        for item in (*r["intervals"].values(), *r["differences"].values()):
+            require(set(item) == {"brier", "log_loss"}, name)
+            for values in item.values():
+                lo, hi = values["interval"]
+                require(
+                    values["valid"] == 2000
+                    and math.isfinite(lo)
+                    and math.isfinite(hi)
+                    and lo <= hi,
+                    name,
+                )
+    require(totals == [822682, 2206, 96, 2, 4, 0], "K2 totals")
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -1871,3 +2148,4 @@ if __name__ == "__main__":
     independent(reports)
     collision(reports)
     key_study(reports)
+    nested_study(reports)
