@@ -6,6 +6,7 @@ use li_core::dependence::{Projection, wire};
 use li_core::partition::Selection;
 use li_inference::finite::SolveError;
 use li_inference::population::general::independent::{Problem, simulate};
+use pyo3::exceptions::{PyException, PyKeyboardInterrupt};
 use pyo3::prelude::*;
 use pyo3::types::PyString;
 use serde::{Deserialize, Serialize};
@@ -99,8 +100,19 @@ fn solve(input: Input) -> PyResult<String> {
     let sample = simulate(
         &p,
         |shape, size| {
-            Python::attach(|py| variates.batch(py, shape, size))
-                .map_err(|_| SolveError::Numeric)
+            Python::attach(|py| {
+                py.check_signals().map_err(|_| SolveError::Cancelled)?;
+                let result =
+                    variates.batch(py, shape, size).map_err(|err| {
+                        if err.is_instance_of::<PyException>(py) {
+                            SolveError::Numeric
+                        } else {
+                            SolveError::Cancelled
+                        }
+                    })?;
+                py.check_signals().map_err(|_| SolveError::Cancelled)?;
+                Ok(result)
+            })
         },
         || {
             polls.set(polls.get().wrapping_add(1));
@@ -108,13 +120,15 @@ fn solve(input: Input) -> PyResult<String> {
                 Python::attach(|py| py.check_signals().is_ok())
         },
     )
-    .map_err(|e| {
-        value_error(match e {
-            SolveError::Unresolved => "independent attempts exhausted",
-            SolveError::Numeric => NUMERIC,
-            SolveError::Cancelled => "independent simulation cancelled",
-            _ => INVALID,
-        })
+    .map_err(|e| match e {
+        SolveError::Unresolved => {
+            value_error("independent attempts exhausted")
+        },
+        SolveError::Numeric => value_error(NUMERIC),
+        SolveError::Cancelled => {
+            PyKeyboardInterrupt::new_err("independent simulation cancelled")
+        },
+        _ => value_error(INVALID),
     })?;
     let result = Output {
         origin: "private_independent_v1",

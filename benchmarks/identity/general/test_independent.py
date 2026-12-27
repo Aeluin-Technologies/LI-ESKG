@@ -95,6 +95,14 @@ class Independent(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "^independent attempts exhausted$"):
             run(data | {"attempts": 4096})
 
+    def test_interruption_aborts_the_whole_run(self) -> None:
+        with patch("numpy.random.default_rng") as rng:
+            rng.return_value.standard_gamma.side_effect = KeyboardInterrupt("secret")
+            with self.assertRaisesRegex(
+                KeyboardInterrupt, "^independent simulation cancelled$"
+            ):
+                run(request())
+
     def test_bad_gamma_batch_is_never_returned(self) -> None:
         with patch("numpy.random.default_rng") as rng:
             for batch in (

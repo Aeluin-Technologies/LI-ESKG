@@ -132,8 +132,29 @@ def simulate(data: dict, draws: int = DRAWS) -> tuple[dict, np.ndarray]:
             json.dumps(req, separators=(",", ":"), allow_nan=False)
         )
     )
+    n = len(req["projection"]["observations"]["rows"])
+    t = len(req["projection"]["scenarios"])
+    h = len(req["projection"]["states"])
+    q = len(req["queries"])
+    work = (
+        65536
+        + 2048 * t * n * h
+        + 32 * CAP * (n * h + t * h + 64 * t)
+        + 128 * draws * (t * n * h + n * h + q * h + 64 * n)
+    )
+    storage = (
+        2097152
+        + 256 * t * n * h
+        + 4096 * t * h
+        + 16 * draws * n
+        + 128 * draws * (q + 1)
+    )
     if (
-        out["origin"] != "private_independent_v1"
+        not 0 < out["work"] == work <= BUDGET["work"]
+        or not 0 < out["bytes"] == storage <= BUDGET["bytes"]
+        or out["scenario_count"] != t
+        or any(len(w) != n for w in out["worlds"])
+        or out["origin"] != "private_independent_v1"
         or out["publishable"] is not False
         or out["abstain"] is not True
         or not draws <= out["attempts"] <= out["generated"] <= CAP
