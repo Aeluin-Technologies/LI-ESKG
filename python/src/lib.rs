@@ -54,6 +54,10 @@ fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
         subset::general_sample_risk_v1,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(
+        subset::general_pair_condition_v1,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(token::general_token_v1, module)?)?;
     module.add_function(wrap_pyfunction!(general::general_decide, module)?)?;
     module

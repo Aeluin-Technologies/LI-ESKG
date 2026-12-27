@@ -511,6 +511,10 @@ def general_sample_risk_v1(request: str) -> str:
     """Compare hypothetical private actions from equal-weight partition draws."""
     ...
 
+def general_pair_condition_v1(request: str) -> str:
+    """Return private conditional link and separation series in draw-major order."""
+    ...
+
 def general_subset_v1(request: str) -> str:
     """Return private exact marginals and loss summaries through twelve rows."""
     ...
