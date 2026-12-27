@@ -426,3 +426,79 @@ class LocalCollective:
     ) -> list[float]: ...
     def invalidate(self) -> None: ...
     def close(self) -> None: ...
+
+def retrieval(
+    pin: bytes,
+    revisions: tuple[bytes, ...],
+    structured: tuple[tuple[int, int], ...],
+    documents: tuple[tuple[int, ...], ...],
+    contexts: tuple[tuple[int, ...], ...],
+) -> tuple[list[tuple[int, int, list[int]]], list[tuple[int, int, int]]]:
+    """Collect direct pairs and costs for the public retrieval benchmark."""
+    ...
+
+def indexed_retrieval(
+    pin: bytes,
+    revisions: tuple[bytes, ...],
+    structured: tuple[tuple[int, int], ...],
+    documents: tuple[tuple[int, ...], ...],
+    contexts: tuple[tuple[int, ...], ...],
+) -> tuple[list[tuple[int, int, list[int]]], list[tuple[int, int, int]]]:
+    """Index direct pairs and costs for the public retrieval benchmark."""
+    ...
+
+def ordered_panel(
+    rows: tuple[tuple[float, ...], ...],
+) -> tuple[list[int], float, list[tuple[int, int, float]]]:
+    """Evaluate one triangular public benchmark and its greedy partition."""
+    ...
+
+class IdentityHost(Protocol):
+    """Synchronous exclusive lease over an authorized resolution history."""
+
+    def approved_publication(self) -> bytes | None:
+        """Return the independently approved original publish payload."""
+        ...
+    def features(self) -> str: ...
+    def rescore(
+        self, pairs: list[tuple[int, int]]
+    ) -> list[tuple[int, int, str, float, float]]: ...
+    def check(self, phase: str, payload: str) -> bool: ...
+    def get(self, key: bytes) -> bytes | None: ...
+    def has_key_in_range(self, first: bytes, end: bytes) -> bool:
+        """Return whether a binary key exists in [first, end) by indexed seek."""
+        ...
+    def write(self, records: list[tuple[bytes, bytes]]) -> None: ...
+    def predict(
+        self,
+    ) -> tuple[float, bytes, list[tuple[int, int, str, float, float]]]: ...
+    def replace(self, operation: str, timeline: str) -> bool: ...
+
+def resolve_identity(
+    spec: str, owner: IdentityHost, deliver: bool, resume: bool
+) -> tuple[
+    int,
+    bool,
+    str,
+    str,
+    list[tuple[list[int], float]],
+    list[tuple[int, int, float]],
+]:
+    """Run the native proposal use case inside the caller's authority fence."""
+    ...
+
+def partition_registry() -> str:
+    """JSON inventory of profiles, properties, routes and parameter names."""
+    ...
+
+def latent_sample(request: str) -> str:
+    """Sample categorical-redraw/v1 on an authorized research projection."""
+    ...
+
+def population_sample(request: str) -> str:
+    """Run global population-gibbs/v1 on authorized energies without publication."""
+    ...
+
+def partition_review(request: str) -> str:
+    """Exact private loss comparison for 2–6 observations, without writes."""
+    ...

@@ -5,7 +5,9 @@
 
 #![deny(unsafe_code, missing_docs)]
 
+pub mod identity;
 pub mod pipeline;
+pub mod population;
 pub mod sealed;
 
 pub use pipeline::{

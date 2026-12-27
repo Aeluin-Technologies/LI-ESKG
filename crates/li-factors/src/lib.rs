@@ -9,6 +9,7 @@
 mod checks;
 pub use checks::row_step;
 pub mod admission;
+pub mod candidates;
 pub mod multimodal;
 pub mod provider;
 

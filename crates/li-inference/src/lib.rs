@@ -6,6 +6,7 @@
 pub mod finite;
 pub mod ordered;
 pub mod partitions;
+pub mod population;
 pub mod registry;
 pub mod solver;
 

@@ -4,9 +4,14 @@ mod async_runtime;
 mod core;
 mod errors;
 mod h3_provider;
+mod identity;
 mod inference;
+mod latent;
 mod model;
+mod partition;
+mod population;
 mod provider;
+mod retrieval;
 mod sealed;
 mod storage;
 mod workspace;
@@ -32,6 +37,28 @@ use workspace::PyHotWorkspace;
 /// Registers the native `licorne` module and its validated adapters.
 #[pymodule(gil_used = false)]
 fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module
+        .add_function(wrap_pyfunction!(identity::resolve_identity, module)?)?;
+    module.add_function(wrap_pyfunction!(retrieval::retrieval, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        retrieval::indexed_retrieval,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        partition::partition_registry,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        partition::partition_review,
+        module
+    )?)?;
+    module
+        .add_function(wrap_pyfunction!(retrieval::ordered_panel, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        population::population_sample,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(latent::latent_sample, module)?)?;
     module.add_class::<PyGeoPoint>()?;
     module.add_class::<PySpatialComponent>()?;
     module.add_class::<PyCovariance2D>()?;
