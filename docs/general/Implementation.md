@@ -97,6 +97,13 @@ field nor a source ordering transfers reliably across these panels.
 All 96 alternatives retain abstention. The [earlier study notes and
 verification records](QualificationHistory.md) preserve the detailed
 review history through f341cb8.
+[K3](SourceResolutionResults.md) distinguishes the source rates that
+can be identified from verified groups and from unlabelled observations.
+The private `general_nested_v2` path preserves the four-cell K2 law.
+It exposes design classes for prior sensitivity analysis. All 40
+recovery strata exceed the coverage ceiling. With feedback from
+unlabelled reports removed, none of 24 fits clears both loss margins
+and calibration. Abstention remains mandatory.
 The [same-worker control](HistoryControl.md) documents a GitHub performance
 alert. All studies withhold publication.
 
