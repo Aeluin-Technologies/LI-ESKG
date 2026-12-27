@@ -6,6 +6,7 @@ import json
 import math
 import sys
 import warnings
+from dataclasses import dataclass
 from itertools import combinations
 from time import perf_counter
 
@@ -82,8 +83,28 @@ def _verify(frozen: dict, scores: dict, intervals: dict) -> None:
                 raise ValueError("changed control interval")
 
 
-def evaluate(dataset: str, fresh: bool) -> dict:
-    """Run every fixed comparison, or retain an explicit support or numerical refusal."""
+@dataclass(frozen=True, repr=False)
+class Prepared:
+    """Private projections and controls retained for a single authorized evaluation."""
+
+    fixed: dict
+    frozen: dict
+    dictionary: Population
+    labelled: Population
+    test: Population
+    x: dict
+    y: dict
+    projection: dict
+    predictions: dict
+    charges: dict
+    meta: dict
+    study: fitted_copy.Study | None
+
+
+def prepare(dataset: str, fresh: bool, *, third: bool = False) -> Prepared:
+    """Reconstruct the original cell calculations before any scoring."""
+    if third and (not fresh or dataset not in EXTRA):
+        raise ValueError("unapproved third panel")
     train, development, literal = frame(dataset)
     frozen = reference(dataset)
     fixed = {
@@ -104,11 +125,12 @@ def evaluate(dataset: str, fresh: bool) -> dict:
         or frozen["diagnostics"]["joint"]["orders"] != 100
     ):
         raise ValueError("changed development inputs")
-    test = (
-        fitted_frames.additional(load_public(dataset), train, development)
-        if fresh
-        else development
-    )
+    test = development
+    if fresh:
+        full_source = load_public(dataset)
+        test = fitted_frames.additional(full_source, train, development)
+        if third:
+            test = fitted_frames.third(full_source, train, development, test)
     n = len(test.records)
     design = forest.orders(n)
     units = closed_groups(test)
@@ -123,7 +145,9 @@ def evaluate(dataset: str, fresh: bool) -> dict:
     ]:
         raise ValueError("changed query order")
     fixed.update(
-        roster=n, units=len(set(units)), stream=fixed["stream"] + 100 * int(fresh)
+        roster=n,
+        units=len(set(units)),
+        stream=fixed["stream"] + 100 * (int(fresh) + int(third)),
     )
     a, t = fitted_frames.folds(train)
     x, fit_projection = token_copy.request(a, t.records)
@@ -150,6 +174,30 @@ def evaluate(dataset: str, fresh: bool) -> dict:
         study = None
     if study is not None:
         predictions.update({k: tuple(v.tails) for k, v in study.arms.items()})
+    return Prepared(
+        fixed,
+        frozen,
+        a,
+        t,
+        test,
+        x,
+        y,
+        {"fit": fit_projection, "test": test_projection},
+        predictions,
+        charges,
+        meta,
+        study,
+    )
+
+
+def controls(prepared: Prepared, fresh: bool) -> dict:
+    """Score only the F3 predictions with their original bootstrap stream."""
+    fixed, frozen = prepared.fixed, prepared.frozen
+    a, t, test = prepared.dictionary, prepared.labelled, prepared.test
+    predictions, study = prepared.predictions, prepared.study
+    n = len(test.records)
+    units = closed_groups(test)
+    queries = test.pairs()
     truth = [p in test.annotation for p in queries]
     scores = {
         name: evaluation.scores(truth, *pred) for name, pred in predictions.items()
@@ -178,14 +226,14 @@ def evaluate(dataset: str, fresh: bool) -> dict:
             "labelled": _counts(t),
             "test": _counts(test),
         },
-        "projection": {"fit": fit_projection, "test": test_projection},
+        "projection": prepared.projection,
         "audit": audit,
-        "control_charge": charges,
-        "control": meta,
+        "control_charge": prepared.charges,
+        "control": prepared.meta,
         "diagnostics": diagnostics,
-        "orders": len(design),
+        "orders": forest.ORDERS,
         "cells": len(fitted_copy.GRID),
-        "recurrence_terms": 2 * 17 * len(design) * sum(i * i for i in range(n)),
+        "recurrence_terms": 2 * 17 * forest.ORDERS * sum(i * i for i in range(n)),
         "scores": scores,
         "intervals": intervals,
         "differences": evaluation.intervals(delta),
@@ -193,6 +241,11 @@ def evaluate(dataset: str, fresh: bool) -> dict:
             k: dict(zip(METRICS, v[0].tolist(), strict=True)) for k, v in delta.items()
         },
     }
+
+
+def evaluate(dataset: str, fresh: bool) -> dict:
+    """Run every fixed comparison, or retain an explicit support or numerical refusal."""
+    return controls(prepare(dataset, fresh), fresh)
 
 
 def run(dataset: str, fresh: bool) -> dict:

@@ -70,6 +70,6 @@ case "$1" in
     design)
         "$PYO3_PYTHON" -B -m unittest general.test_design
         exec "$PYO3_PYTHON" -B -m general.design "${@:2}" ;;
-    methods|synthetic|scale|public|magellan|literal|group|forest_panel|pair_panel|token_panel|fitted_panel) exec "$PYO3_PYTHON" -B -m "general.$1" "${@:2}" ;;
+    methods|synthetic|scale|public|magellan|literal|group|forest_panel|pair_panel|token_panel|fitted_panel|conditional_panel) exec "$PYO3_PYTHON" -B -m "general.$1" "${@:2}" ;;
     *) exit 2 ;;
 esac
