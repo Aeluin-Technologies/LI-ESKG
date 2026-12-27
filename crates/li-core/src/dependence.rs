@@ -231,6 +231,26 @@ impl Law {
         })
     }
 
+    /// Replace the shared scenario prior while retaining the compiled
+    /// observations and trajectory laws. Weights follow the original order.
+    ///
+    /// # Errors
+    /// Reject a different support size or a nonpositive, nonfinite or
+    /// unnormalized distribution.
+    pub fn with_scenario_weights(
+        mut self,
+        weights: &[f64],
+    ) -> Result<Self, ModelError> {
+        if self.components.len() != weights.len() {
+            return Err(ModelError::Design);
+        }
+        simplex(weights)?;
+        for (scenario, weight) in self.components.iter_mut().zip(weights) {
+            scenario.log_weight = weight.ln();
+        }
+        Ok(self)
+    }
+
     /// Roster size.
     pub fn size(&self) -> usize {
         self.offsets.len()

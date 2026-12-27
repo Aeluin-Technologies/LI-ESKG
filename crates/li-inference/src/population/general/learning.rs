@@ -289,6 +289,12 @@ pub fn learn_predict(
     check(&live)?;
     let (work, bytes) = reserve(&training, panels, forecast.len(), request)?;
     let law = compile(&training, &live)?;
+    // Admit the full forecast before any world traversal. Its emissions
+    // are independent of the mixture weights learned from training.
+    training.observations.rows = forecast;
+    let prediction = compile(&training, &live)?;
+    drop(training);
+
     let mut evidence = vec![0.; law.scenarios()];
     let mut start = 0;
     for panel in panels {
@@ -311,11 +317,9 @@ pub fn learn_predict(
         return Err(Numeric);
     }
     check(&live)?;
-    training.observations.rows = forecast;
-    for (regime, &weight) in training.scenarios.iter_mut().zip(&weights) {
-        regime.weight = weight;
-    }
-    let prediction = compile(&training, &live)?;
+    let prediction = prediction
+        .with_scenario_weights(&weights)
+        .map_err(|_| Numeric)?;
     check_range(&prediction, 0, prediction.size())?;
     let mut run = infer(&prediction, request, &live)?;
     let prediction_log_mass =

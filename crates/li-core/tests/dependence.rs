@@ -20,6 +20,28 @@ fn example(weight: f64, p: f64, events: &[bool]) -> Scenario {
 }
 
 #[test]
+fn updating_the_mixture_preserves_the_compiled_observations()
+-> Result<(), ModelError> {
+    let events = &[true, false, false];
+    let law = Law::new(
+        vec![0, 1],
+        vec![example(0.25, 0.2, events), example(0.75, 0.8, events)],
+    )?;
+    for invalid in [&[1.][..], &[0., 1.], &[0.2, 0.7], &[f64::NAN, 1.]] {
+        assert!(law.clone().with_scenario_weights(invalid).is_err());
+    }
+    let updated = law.with_scenario_weights(&[0.6, 0.4])?;
+    let reference = Law::new(
+        vec![0, 1],
+        vec![example(0.6, 0.2, events), example(0.4, 0.8, events)],
+    )?;
+    for z in [[0, 0, 0], [0, 0, 1], [0, 1, 2]] {
+        assert_eq!(updated.integrated(&z)?, reference.integrated(&z)?);
+    }
+    Ok(())
+}
+
+#[test]
 fn one_scenario_per_population_one_path_per_entity() -> Result<(), ModelError>
 {
     let mut total = 0.;
