@@ -2,7 +2,9 @@
 use li_core::dependence::wire;
 use li_core::partition::Selection;
 use li_inference::finite::SolveError;
-use li_inference::population::general::nested::{Cell, Problem, infer};
+use li_inference::population::general::nested::{
+    Cell, Problem, Resolution, infer, infer_rates,
+};
 use pyo3::exceptions::PyKeyboardInterrupt;
 use pyo3::prelude::*;
 use pyo3::types::PyString;
@@ -37,6 +39,8 @@ struct Output {
     publishable: bool,
     abstain: bool,
     cell: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resolution: Option<[&'static str; 3]>,
     groups: Vec<usize>,
     tails: Vec<(usize, usize, f64, f64)>,
     training: f64,
@@ -52,6 +56,40 @@ struct Output {
 pub(crate) fn general_nested_v1(
     py: Python<'_>,
     request: &Bound<'_, PyString>,
+) -> PyResult<String> {
+    run(py, request, Version::Cell)
+}
+
+/// Report source-rate resolution with one private four-cell estimate.
+/// The design itself is confidential and grants no publishing authority.
+#[pyfunction]
+pub(crate) fn general_nested_v2(
+    py: Python<'_>,
+    request: &Bound<'_, PyString>,
+) -> PyResult<String> {
+    run(py, request, Version::Rates)
+}
+
+#[derive(Clone, Copy)]
+enum Version {
+    Cell,
+    Rates,
+}
+
+fn name(status: Resolution) -> &'static str {
+    match status {
+        Resolution::None => "none",
+        Resolution::SourceZero => "source_0",
+        Resolution::SourceOne => "source_1",
+        Resolution::Unordered => "unordered",
+        Resolution::Ordered => "ordered",
+    }
+}
+
+fn run(
+    py: Python<'_>,
+    request: &Bound<'_, PyString>,
+    version: Version,
 ) -> PyResult<String> {
     py.check_signals()?;
     let raw = text(request).map_err(|_| value_error(INVALID))?;
@@ -70,7 +108,7 @@ pub(crate) fn general_nested_v1(
         _ => return Err(value_error(INVALID)),
     };
     py.check_signals()?;
-    let result = py
+    let (result, resolution) = py
         .detach(|| {
             let p = Problem {
                 selection: data.selection,
@@ -87,12 +125,27 @@ pub(crate) fn general_nested_v1(
                 bytes: data.bytes,
             };
             let ticks = std::cell::Cell::new(0u64);
-            infer(&p, || {
+            let live = || {
                 let next = ticks.get() + 1;
                 ticks.set(next);
                 !next.is_multiple_of(16) ||
                     Python::attach(|py| py.check_signals().is_ok())
-            })
+            };
+            match version {
+                Version::Cell => {
+                    infer(&p, live).map(|estimate| (estimate, None))
+                },
+                Version::Rates => {
+                    infer_rates(&p, live).map(|(estimate, design)| {
+                        let stages = [
+                            design.training,
+                            design.prediction,
+                            design.combined,
+                        ];
+                        (estimate, Some(stages.map(name)))
+                    })
+                },
+            }
         })
         .map_err(|err| match err {
             SolveError::Cancelled => {
@@ -103,7 +156,11 @@ pub(crate) fn general_nested_v1(
         })?;
     py.check_signals()?;
     let out = Output {
-        origin: "private_nested_v1",
+        origin: match version {
+            Version::Cell => "private_nested_v1",
+            Version::Rates => "private_nested_v2",
+        },
+        resolution,
         publishable: false,
         abstain: true,
         cell: data.cell,

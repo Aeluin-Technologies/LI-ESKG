@@ -3,11 +3,13 @@
 //! The caller owns authorization, provenance and any complete Q factors.
 mod counts;
 mod marks;
+mod resolution;
 mod root;
 
 use std::collections::BTreeMap;
 
 use li_core::partition::{Prior, Profile, Selection};
+pub use resolution::{Resolution, SourceDesign, infer_rates};
 
 use super::{Fallible, Invalid, Numeric, SolveError, at, at_mut, check};
 
@@ -286,10 +288,29 @@ fn reserve(p: &Problem<'_>, nodes: &[Parent]) -> Fallible<(u64, u64)> {
 /// Rejects invalid projections, insufficient quotas, cancellation or
 /// numerical failures. No partial result or identity decision is returned.
 pub fn infer(p: &Problem<'_>, live: impl Fn() -> bool) -> Fallible<Estimate> {
-    check(&live)?;
+    sum(p, prepare(p, &live)?, live)
+}
+
+struct Plan {
+    nodes: Vec<Parent>,
+    work: u64,
+    bytes: u64,
+}
+
+fn prepare(p: &Problem<'_>, live: &impl Fn() -> bool) -> Fallible<Plan> {
+    check(live)?;
     validate(p)?;
     let nodes = groups(p)?;
     let (work, bytes) = reserve(p, &nodes)?;
+    Ok(Plan { nodes, work, bytes })
+}
+
+fn sum(
+    p: &Problem<'_>,
+    plan: Plan,
+    live: impl Fn() -> bool,
+) -> Fallible<Estimate> {
+    let Plan { nodes, work, bytes } = plan;
     let mut groups = vec![0; p.observed.len()];
     let mut sizes = Vec::new();
     for node in &nodes {
