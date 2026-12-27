@@ -57,14 +57,38 @@ pub(super) fn training(
     Ok(log)
 }
 
-fn binomial(n: usize, r: f64) -> Vec<f64> {
+#[derive(Clone, Copy)]
+struct Bernoulli {
+    retained: f64,
+    redrawn: f64,
+}
+
+impl Bernoulli {
+    fn fine(f: f64) -> Self {
+        Self {
+            retained: f.ln(),
+            redrawn: (-f).ln_1p(),
+        }
+    }
+
+    fn either(f: f64, c: f64) -> Self {
+        // For a unique parent, integrate the two retention events.
+        // Subtracting their rounded sum from one loses the rare tail.
+        Self {
+            retained: (f + (1. - f) * c).ln(),
+            redrawn: ((1. - f) * (1. - c)).ln(),
+        }
+    }
+}
+
+fn binomial(n: usize, r: Bernoulli) -> Vec<f64> {
     let mut out = Vec::with_capacity(n + 1);
     let mut choose = 0.;
     for m in 0..=n {
         if m > 0 {
             choose += ((n + 1 - m) as f64 / m as f64).ln();
         }
-        out.push(choose + m as f64 * r.ln() + (n - m) as f64 * (-r).ln_1p());
+        out.push(choose + m as f64 * r.retained + (n - m) as f64 * r.redrawn);
     }
     out
 }
@@ -101,7 +125,7 @@ impl Draw {
 
 fn fine(
     leaf: &Leaf,
-    rates: [f64; 2],
+    rates: [Bernoulli; 2],
     audit: &mut Audit,
     live: &impl Fn() -> bool,
 ) -> Fallible<Vec<Marks>> {
@@ -245,8 +269,9 @@ pub(super) fn coarse(
     let mut leaves = node.leaves.iter();
     let first = leaves.next().ok_or(Invalid)?;
     let Some(alpha) = node.alpha else {
-        return fine(first, rates.map(|r| r + (1. - r) * c), a, live);
+        return fine(first, rates.map(|r| Bernoulli::either(r, c)), a, live);
     };
+    let rates = rates.map(Bernoulli::fine);
     let mut table = fine(first, rates, a, live)?;
     for leaf in leaves {
         check(live)?;
@@ -264,7 +289,7 @@ pub(super) fn coarse(
         if m.is_multiple_of(16) {
             check(live)?;
         }
-        let mut values = binomial(k - m, c);
+        let mut values = binomial(k - m, Bernoulli::fine(c));
         let mut log = src.log;
         for (l, x) in values.iter_mut().enumerate() {
             *x += log;

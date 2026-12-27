@@ -1,6 +1,7 @@
 """Fixed-rate cells must not accept controls, resolutions or grants."""
 
 import json
+import math
 import unittest
 from unittest.mock import patch
 
@@ -143,6 +144,17 @@ class TransferHostTest(unittest.TestCase):
 
 
 class TransferBoundaryTest(unittest.TestCase):
+    def test_disagreeing_unique_parents_at_upper_boundary(self):
+        f = 1 - 1e-8
+        response = fixed(
+            request() | {"parent": [0, 1], "coarse": [0.25, 0.25], "cell": [f, f]}
+        )
+        ratio = ((1 - f) / 2) * (1 + (1 + f) / 2)
+        self.assertLess(
+            abs(math.log(response["tails"][0][2]) - math.log(ratio / (2 + ratio))),
+            1e-10,
+        )
+
     def test_loss_accounting(self):
         audit = Audit()
         w, _ = positive_weights(np.array([0.0, 0.0, -745.0, -900.0]), audit)
