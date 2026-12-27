@@ -16,10 +16,6 @@ impl Mass {
         self.total = next;
     }
 
-    pub(crate) fn total(&self) -> f64 {
-        self.total
-    }
-
     pub(crate) fn probability(&self) -> Result<f64, SolveError> {
         // The dense enumerator admits laws within 1e-10 of unit mass.
         // Repair only excess roundoff on an already normalized support.
