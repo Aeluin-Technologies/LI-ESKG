@@ -33,6 +33,15 @@ The Book is an in-memory prototype. Existing durable v1 pathways retain their ow
 
 The [supplementary experiments](Supplements.md) add a confidential research interface for conditional traces and literal-prefix models. They leave the receipts and default profile unchanged.
 
+[G1](GroupResults.md) adds two private, explicit study schedules, `GG`
+and `FG`, to `general_study_v1`. Both require the collapsed literal urn
+and M-EP(1,0). Omitting the schedule preserves L1. Each scheduled result
+includes group counts and the number of excessive full-frame gaps.
+[H1 and H2](RecoveryResults.md) study separate synthetic parameter recovery
+from verified groups without supplying latent truths to the estimator.
+The [same-worker control](HistoryControl.md) documents a GitHub performance
+alert. All three studies withhold publication.
+
 ## Reproduction on BuildBuddy
 
 Use a complete LI checkout with the pinned GOL and Galadril objects available read-only. Point `BB_RC` to an external private Bazel configuration containing the BuildBuddy remote header. Never put the header in the repository or command line. Work from a clean Git archive. The authority staging script reads GOL `e27d955f0ba812b97ff6047ca79a2f8abc5fe3ac` and the SpiceDB schema from Galadril `a2be7bb046064c86040136b83f96c89c55a11af2`.
