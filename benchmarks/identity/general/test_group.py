@@ -11,6 +11,14 @@ from .test_literal import ROWS, case, solve
 
 
 class Groups(unittest.TestCase):
+    def test_withhold_infinite_contrasts(self):
+        from .group import contrast
+
+        a = np.array([1.0, np.inf, np.inf, 2.0])
+        b = np.array([0.5, 1.0, np.inf, np.inf])
+        with np.errstate(invalid="raise"):
+            np.testing.assert_equal(contrast(a, b), [0.5, np.nan, np.nan, np.nan])
+
     def test_matched_schedules(self):
         rows = [["A", ""], ["A", "X"], ["Ab", "X"], [None, "X"], ["A", None]]
         data = case(rows)
