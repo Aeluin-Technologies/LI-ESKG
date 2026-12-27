@@ -84,6 +84,12 @@ statistics and attempt counts confidential. The controls retain abstention.
 losses on six original frames. Even an optimistic Brier floor exceeds
 the 5% allowance on four of them. The diagnostic has no selection,
 calibration or action route.
+[K1](KeyResults.md) tests a separate normalized literal model with
+a fixed or integrated shared retention rate. The private
+`general_key_v1` bridge accepts a bounded key dictionary and compact
+rosters. The host owns the fitted background and restores full report
+masses. No fit establishes both loss margins against Splink, and
+abstention remains mandatory.
 The [same-worker control](HistoryControl.md) documents a GitHub performance
 alert. All studies withhold publication.
 
