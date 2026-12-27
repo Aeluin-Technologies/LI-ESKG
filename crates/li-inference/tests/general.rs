@@ -1,0 +1,91 @@
+//! Shared-scenario generative inference under finite mixtures.
+use li_core::dependence::{Law, Scenario};
+use li_core::partition::{Prior, Profile, Selection};
+use li_core::population::Budget;
+use li_inference::finite::SolveError;
+use li_inference::population::general::{Method, Request, infer};
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+fn fixture(n: usize, offset:f64) -> Result<Law,SolveError> {
+    let scenarios = [0.25, 0.75].into_iter().map(|weight| Scenario {
+        weight,
+        prior: vec![0.25;4],
+        log_mass: (0..n).map(|i| (0..4).map(|h| offset - (i%2+h) as f64 * weight).collect()).collect()
+    }).collect();
+    Law::new(vec![0,0,1,1], scenarios).map_err(|_|SolveError::Invalid)
+}
+
+fn request() -> Request<'static> {
+    Request {
+        method: Method::Exact,
+        selection: Selection {profile: Profile::CustomPartitionModel,prior:Prior::MicroEp {lambda_ppm: 1_000_000, discount_ppm:0}},
+        queries:&[(0,1)],
+        guides:&[],
+        budget: Budget { chains:4, burn:64, draws:1024, work:100_000_000_000, bytes:536_870_912, seed:20261227 }
+    }
+}
+
+#[test]
+fn exhaustive_worlds_and_common_offsets() -> Test {
+    for (n,bell) in (2..=8).zip([2,5,15,52,203,877,4140]) {
+        let run = infer(&fixture(n,-1.)?,&request(),||true)?;
+        let shifted = infer(&fixture(n,-1e8)?,&request(),||true)?;
+        assert_eq!(run.report.worlds.len(),bell);
+        assert!(run.scenarios.is_empty());
+        assert!((run.masses.iter().sum::<f64>()-1.).abs()<1e-10);
+        assert_eq!(run.masses,shifted.masses);
+        assert_eq!(run.report.worlds,shifted.report.worlds);
+        assert!(run.report.worlds.windows(2).all(|p|p.first()<p.last()));
+    }
+    Ok(())
+}
+
+#[test]
+fn all_five_moves_target_the_same_mixture() -> Test {
+    let law = fixture(4,-4.)?;
+    let mut r=request();
+    r.queries=&[(0,1),(0,2),(0,3),(1,2),(1,3),(2,3)];
+    let target=infer(&law,&r,||true)?;
+    for method in [Method::Auxiliary, Method::Partial,Method::Collapsed,Method::UniformSplit,Method::GuidedSplit] {
+        r.method=method;
+        if method==Method::GuidedSplit {r.guides=&[(1,2)];}
+        let run = infer(&law,&r,||true)?;
+        assert_eq!(run,infer(&law,&r,||true)?);
+        assert_eq!(run.masses,vec![1./4096.;4096]);
+        assert_eq!(run.scenarios.len(),4096);
+        for ((&(i,j),&p),&est) in r.queries.iter().zip(&target.report.probabilities).zip(&run.report.probabilities) {
+            let yes = run.report.worlds.iter().filter(|w|w.get(i)==w.get(j)).count();
+            assert!((yes as f64/4096.-p).abs()<0.06);
+            assert!((est-p).abs()<0.06);
+        }
+        if matches!(method,Method::UniformSplit|Method::GuidedSplit) {
+            assert_eq!(run.proposed_splits+run.proposed_merges,4*1088);
+            assert!(run.accepted_merges>0 && run.accepted_splits>0);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn refuse_overruns_invalid_edges_and_withdrawal() -> Test {
+    let law=fixture(4,-1.)?;
+    assert!(infer(&fixture(9,-1.)?,&request(),||true).is_err());
+    for method in [Method::Exact, Method::Collapsed] {
+        let mut r=request();
+        r.method=method;
+        let checks=std::cell::Cell::new(0);
+        assert_eq!(infer(&law,&r,||{checks.set(checks.get()+1); checks.get()<3}),Err(SolveError::Cancelled));
+        for pairs in [&[(0,1),(0,1)][..],&[(0,4)],&[(1,0)]] {
+            r.guides=pairs;
+            assert!(infer(&law,&r,||true).is_err());
+        }
+        r.guides=&[];
+        r.budget.work=1;
+        assert_eq!(infer(&law,&r,||true),Err(SolveError::Budget));
+        r.budget=request().budget;
+        r.budget.bytes=1;
+        assert_eq!(infer(&law,&r,||true),Err(SolveError::Budget));
+    }
+    Ok(())
+}
