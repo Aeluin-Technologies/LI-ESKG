@@ -1,0 +1,94 @@
+# Matched lookup and history controls
+
+The [CodSpeed check on 49dd460](https://github.com/Aeluin-Technologies/LI-ESKG/runs/160929999788)
+reports six regressions relative to 2d5b85e, with a different hardware
+warning on all six. This differs from the older comparison against main.
+The benchmark sources, history implementation, workspace crate and lock file
+are unchanged across these two revisions. This alone cannot establish
+identical performance after linkage.
+
+In a [paired BuildBuddy control](https://app.buildbuddy.io/invocation/72f5637c-39df-4d01-b03d-ead1920dae53)
+the median of 24 paired time ratios is close to one for each operation.
+This is wall time in one Linux action, distinct from CodSpeed simulation.
+It leaves the GitHub alert unresolved. No benchmark or production
+implementation was changed, and no alert was dismissed.
+
+| Operation | Base ns | Reviewed ns | Median paired ratio |
+|---|---:|---:|---:|
+| Missing key at 100,000 | 1.9888 | 1.9813 | .9993 |
+| Push at 1 | 2.4477 | 2.4465 | .9998 |
+| Push at 8 | 2.4615 | 2.4593 | 1.0005 |
+| Push at 64 | 2.4602 | 2.4621 | 1.0004 |
+| Push at 256 | 2.4619 | 2.4628 | .9996 |
+| Push at 1024 | 2.4621 | 2.4610 | 1.0008 |
+
+Repeat the [lookup probe overlay](LookupControl.md) on 49dd460 with base
+2d5b85e and reviewed 49dd460. Replace the lookup timing println with a
+print and insert these additional measurements immediately after that print.
+
+```rust
+    for cap in [1usize,8,64,256,1024] {
+        let mut history=li_core::BoundedHistory::new(cap);
+        for x in 0..cap { black_box(history.push(x as u64)); }
+        let mut v=cap as u64;
+        for _ in 0..200_000 {v=v.wrapping_add(1);black_box(history.push(black_box(v)));}
+        let start=Instant::now();
+        for _ in 0..4_000_000 {v=v.wrapping_add(1);black_box(history.push(black_box(v)));}
+        print!(" {}",start.elapsed().as_nanos());
+    }
+    println!();
+```
+
+Each row gives the iteration, version and nanoseconds per four million calls
+in the six columns above. Order alternates by iteration.
+
+```text
+probe 1 base 7921438 9817408 9857198 9852181 9838941 9852933
+probe 1 reviewed 7909439 9767071 9832191 9842267 9851341 10873684
+probe 2 reviewed 7924793 9802726 9837409 9847745 9837759 9856458
+probe 2 base 11267051 9779692 9831961 9823508 9842306 9844089
+probe 3 base 21359908 9777028 9847585 9897830 9919926 10016742
+probe 3 reviewed 7899154 9770768 9857398 9817539 9851150 9838972
+probe 4 reviewed 7925344 9784840 9826612 9951303 9923510 9900676
+probe 4 base 8286803 9788424 10522640 10257729 10590994 9896379
+probe 5 base 8046197 9953005 9974226 9862607 10160029 9888666
+probe 5 reviewed 7914627 9800903 9830529 9863447 9920295 9859402
+probe 6 reviewed 11214833 9784279 9833622 9843438 9860475 9877010
+probe 6 base 7977843 10431942 10344210 9833013 9840733 9836747
+probe 7 base 7923310 9858931 9827826 10158527 10206220 9867334
+probe 7 reviewed 7928618 10803337 9837668 9869368 9838601 9844389
+probe 8 reviewed 7992685 9892773 9857129 9819843 9829507 9831471
+probe 8 base 7932465 9819971 9844068 9835306 9835806 9829988
+probe 9 base 12130845 9804118 9861116 9840794 9832021 9869698
+probe 9 reviewed 7911081 9777008 9838100 9902036 9843979 10752189
+probe 10 reviewed 7926385 10935989 9863820 9853965 9856498 9842267
+probe 10 base 12496609 10217356 9970020 9973926 9892833 10009811
+probe 11 base 12109290 9781765 9826362 9849227 9819152 9810007
+probe 11 reviewed 7912925 9786872 9846713 9823158 9825611 9833844
+probe 12 reviewed 7916701 9777387 9873743 9940976 9847855 9835186
+probe 12 base 7907407 9777628 9844630 9829817 9842237 9837078
+probe 13 base 7912313 9788956 9820393 9826543 9847895 9827765
+probe 13 reviewed 7910732 9754673 9825371 9834815 9835436 9843488
+probe 14 reviewed 8015921 9887345 9826273 9919022 9932854 10762745
+probe 14 base 7909410 9781605 9836428 9817259 9840825 9888006
+probe 15 base 11218097 9756527 9828526 9821475 9848356 9842077
+probe 15 reviewed 7912314 9775714 9813312 9833401 9872201 9827805
+probe 16 reviewed 12068640 9780021 9817388 9903730 9887124 9827614
+probe 16 base 7909649 10112737 10026857 9817148 9865080 9888255
+probe 17 base 7920917 9792591 9822107 9831509 9828315 9830158
+probe 17 reviewed 7973095 9819601 9835165 9809686 9818170 9953957
+probe 18 reviewed 12082200 9825962 9837279 9889297 9818160 9836227
+probe 18 base 8017913 9773624 9830548 9830638 9854805 9812261
+probe 19 base 11223294 9802957 9818531 9842567 13445051 10716585
+probe 19 reviewed 7913605 9799612 9861435 9848907 9879532 9827174
+probe 20 reviewed 7995140 10041169 10297579 10500468 10662313 10803838
+probe 20 base 12081960 9782074 9939184 9824090 9831440 9812642
+probe 21 base 7904761 9784339 9864511 9840624 9878830 9825972
+probe 21 reviewed 7916090 9777217 9822856 9824230 9825951 9827955
+probe 22 reviewed 8116272 10067158 10217888 10158757 10101680 9976840
+probe 22 base 7919265 9811038 9877949 9856297 9864009 9874476
+probe 23 base 7915659 9786441 9821706 9867554 9846913 9827934
+probe 23 reviewed 7927987 9760793 9843368 9834584 10096652 9882367
+probe 24 reviewed 7911291 9780312 9818269 9823717 9836939 9834856
+probe 24 base 7921018 10804530 9898883 9848347 9839412 9883118
+```
