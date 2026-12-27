@@ -11,6 +11,7 @@ ln -s "$CARGO_TARGET_DIR/debug/liblicorne.so" "$TEST_TMPDIR/bin/licorne.so"
 export PYTHONPATH="$PWD/benchmarks/identity:$PWD/benchmarks/li-d1:$PWD/providers/splink/integration:$PWD/providers/splink/src:$TEST_TMPDIR/bin"
 shift
 case "$1" in
+    independent_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_independent ;;
     recovery|recovery_extension)
         study=H1
         if [[ "$1" == recovery_extension ]]; then study=H2; fi
