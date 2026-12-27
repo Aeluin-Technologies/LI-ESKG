@@ -89,3 +89,113 @@ fn reserved_domain_rejects_noncanonical_actions_and_invalid_costs() -> Test {
     assert_eq!(reference(&p, || true), Err(SolveError::Invalid));
     Ok(())
 }
+
+// X3 reuses the typed neutral fixture without changing X1.
+use li_inference::population::general::subset::condition::{
+    Observation, integrate,
+};
+
+#[test]
+fn remove_and_restore_both_endpoints_preserves_fixed_prior() -> Test {
+    for n in [2, 3, 8, 12, 13, 64, 864] {
+        let mut input = data()?;
+        let row = input.observations.rows.first().ok_or("row")?.clone();
+        input.observations.rows.resize(n, row);
+        let draws = [
+            vec![0; n],
+            (0..n).collect(),
+            (0..n).map(|i| i / 3).collect(),
+        ];
+        let queries = if n == 2 {
+            vec![(0, 1)]
+        } else {
+            vec![(0, 1), (1, n - 1)]
+        };
+        let mut p = Observation {
+            projection: &input,
+            selection: problem(&input).selection,
+            draws: &draws,
+            queries: &queries,
+            work: 1_000_000_000_000,
+            bytes: 536870912,
+        };
+        let polls = Cell::new(0);
+        let result = integrate(&p, || {
+            polls.set(polls.get() + 1);
+            true
+        })?;
+        let theta = 0.5 * n as f64;
+        assert_eq!(result.tails.len(), draws.len() * queries.len());
+        for &(yes, no) in &result.tails {
+            assert!((yes - 1. / (theta + 1.)).abs() < 1e-10);
+            assert!((no - theta / (theta + 1.)).abs() < 1e-10);
+        }
+        let count = polls.get();
+        assert!(count > 10);
+        let stops = if n == 3 || n == 13 {
+            (1..=count).collect::<Vec<_>>()
+        } else {
+            vec![1, count / 2, count]
+        };
+        for stop in stops {
+            let seen = Cell::new(0);
+            let outcome = integrate(&p, || {
+                seen.set(seen.get() + 1);
+                seen.get() < stop
+            });
+            assert_eq!(outcome, Err(SolveError::Cancelled));
+        }
+        p.work = result.work;
+        p.bytes = result.bytes;
+        assert_eq!(integrate(&p, || true)?, result);
+        p.work -= 1;
+        assert_eq!(integrate(&p, || true), Err(SolveError::Budget));
+        p.work += 1;
+        p.bytes -= 1;
+        assert_eq!(integrate(&p, || true), Err(SolveError::Budget));
+    }
+    Ok(())
+}
+
+#[test]
+fn only_complete_canonical_draws_and_unique_pairs() -> Test {
+    let input = data()?;
+    let p = Observation {
+        projection: &input,
+        selection: problem(&input).selection,
+        draws: &[vec![0, 1]],
+        queries: &[(0, 1)],
+        work: 1_000_000_000_000,
+        bytes: 536870912,
+    };
+    for queries in [
+        vec![],
+        vec![(0, 0)],
+        vec![(0, 2)],
+        vec![(1, 0)],
+        vec![(0, 1), (0, 1)],
+    ] {
+        assert!(
+            integrate(
+                &Observation {
+                    queries: &queries,
+                    ..p
+                },
+                || true
+            )
+            .is_err()
+        );
+    }
+    for draws in [
+        vec![],
+        vec![vec![0]],
+        vec![vec![0, 2]],
+        vec![vec![0, 0], vec![1, 0]],
+        vec![vec![0, 1]; 8193],
+    ] {
+        assert!(
+            integrate(&Observation { draws: &draws, ..p }, || true).is_err()
+        );
+    }
+    Ok(())
+}
