@@ -17,7 +17,9 @@ case "$1" in
     truth_ceiling_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_truth_ceiling ;;
     truth_overlap_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_truth_overlap ;;
     truth_population_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_truth_population ;;
-    truth_population) exec "$PYO3_PYTHON" -B -m general.truth_population "${@:2}" ;;
+    truth_reseating_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_truth_reseating ;;
+    truth_reseat_oracle_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_truth_reseat_oracle ;;
+    truth_reseat_oracle|truth_reseating|truth_population) exec "$PYO3_PYTHON" -B -m "general.$1" "${@:2}" ;;
     truth_recovery_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_truth_recovery ;;
     truth_transfer_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_truth_transfer ;;
     truth_recovery|truth_transfer) exec "$PYO3_PYTHON" -B -m "general.$1" ;;
