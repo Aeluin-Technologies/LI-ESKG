@@ -1,7 +1,8 @@
 //! A joint scenario/class refresh followed by random-order reallocation.
+use super::study::Supplement;
 use super::{
     Fallible, Invalid, Law, Marginals, Method, Numeric, Rates, Request, Run,
-    Stream, at, at_mut, check, incident, moves, score,
+    Stream, at, at_mut, check, incident, literal, moves, score,
 };
 
 struct Categorical {
@@ -195,6 +196,10 @@ struct Workspace<'a> {
     blocks: Vec<Block>,
     rows: Vec<Vec<f64>>,
     queries: Vec<Vec<(usize, usize)>>,
+    monitored: Vec<Vec<(usize, usize)>>,
+    current: Vec<(f64, f64)>,
+    literal_rows: &'a [literal::Row],
+    counters: Vec<literal::Block>,
     occupied: usize,
     order: Vec<usize>,
     labels: Vec<usize>,
@@ -202,7 +207,13 @@ struct Workspace<'a> {
 }
 
 impl<'a> Workspace<'a> {
-    fn new(law: &Law, r: &Request<'_>, rates: &'a Rates) -> Fallible<Self> {
+    fn new(
+        law: &Law,
+        r: &Request<'_>,
+        rates: &'a Rates,
+        rows: &'a [literal::Row],
+        monitor: &[usize],
+    ) -> Fallible<Self> {
         let classes = match r.method {
             Method::Auxiliary => (0..law.states()).collect(),
             Method::Partial => (0..law.states())
@@ -215,7 +226,26 @@ impl<'a> Workspace<'a> {
             n,
             r.queries.iter().enumerate().map(|(e, &(i, j))| (i, j, e)),
         )?;
+        let selected = monitor
+            .iter()
+            .enumerate()
+            .map(|(index, &key)| {
+                let (i, j) = at(r.queries, key)?;
+                Ok((i, j, index))
+            })
+            .collect::<Fallible<Vec<_>>>()?;
+        let monitored = if selected.is_empty() {
+            vec![]
+        } else {
+            incident(n, selected.into_iter())?
+        };
         Ok(Self {
+            monitored,
+            current: vec![(0., 0.); monitor.len()],
+            literal_rows: rows,
+            counters: (0..rows.len())
+                .map(|_| literal::Block::default())
+                .collect(),
             rates,
             classes,
             queries,
@@ -244,6 +274,13 @@ impl<'a> Workspace<'a> {
     ) -> Fallible<()> {
         let prior = law.log_prior(t).ok_or(Invalid)?;
         self.occupied = 0;
+        self.current.fill((0., 0.));
+        for block in &mut self.counters {
+            *block = literal::Block::default();
+        }
+        for (&row, &label) in self.literal_rows.iter().zip(&self.labels) {
+            at_mut(&mut self.counters, label)?.change(row, true)?;
+        }
         for b in &mut self.blocks {
             b.size = 0;
             b.logs.copy_from_slice(prior);
@@ -277,7 +314,12 @@ impl<'a> Workspace<'a> {
         tally: Option<&mut [(f64, f64)]>,
     ) -> Fallible<()> {
         let row = self.rows.get(i).ok_or(Invalid)?;
-        let current = at_mut(&mut self.blocks, at(&self.labels, i)?)?;
+        let previous = at(&self.labels, i)?;
+        let observed = self.literal_rows.get(i).copied();
+        if let Some(fields) = observed {
+            at_mut(&mut self.counters, previous)?.change(fields, false)?;
+        }
+        let current = at_mut(&mut self.blocks, previous)?;
         current.size = current.size.checked_sub(1).ok_or(Invalid)?;
         if current.size == 0 {
             self.occupied -= 1;
@@ -295,7 +337,11 @@ impl<'a> Workspace<'a> {
         for (s, (b, x)) in self.blocks.iter().zip(&mut self.mass).enumerate() {
             *x = if b.size > 0 {
                 at(&self.rates.join, b.size)? +
-                    b.predict(row, &self.classes)?
+                    if let Some(fields) = observed {
+                        self.counters.get(s).ok_or(Invalid)?.predict(fields)
+                    } else {
+                        b.predict(row, &self.classes)?
+                    }
             } else if s == birth {
                 at(&self.rates.birth, self.occupied)? +
                     lse(prior.iter().zip(row).map(|(x, y)| x + y))?
@@ -313,8 +359,21 @@ impl<'a> Workspace<'a> {
                     at_mut(tally, key)?,
                 )?;
             }
+            if let Some(edges) = self.monitored.get(i) {
+                for &(j, index) in edges {
+                    let s = at(&self.labels, j)?;
+                    distribution.add(
+                        s,
+                        at(&self.mass, s)?,
+                        at_mut(&mut self.current, index)?,
+                    )?;
+                }
+            }
         }
         let slot = distribution.draw(&self.mass, rng);
+        if let Some(fields) = observed {
+            at_mut(&mut self.counters, slot)?.change(fields, true)?;
+        }
         let block = at_mut(&mut self.blocks, slot)?;
         block.size += 1;
         block.change(row, 1.);
@@ -350,9 +409,11 @@ pub(super) fn sample(
     rates: &Rates,
     run: &mut Run,
     live: &impl Fn() -> bool,
+    supplement: &mut Supplement<'_>,
 ) -> Fallible<()> {
     let b = r.budget;
-    let mut state = Workspace::new(law, r, rates)?;
+    let mut state =
+        Workspace::new(law, r, rates, supplement.rows, supplement.monitor)?;
     let mut summary = Marginals::new(r.queries.len());
     let mass = 1. / (b.chains * b.draws) as f64;
     let mut rng = Stream(b.seed);
@@ -395,7 +456,19 @@ pub(super) fn sample(
             }
             if save {
                 let world = state.canonical()?;
-                run.report.log_weights.push(score(law, &world, rates)?);
+                for &(yes, no) in &state.current {
+                    if (yes + no - 2.).abs() > 1e-10 ||
+                        !(yes / 2.).is_normal() ||
+                        !(no / 2.).is_normal()
+                    {
+                        return Err(Numeric);
+                    }
+                    supplement.conditional.push((yes / 2., no / 2.));
+                }
+                run.report.log_weights.push(
+                    score(law, &world, rates)? +
+                        literal::adjustment(supplement.rows, &world)?,
+                );
                 run.report.worlds.push(world);
                 run.masses.push(mass);
                 run.scenarios.push(t);

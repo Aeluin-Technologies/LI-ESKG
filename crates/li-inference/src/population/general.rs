@@ -4,8 +4,10 @@
 pub mod decision;
 mod exact;
 pub mod large;
+mod literal;
 mod moves;
 mod sampler;
+pub mod study;
 
 use li_core::dependence::Law;
 use li_core::partition::Selection;
@@ -177,6 +179,15 @@ pub fn infer(
     request: &Request<'_>,
     live: impl Fn() -> bool,
 ) -> Fallible<Run> {
+    infer_inner(law, request, live, &mut study::Supplement::default())
+}
+
+fn infer_inner(
+    law: &Law,
+    request: &Request<'_>,
+    live: impl Fn() -> bool,
+    supplement: &mut study::Supplement<'_>,
+) -> Fallible<Run> {
     check(&live)?;
     let n = law.size();
     PopulationPin::new(request.selection, n).map_err(|_| Invalid)?;
@@ -194,6 +205,14 @@ pub fn infer(
         return Ok(out);
     }
     let (work, bytes, count) = reserve(law, request)?;
+    let work = work + supplement.extra_work;
+    let bytes = bytes + supplement.extra_bytes;
+    if work > request.budget.work || bytes > request.budget.bytes {
+        return Err(SolveError::Budget);
+    }
+    supplement
+        .conditional
+        .reserve_exact(count * supplement.monitor.len());
     let rates = Rates::new(request.selection.prior, n)?;
     let mut run = Run {
         report: Report {
@@ -213,9 +232,16 @@ pub fn infer(
         accepted_merges: 0,
     };
     if request.method == Method::Exact {
-        exact::enumerate(law, request, &rates, &mut run, &live)?;
+        exact::enumerate(
+            law,
+            request,
+            &rates,
+            &mut run,
+            &live,
+            supplement.rows,
+        )?;
     } else {
-        sampler::sample(law, request, &rates, &mut run, &live)?;
+        sampler::sample(law, request, &rates, &mut run, &live, supplement)?;
     }
     check(&live)?;
     Ok(run)

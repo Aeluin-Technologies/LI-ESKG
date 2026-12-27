@@ -16,6 +16,7 @@ mod provider;
 mod retrieval;
 mod sealed;
 mod storage;
+mod study;
 mod workspace;
 
 use core::{
@@ -41,6 +42,7 @@ use workspace::PyHotWorkspace;
 fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(dependence::general_fit, module)?)?;
     module.add_function(wrap_pyfunction!(general::general_infer, module)?)?;
+    module.add_function(wrap_pyfunction!(study::general_study_v1, module)?)?;
     module.add_function(wrap_pyfunction!(general::general_decide, module)?)?;
     module
         .add_function(wrap_pyfunction!(identity::resolve_identity, module)?)?;

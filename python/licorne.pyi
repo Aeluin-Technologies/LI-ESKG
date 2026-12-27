@@ -511,6 +511,10 @@ def general_infer(request: str) -> str:
     """Evaluate an unprivileged general research projection."""
     ...
 
+def general_study_v1(request: str) -> str:
+    """Return confidential samples and traces for a preauthorized L1 study."""
+    ...
+
 def general_decide(request: str) -> str:
     """Compare bounded research decisions without publishing identities."""
     ...

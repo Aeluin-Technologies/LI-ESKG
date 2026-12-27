@@ -60,12 +60,14 @@ pub(super) fn enumerate(
     rates: &Rates,
     run: &mut Run,
     live: &impl Fn() -> bool,
+    rows: &[super::literal::Row],
 ) -> Fallible<()> {
     let mut world = vec![0; law.size()];
     let report = &mut run.report;
     loop {
         check(live)?;
-        let target = score(law, &world, rates)?;
+        let target = score(law, &world, rates)? +
+            super::literal::adjustment(rows, &world)?;
         // Opposing regimes can leave huge common terms after row centering.
         // Do not infer small prior contrasts from a rounded absolute log
         // score.
