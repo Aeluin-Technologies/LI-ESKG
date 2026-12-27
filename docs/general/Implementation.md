@@ -90,6 +90,13 @@ a fixed or integrated shared retention rate. The private
 rosters. The host owns the fitted background and restores full report
 masses. No fit establishes both loss margins against Splink, and
 abstention remains mandatory.
+[K2](NestedResults.md) permits a source-specific joint retention rate
+and partial retention of one field in the private `general_nested_v1`
+study. This breaks a K1 loss bound on DBLP–ACM, but neither a preserved
+field nor a source ordering transfers reliably across these panels.
+All 96 alternatives retain abstention. The [earlier study notes and
+verification records](QualificationHistory.md) preserve the detailed
+review history through f341cb8.
 The [same-worker control](HistoryControl.md) documents a GitHub performance
 alert. All studies withhold publication.
 
