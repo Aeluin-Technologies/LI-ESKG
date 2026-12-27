@@ -15,13 +15,13 @@ from .learning_design import (
     ABSENT,
     ERROR,
     GRID,
+    PRIORS,
     STATES,
     WEIGHTS,
-    PRIORS,
-    row,
-    review,
-    request,
     predict,
+    request,
+    review,
+    row,
 )
 from .oracle import _prior
 from .test_literal import partitions
@@ -40,7 +40,7 @@ def case(n: int = 4, prior: dict = PRIORS[2]) -> dict:
         reviews.extend([review(0, 2, False, weak=True), review(1, 2, True)])
     return request(
         ROWS[:n] + ROWS[:2],
-        [dict(size=n, reviews=reviews), dict(size=2, reviews=[])],
+        [{"size": n, "reviews": reviews}, {"size": 2, "reviews": []}],
         ROWS[:n][::-1],
         prior,
     )
@@ -180,25 +180,25 @@ class Learning(unittest.TestCase):
         data = case()
         groups = [0, 0, 1, 2, 3, 3]
         data["panels"] = [
-            dict(
-                size=6,
-                reviews=[
+            {
+                "size": 6,
+                "reviews": [
                     review(i, j, groups[i] == groups[j])
                     for i, j in combinations(range(6), 2)
                 ],
-            )
+            }
         ]
         result = predict(data)
         trusted = json.loads(
             licorne.general_fit(
                 json.dumps(
-                    dict(
-                        projection=data["projection"],
-                        groups=groups,
-                        features=[],
-                        betas=[[] for _ in GRID],
-                        penalty=0,
-                    )
+                    {
+                        "projection": data["projection"],
+                        "groups": groups,
+                        "features": [],
+                        "betas": [[] for _ in GRID],
+                        "penalty": 0,
+                    }
                 )
             )
         )
@@ -248,15 +248,59 @@ class Learning(unittest.TestCase):
         self.assertLess(result["training_log_mass"], -300)
         self.assertNotEqual(before["weights"], result["weights"])
 
+    def test_reverse_rows_with_reviews_and_restore_both_tails(self):
+        data = case(6)
+        first = predict(data)
+        rows = data["projection"]["observations"]["rows"]
+        data["projection"]["observations"]["rows"] = rows[:6][::-1] + rows[6:][::-1]
+        data["forecast"].reverse()
+        panel = data["panels"][0]
+        panel["reviews"] = sorted(
+            [
+                r | {"left": 5 - r["right"], "right": 5 - r["left"]}
+                for r in panel["reviews"]
+            ],
+            key=lambda r: (r["left"], r["right"]),
+        )
+        other = predict(data)
+        permutation = [
+            data["queries"].index((5 - j, 5 - i)) for i, j in data["queries"]
+        ]
+        for k in ("probabilities", "complements"):
+            self.close(first[k], np.asarray(other[k])[permutation])
+        for k in (
+            "log_evidence",
+            "weights",
+            "training_log_mass",
+            "prediction_log_mass",
+        ):
+            self.close(first[k], other[k])
+
+    def test_numerical_refusal_and_maximum_frame(self):
+        data = case(8)
+        bad = deepcopy(data)
+        bad["projection"]["scenarios"][0]["prior"] = [1e-310, 0.3, 0.3, 0.4]
+        with self.assertRaises(ValueError):
+            predict(bad)
+        data["panels"] = [{"size": 8, "reviews": []}] * 64
+        data["projection"]["observations"]["rows"] = ROWS * 64
+        output = predict(data)
+        self.assertEqual(len(output["masses"]), 4140)
+        self.assertGreater(output["work"], 1000000)
+        self.assertGreater(output["bytes"], 100000)
+        for key in ("work", "bytes"):
+            with self.assertRaises(ValueError):
+                predict(data | {"budget": data["budget"] | {key: output[key] - 1}})
+
     def test_admission(self):
         def refused(update):
             with self.assertRaises(ValueError):
                 predict(case() | update)
 
         for size in (0, 1, 5, 9):
-            refused({"panels": [dict(size=size, reviews=[])]})
+            refused({"panels": [{"size": size, "reviews": []}]})
         refused({"panels": []})
-        refused({"panels": [dict(size=2, reviews=[])] * 65})
+        refused({"panels": [{"size": 2, "reviews": []}] * 65})
         refused({"forecast": ROWS + [ROWS[0]]})
         refused({"forecast_reviews": []})
         refused({"queries": [(1, 1)]})
@@ -272,7 +316,7 @@ class Learning(unittest.TestCase):
             [review(0, 1, True) | {"positive": 1}],
             [review(0, 1, True) | {"score": 0.95}],
         ):
-            refused({"panels": [dict(size=6, reviews=bad)]})
+            refused({"panels": [{"size": 6, "reviews": bad}]})
         changed = case()["projection"]
         changed["scenarios"][0]["channel_scenario"]["documents"] = [0.2]
         refused({"projection": changed})

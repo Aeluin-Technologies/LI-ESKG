@@ -503,6 +503,10 @@ def partition_review(request: str) -> str:
     """Exact private loss comparison for 2–6 observations, without writes."""
     ...
 
+def general_learn_v1(request: str) -> str:
+    """Predict privately from independent training rosters with optional reviews."""
+    ...
+
 def general_fit(request: str) -> str:
     """Fit a finite interaction grid to preauthorized training groups."""
     ...
