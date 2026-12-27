@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path("docs/general/supplements")
 PANELS = ("sn", "restaurant", "cora", "abt_buy", "amazon_google", "dblp_acm")
+AUDITS = "fa99de1a2e7e9119d614be93a4bec5617a7fb1ab"
 SET_TRUTH = "6154352ee7390effb9621a93da8d5175e8680d83"
 TRANSFER = "0503a1a85c612828b9a91f8b44e9876992f1b3f1"
 CONTINUOUS = "e3eb0a544b496ec8eaa8a26f9ed2151533fe0333"
@@ -65,6 +66,7 @@ def snapshot() -> dict:
                 KEY,
                 NESTED,
                 RESOLUTION,
+                AUDITS,
                 SET_TRUTH,
                 TRANSFER,
                 CONTINUOUS,
@@ -118,6 +120,7 @@ def snapshot() -> dict:
             },
             9,
         ),
+        (AUDITS, {"general_truth_recovery", "general_truth_transfer"}, 7),
         (TRANSFER, TRANSFER_PANELS | {"general_transfer_oracle"}, 19),
         (CONTINUOUS, {"general_continuous_recovery", "general_continuous_oracle"}, 5),
         (
@@ -2989,6 +2992,114 @@ def set_truth_controls(data: dict) -> None:
         )
 
 
+def audited_instruments(data: dict) -> None:
+    name = "general_truth_recovery"
+    r = data[name]
+    cases = r["status_counts"]
+    c = r["cost"]
+    require(
+        r["protocol"] == "T3"
+        and r["study"] == "stage_recovery"
+        and r["seed"] == 20270111
+        and r["repetitions"] == sum(r["state_counts"]) == 1000
+        and r["opportunities_per_branch"] == [64, 160, 400]
+        and cases["unidentified"] == 4000
+        and cases["no_trials"] == 4000 + r["extra_no_trials"]
+        and sum(cases.values()) == 20000
+        and c["intervals"] == cases["audited"]
+        and 0 < c["stage_trials"] <= 2496000
+        and c["state_updates"] == 2 * c["stage_trials"]
+        and c["inversion_terms"] == 240 * c["intervals"]
+        and c["residual_terms"] == 4 * c["intervals"]
+        and c["elapsed_seconds"] <= 600
+        and c["linux_peak_rss_kib"] <= 4 * 2**20
+        and len(r["max_errors"]) == 7
+        and all(0 <= x < 1e-10 for x in r["max_errors"].values()),
+        name,
+    )
+    rows = r["rates"]
+    require(
+        len(rows) == 12
+        and {(t["source"], t["stage"]) for t in rows}
+        == set(
+            product(
+                range(3), ("sensitivity", "specificity", "omission", "introduction")
+            )
+        )
+        and sum(t["eligible_repetitions"] for t in rows) == cases["audited"],
+        name,
+    )
+    for t in rows:
+        k = t["eligible_repetitions"]
+        require(
+            990 <= k <= 1000
+            and 0.9 <= t["coverage"] <= 0.98
+            and t["coverage_pass"] is True
+            and abs(t["covered"] / k - t["coverage"]) < 1e-10
+            and abs(t["signed_error"] - t["mean_estimate"] + t["mean_truth"]) < 1e-10
+            and abs(t["variance_minus_mse"] - t["mean_variance"] + t["mse"]) < 1e-10
+            and 0 < t["mean_width"] < 1,
+            name,
+        )
+    require(
+        r["screen"]["status"] == "passed" and r["screen"]["coverage_pass"] is True, name
+    )
+    for key in ("bias_m4", "bias_paired"):
+        sample = sorted(t[key] for t in rows)
+        median = (sample[5] + sample[6]) / 2
+        require(
+            0 <= median < 0.15 and abs(median - r["screen"]["median_" + key]) < 1e-10,
+            name,
+        )
+
+    name = "general_truth_transfer"
+    q = data[name]
+    require(
+        q["protocol"] == "T3_transfer"
+        and q["status"] == "computed"
+        and q["seed"] == r["seed"]
+        and q["panels"] == q["audits"] == 1000
+        and q["solves"] == 2000
+        and q["training_on_test"] is False
+        and q["conditional_mean_approximation"] is True
+        and 0 < q["seconds"] <= 600
+        and 0 < q["stage_trials"] <= 256000
+        and q["max_stage_trials"] * 2 == q["max_stage_updates"] <= 512
+        and q["max_weight_error"] < 1e-10
+        and len(q["max_oracle_errors"]) == 13
+        and all(0 <= v < 1e-10 for v in q["max_oracle_errors"].values())
+        and q["empty_anchor"] + q["missing_anchor"] <= 1000
+        and set(q["endpoints"]) == {"links", "multiple", "changed", "disagrees"},
+        name,
+    )
+    for outcome, v in q["endpoints"].items():
+        n = 1000 - (q["missing_anchor"] if outcome == "disagrees" else 0)
+        require(
+            v["panels"] == n
+            and v["trials"] == n * (15 if outcome == "links" else 1)
+            and 0 < v["positive"] < v["trials"]
+            and v["impossible"] == {"baseline": 0, "transfer": 0},
+            outcome,
+        )
+        for k in ("brier", "log_loss", "forecast"):
+            result = v[k]
+            d = result["transfer_minus_baseline"]
+            require(
+                abs(result["transfer"]["mean"] - result["baseline"]["mean"] - d["mean"])
+                < 1e-10,
+                outcome,
+            )
+            for record in result.values():
+                lo, hi = record["ci95"]
+                require(
+                    record["status"] == "estimated"
+                    and record["sd"] > 0
+                    and lo < record["mean"] < hi
+                    and abs(lo + hi - 2 * record["mean"]) < 1e-10,
+                    outcome,
+                )
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -3012,4 +3123,5 @@ if __name__ == "__main__":
     source_study(reports)
     continuous_sources(reports)
     transfer_controls(reports)
+    audited_instruments(reports)
     set_truth_controls(reports)
