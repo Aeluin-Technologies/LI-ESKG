@@ -113,12 +113,15 @@ if [[ "$1" == population || "$1" == balanced ]]; then
     fi
     exec "$PYO3_PYTHON" -B benchmarks/identity/population.py
 fi
-if [[ "$1" == latent ]]; then
+if [[ "$1" == latent || "$1" == variational ]]; then
     export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MPLBACKEND=Agg
     export PYTHONPATH="$PWD/benchmarks/li-d1:$PWD/providers/splink/integration:$PYTHONPATH"
     uv pip install --python "$PYO3_PYTHON" --no-build numpy==2.3.5 scipy==1.16.3 arviz==0.22.0
     "$PYO3_PYTHON" -B -m unittest discover -s benchmarks/identity -p 'test_latent*.py'
-    exec "$PYO3_PYTHON" -B benchmarks/identity/latent.py "$2"
+    if [[ "$1" == variational ]]; then
+        "$PYO3_PYTHON" -B -m unittest discover -s benchmarks/identity -p test_variational.py
+    fi
+    exec "$PYO3_PYTHON" -B "benchmarks/identity/$1.py" "$2"
 fi
 if [[ "$1" == population_candidates ]]; then
     export PYTHONPATH="$PWD/benchmarks/li-d1:$PYTHONPATH"
