@@ -140,13 +140,16 @@ fn run(data: Input) -> PyResult<String> {
         disagrees: v.disagrees.map(tails).transpose()?,
         observational_tie: v.observational_tie,
     };
+    let mut report = result.run.report;
+    report.work += result.diagnostic_work;
+    report.bytes += result.diagnostic_bytes;
     encode(&Output {
         origin: "set_trajectory_v1",
         publishable: false,
         abstain: true,
         known_at: data.projection.known_at,
         method: result.method.key(),
-        report: result.run.report,
+        report,
         masses: result.run.masses,
         scenarios: result.run.scenarios,
         scenario_count: result.law.scenarios(),

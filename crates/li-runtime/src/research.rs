@@ -9,7 +9,9 @@ use li_core::partition::Selection;
 use li_core::population::{Budget, PopulationPin};
 use li_core::scoped::Ref;
 use li_core::truth;
-use li_inference::population::general::{Method, Request, Run, infer};
+use li_inference::population::general::{
+    Method, Request, Run, infer, truth as histories,
+};
 use li_storage::ledger::research::{Digest, Domain, Header, digest};
 
 /// A frozen experiment. Even a change of solver seed requires a new revision.
@@ -61,6 +63,16 @@ pub enum Error {
 pub trait Authority {
     /// Current permission covering all reads, nonreads and history.
     fn allow(&self, header: &Header) -> bool;
+    /// Separately authorize the complete private history distribution
+    /// and derived field summaries for exactly this revision and query.
+    /// Access to a partition run alone never implies this permission.
+    fn allow_anchor(
+        &self,
+        _receipt: &Receipt,
+        _anchor: histories::Anchor,
+    ) -> bool {
+        false
+    }
     /// Read the independent head. Absence means verified empty storage.
     fn current(&self, header: &Header) -> Result<Option<Digest>, Error>;
     /// Extract only the closed authorized projection, bounded at the source.
@@ -239,6 +251,56 @@ fn same(a: &Header, b: &Header) -> bool {
 
 const MAX_REVISIONS: usize = 256;
 const MAX_ROWS: usize = 32768;
+
+fn input_pin(p: &Plan, input: &Input) -> Result<Digest, Error> {
+    let h = &p.header;
+    if input.order != h.observations ||
+        input.projection.len() > wire::MAX_INPUT
+    {
+        return Err(Error::Invalid);
+    }
+    digest(
+        Domain::Input,
+        &(
+            h,
+            p.selection,
+            p.method.key(),
+            p.budget,
+            &p.queries,
+            &p.guides,
+            &input.projection,
+        ),
+    )
+    .ok_or(Error::Invalid)
+}
+fn output_pin(run: &Run, offset: f64) -> Result<Digest, Error> {
+    digest(
+        Domain::Outcome,
+        &(
+            &run.report,
+            &run.masses,
+            &run.scenarios,
+            run.proposed_splits,
+            run.proposed_merges,
+            run.accepted_splits,
+            run.accepted_merges,
+            offset,
+        ),
+    )
+    .ok_or(Error::Invalid)
+}
+fn set_projection(input: &Input) -> Result<truth::Projection, Error> {
+    if !input.projection.trim_start().starts_with('{') {
+        return Err(Error::Invalid);
+    }
+    let projection: truth::Projection =
+        wire::decode(&input.projection).map_err(|_| Error::Invalid)?;
+    if projection.rows.len() != input.order.len() {
+        return Err(Error::Invalid);
+    }
+
+    Ok(projection)
+}
 
 impl Book {
     /// Reopen a nonempty private history. For a fresh question use default.
@@ -422,6 +484,61 @@ impl Book {
         self.solve_inner(lease, p, true, live)
     }
 
+    /// Recompute one separately authorized field diagnostic for a sealed
+    /// set snapshot. Requires the deterministic routed solver, the exact
+    /// historical plan and sufficient budget for both replay and assessment.
+    /// The field distribution is a private derivative without a receipt.
+    /// Retain the host fence until the result is no longer in use.
+    ///
+    /// # Errors
+    /// Refuses new operations, changed inputs or outcomes, missing authority,
+    /// cancellation and divergence from the independently retained head.
+    pub fn assess_sets(
+        &self,
+        lease: &mut impl Authority,
+        p: &Plan,
+        anchor: histories::Anchor,
+        live: impl Fn() -> bool,
+    ) -> Result<histories::Posterior, Error> {
+        allowed(live())?;
+        let receipt = self
+            .admit(lease, p)?
+            .filter(|r| r.snapshot.is_some())
+            .ok_or(Error::Conflict)?;
+        allowed(lease.allow_anchor(receipt, anchor))?;
+        let input = lease.extract(p)?;
+        let pin = input_pin(p, &input)?;
+        if pin != receipt.input {
+            return Err(Error::Conflict);
+        }
+        let authorized = || {
+            live() &&
+                lease.allow(&p.header) &&
+                lease.approved(p, &pin) &&
+                lease.allow_anchor(receipt, anchor)
+        };
+        allowed(authorized())?;
+        let projection = set_projection(&input)?;
+        let query = histories::Plan {
+            selection: p.selection,
+            budget: p.budget,
+            queries: &p.queries,
+            guides: &p.guides,
+            anchor,
+        };
+        let report = histories::analyze(&projection, &query, &live)
+            .map_err(|_| Error::Invalid)?;
+        if report.method != p.method ||
+            output_pin(&report.run, report.law.total_offset())? !=
+                receipt.outcome
+        {
+            return Err(Error::Conflict);
+        }
+        self.audit(lease)?;
+        allowed(authorized())?;
+        Ok(report.posterior)
+    }
+
     fn solve_inner(
         &mut self,
         lease: &mut impl Authority,
@@ -441,34 +558,13 @@ impl Book {
         let h = &p.header;
         let head = self.entries.last().map(Receipt::seal);
         let input = lease.extract(p)?;
-        if input.order != h.observations ||
-            input.projection.len() > wire::MAX_INPUT
-        {
-            return Err(Error::Invalid);
-        }
-        let pin = digest(
-            Domain::Input,
-            &(
-                h,
-                p.selection,
-                p.method.key(),
-                p.budget,
-                &p.queries,
-                &p.guides,
-                &input.projection,
-            ),
-        )
-        .ok_or(Error::Invalid)?;
+        let pin = input_pin(p, &input)?;
         if retry.is_some_and(|r| r.input != pin) {
             return Err(Error::Conflict);
         }
         allowed(live() && lease.allow(h) && lease.approved(p, &pin))?;
         let (law, snapshot) = if sets {
-            let projection: truth::Projection =
-                wire::decode(&input.projection).map_err(|_| Error::Invalid)?;
-            if projection.rows.len() != input.order.len() {
-                return Err(Error::Invalid);
-            }
+            let projection = set_projection(&input)?;
             let law = projection
                 .compile_checked(&live)
                 .map_err(|_| Error::Invalid)?;
@@ -502,20 +598,7 @@ impl Book {
             guides: &p.guides,
         };
         let run = infer(&law, &request, &live).map_err(|_| Error::Invalid)?;
-        let outcome = digest(
-            Domain::Outcome,
-            &(
-                &run.report,
-                &run.masses,
-                &run.scenarios,
-                run.proposed_splits,
-                run.proposed_merges,
-                run.accepted_splits,
-                run.accepted_merges,
-                law.total_offset(),
-            ),
-        )
-        .ok_or(Error::Invalid)?;
+        let outcome = output_pin(&run, law.total_offset())?;
         allowed(live() && lease.allow(h) && lease.approved(p, &pin))?;
         if lease.current(h)? != head {
             return Err(Error::Conflict);

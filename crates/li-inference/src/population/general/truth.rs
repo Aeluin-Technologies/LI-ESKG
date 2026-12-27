@@ -64,6 +64,12 @@ pub struct Analysis {
     pub method: Method,
     /// Conditional comparisons on the same roster.
     pub run: Run,
+    /// Additional work reserved for the field query, outside the replayed
+    /// run.
+    pub diagnostic_work: u64,
+    /// Additional space reserved for the field query, outside the replayed
+    /// run.
+    pub diagnostic_bytes: u64,
     /// Source and partition uncertainty integrated in the field query.
     pub posterior: Posterior,
     /// Absolute log evidence only for exact enumeration.
@@ -272,7 +278,7 @@ pub fn analyze(
     budget.work = budget.work.checked_sub(extra).ok_or(SolveError::Budget)?;
     budget.bytes =
         budget.bytes.checked_sub(space).ok_or(SolveError::Budget)?;
-    let mut run = infer(
+    let run = infer(
         &law,
         &Request {
             method,
@@ -283,8 +289,6 @@ pub fn analyze(
         },
         &live,
     )?;
-    run.report.work += extra;
-    run.report.bytes += space;
     let evidence = (method == Method::Exact)
         .then(|| log_evidence(&law, plan.selection, &run))
         .transpose()?;
@@ -307,6 +311,8 @@ pub fn analyze(
     Ok(Analysis {
         method,
         run,
+        diagnostic_work: extra,
+        diagnostic_bytes: space,
         evidence,
         law,
         posterior: Posterior {

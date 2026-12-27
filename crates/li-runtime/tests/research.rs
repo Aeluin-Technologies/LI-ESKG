@@ -4,6 +4,7 @@ use li_core::population::Budget;
 use li_core::scoped::{
     DefinitionFields, DefinitionPin, Generation, Issuer, Kind, Ref,
 };
+use li_inference::population::general::truth::Anchor;
 use li_inference::population::general::{Method, Run};
 use li_runtime::research::{Authority, Book, Error, Input, Plan, Receipt};
 use li_storage::ledger::research::{Digest, Header};
@@ -86,6 +87,8 @@ const DATA: &str = r#"{"classes":[0,1],"states":[{"versions":[{"since":0,"fields
 
 #[derive(Default)]
 struct Host {
+    anchor: bool,
+    expire_anchor: bool,
     snapshot: Option<String>,
     history: Vec<Receipt>,
     deny: bool,
@@ -102,12 +105,21 @@ impl Authority for Host {
         !self.deny
     }
 
+    fn allow_anchor(&self, receipt: &Receipt, a: Anchor) -> bool {
+        self.anchor &&
+            receipt.known_at().is_some() &&
+            (a.row, a.field, a.earlier) == (1, 0, 0)
+    }
+
     fn current(&self, _: &Header) -> Result<Option<Digest>, Error> {
         Ok(self.history.last().map(Receipt::seal))
     }
 
     fn extract(&mut self, plan: &Plan) -> Result<Input, Error> {
         self.extracted += 1;
+        if self.expire_anchor {
+            self.anchor = false;
+        }
         let mut order = plan.header.observations.clone();
         if self.swap {
             order.reverse();
@@ -279,6 +291,29 @@ fn retrospective_corrections_keep_the_original_snapshot() -> Test {
     let first = plan()?;
     let mut book = Book::default();
     let a = book.solve_sets(&mut lease, &first, || true)?;
+    let anchor = Anchor {
+        row: 1,
+        field: 0,
+        earlier: 0,
+    };
+    let reads = lease.extracted;
+    assert!(matches!(
+        book.assess_sets(&mut lease, &first, anchor, || true),
+        Err(Error::Denied)
+    ));
+    lease.anchor = true;
+    assert!(matches!(
+        book.assess_sets(
+            &mut lease,
+            &first,
+            Anchor { row: 0, ..anchor },
+            || true
+        ),
+        Err(Error::Denied)
+    ));
+    assert_eq!(lease.extracted, reads);
+    let initial = book.assess_sets(&mut lease, &first, anchor, || true)?;
+    assert_eq!(lease.history.len(), 1);
     let mut correction = first.clone();
     correction.header.operation = pin(Kind::Operation, "fix")?;
     correction.header.previous = Some(first.header.operation.clone());
@@ -309,7 +344,18 @@ fn retrospective_corrections_keep_the_original_snapshot() -> Test {
         assert!(book.solve_sets(&mut lease, &correction, || true).is_err());
     }
     lease.snapshot = Some(payload);
+    assert!(matches!(
+        book.assess_sets(&mut lease, &correction, anchor, || true),
+        Err(Error::Conflict)
+    ));
     let b = book.solve_sets(&mut lease, &correction, || true)?;
+    let revised =
+        book.assess_sets(&mut lease, &correction, anchor, || true)?;
+    assert_ne!(initial.membership, revised.membership);
+    assert!(matches!(
+        book.assess_sets(&mut lease, &first, anchor, || true),
+        Err(Error::Conflict)
+    ));
     assert_ne!(a.report.probabilities, b.report.probabilities);
     let mut book = Book::reopen(&lease, lease.history.clone())?;
     for (event, cut, expected) in [
@@ -327,6 +373,20 @@ fn retrospective_corrections_keep_the_original_snapshot() -> Test {
     }
     lease.snapshot = Some(SETS.into());
     assert_eq!(book.solve_sets(&mut lease, &first, || true)?, a);
+    let replay = book.assess_sets(&mut lease, &first, anchor, || true)?;
+    assert_eq!(replay.log_states, initial.log_states);
+    let mut divergent = first.clone();
+    divergent.budget.seed += 1;
+    assert!(matches!(
+        book.assess_sets(&mut lease, &divergent, anchor, || true),
+        Err(Error::Conflict)
+    ));
+    lease.expire_anchor = true;
+    assert!(matches!(
+        book.assess_sets(&mut lease, &first, anchor, || true),
+        Err(Error::Denied)
+    ));
+    assert!(!lease.anchor);
     assert_eq!(lease.history.len(), 2);
     let mut resurrect = first.clone();
     resurrect.header.operation = pin(Kind::Operation, "resurrect")?;
