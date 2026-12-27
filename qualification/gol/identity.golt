@@ -1,0 +1,8 @@
+module li.identity version "1.0.0";
+record ResolutionQuestion @label(Restricted) @requires(li.read) {
+    key: String;
+}
+record ProposalEnvelope @label(Restricted) @requires(li.read) {
+    digest: String;
+    exchange: String;
+}

@@ -1,0 +1,7 @@
+module li.archive version "1.0.0";
+record ProposalBlocks @label(Restricted) @requires(li.read) {
+    profile: String;
+    length: String;
+    digest: String;
+    references: String;
+}
