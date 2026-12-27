@@ -54,6 +54,11 @@ binding for four separately normalized joint distortions. It integrates
 parameter and order uncertainty on disjoint dictionary, labelled and
 prediction rosters. All nine calibration slopes fail the joint update.
 Keep all [F3 inputs and predictions](FittedCopyProtocol.md) confidential.
+[F4](ConditionalResults.md) separates conditional partition learning from
+unlabelled parameter updates. The private `general_token_partition_v1`
+binding integrates complete partition events over the fixed order design.
+All four updates fail the slope gate on all twelve panels. Keep labels,
+order inputs and cell results within the [authorized worker](ConditionalProtocol.md).
 [U1](LearningResults.md) learns a shared finite parameter from independent
 small training populations with uncertain membership. Reviews are optional
 measurements with known error rates. The private `general_learn_v1` binding
