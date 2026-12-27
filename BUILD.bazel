@@ -406,11 +406,13 @@ filegroup(
     ]),
 )
 
+_FITTED_CONTROLS = ["docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/fitted_*.jsonl"])
+
 [
     qualification_test(
         name = "general_" + name,
         args = ["general", name],
-        inputs = [":general_inputs"],
+        inputs = [":general_inputs"] + (_FITTED_CONTROLS if name == "conditional_tests" else []),
         runner = "build/qualify.sh",
         timeout = "long",
     )
@@ -594,7 +596,7 @@ qualification_test(
     qualification_test(
         name = "conditional_" + frame + "_" + dataset.replace("-", "_"),
         args = ["general", "conditional_panel", dataset, frame],
-        inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/literal_*.jsonl", "docs/general/supplements/token_*.jsonl", "docs/general/supplements/fitted_*.jsonl"]),
+        inputs = [":general_inputs"] + _FITTED_CONTROLS + glob(["docs/general/supplements/literal_*.jsonl", "docs/general/supplements/token_*.jsonl"]),
         runner = "build/qualify.sh",
         timeout = "eternal",
     )
