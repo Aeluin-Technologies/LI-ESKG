@@ -137,3 +137,103 @@ fn preflight_uses_decoded_keys_and_refuses_deep_inputs()
     assert_eq!(wire::encode(&vec![1, 2])?, "[1,2]");
     Ok(())
 }
+
+#[test]
+fn typed_fit_refuses_document_transfer_and_interruption()
+-> Result<(), ModelError> {
+    let mut projection: li_core::dependence::Projection = wire::decode(
+        r#"{
+        "classes":[0,1],
+        "states":[{"versions":[{"since":0,"fields":[{"Category":0}]}]},
+                  {"versions":[{"since":0,"fields":[{"Category":1}]}]}],
+        "scenarios":[{"weight":1.0,"prior":[0.25,0.75],"channel_scenario":{
+            "documents":[0.0],"sources":[{"bad":0.0,"stale":0.0,"error":[0.2],"absence":[0.1]}]}}],
+        "observations":{"schema":[{"kind":{"Category":{"mass":[0.5,0.5]}},
+            "mask":{"Mcar":{"absent":0.1}}}],
+            "rows":[{"document":0,"source":0,"time":1,"fields":[{"Category":0}]}]}
+    }"#,
+    )?;
+    let single = projection.compile()?;
+    assert!((single.integrated(&[0])?.exp() - 0.27).abs() < 1e-12);
+    let mut calls = 0;
+    assert!(
+        projection
+            .compile_checked(|| {
+                calls += 1;
+                calls < 3
+            })
+            .is_err()
+    );
+    let mut second = projection.scenarios[0].clone();
+    second.weight = 0.5;
+    second.channel_scenario.documents = vec![0.9];
+    projection.scenarios[0].weight = 0.5;
+    projection.scenarios.push(second);
+    let design = Training {
+        groups: vec![0],
+        responses: None,
+        features: Vec::new(),
+        betas: vec![vec![], vec![]],
+        penalty: 0.,
+    };
+    assert!(projection.compile().is_ok());
+    assert!(projection.fit_checked(&design, || true).is_err());
+    projection.scenarios[1].channel_scenario.documents = vec![0.0];
+    assert!(
+        (projection.fit_checked(&design, || true)?.weights[0] - 0.5).abs() <
+            1e-12
+    );
+    Ok(())
+}
+
+#[test]
+fn centering_preserves_differences_under_large_offsets()
+-> Result<(), ModelError> {
+    let mut scenario = Scenario {
+        weight: 1.,
+        prior: vec![0.3, 0.7],
+        log_mass: vec![vec![0., -1.], vec![-2., 0.]],
+    };
+    let original = Law::new(vec![0, 1], vec![scenario.clone()])?;
+    for row in &mut scenario.log_mass {
+        for x in row {
+            *x -= 900_000_000.;
+        }
+    }
+    let shifted = Law::new(vec![0, 1], vec![scenario])?;
+    for labels in [[0, 0], [1, 0]] {
+        assert_eq!(
+            original.centered_integrated(&labels)?,
+            shifted.centered_integrated(&labels)?
+        );
+    }
+    assert_eq!(shifted.total_offset(), -1_800_000_000.);
+    Ok(())
+}
+
+#[test]
+fn bounded_shapes_and_numeric_refusals() -> Result<(), ModelError> {
+    let good = example(1., 0.5, &[true]);
+    let mut bad = good.clone();
+    bad.log_mass = vec![vec![0., 0.]; 4097];
+    assert!(Law::new(vec![0, 1], vec![bad]).is_err());
+    assert!(Law::new(vec![0; 65], vec![good.clone()]).is_err());
+    let mut bad = good.clone();
+    bad.weight = 0.2;
+    assert!(Law::new(vec![0, 1], vec![bad; 5]).is_err());
+    let law = Law::new(vec![0, 1], vec![good])?;
+    let mut training = Training {
+        groups: vec![0],
+        responses: Some(vec![vec![0., 0.]]),
+        features: vec![vec![0, 1]],
+        betas: vec![vec![0.]],
+        penalty: 0.,
+    };
+    assert!(law.fit(&training).is_err());
+    training.responses = None;
+    training.betas = vec![vec![1024.]];
+    assert!(law.fit(&training).is_err());
+    let oversized = " ".repeat(wire::MAX_INPUT + 1);
+    assert!(wire::decode::<usize>(&oversized).is_err());
+    Ok(())
+}

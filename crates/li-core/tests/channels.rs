@@ -71,7 +71,7 @@ fn dependent_masks_under_distinct_sources_and_shared_document() -> Check {
         serde_json::from_value(json!({"schema":schema,"rows":rows}))?;
     let logs = data.compile(&states, &params)?;
     let mut totals = Vec::new();
-    for part in logs.chunks_exact(9) {
+    for part in logs.as_chunks::<9>().0 {
         let terms: Vec<_> = part.iter().flatten().map(|x| x.exp()).collect();
         assert!((terms.iter().sum::<f64>() - 1.).abs() < 1e-12);
         assert!((terms.iter().take(3).sum::<f64>() - 0.85).abs() < 1e-12);
