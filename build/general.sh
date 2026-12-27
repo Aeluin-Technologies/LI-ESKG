@@ -20,6 +20,9 @@ case "$1" in
     orbit)
         "$PYO3_PYTHON" -B -m unittest general.test_orbit
         exec "$PYO3_PYTHON" -B -m general.orbit ;;
+    pair_study)
+        "$PYO3_PYTHON" -B -m unittest general.test_pair_diagnostics
+        exec "$PYO3_PYTHON" -B -m general.pair_study ;;
     sample_risk_study)
         "$PYO3_PYTHON" -B -m unittest general.test_sample_risk_study
         exec "$PYO3_PYTHON" -B -m general.sample_risk_study ;;
