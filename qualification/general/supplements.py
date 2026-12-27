@@ -15,6 +15,7 @@ GROUP = "4479fbb72553fe80c0870c32607c638910b169a3"
 RECOVERY = "9c149e12b1d1880e13e5bf9d202d43fd3d1e34fb"
 EXTENSION = "4c80cb08f46d840a6c462b51dde37e467bd43065"
 ORBIT = "3b650d50a5e1fe76ee33da29a6b8227541d774d6"
+TOKEN = "45cc03b1a0b24dd79fd1b70f28bf92cfafadabe7"
 FOREST = "674d2dc5d76988ea5c1a1b3889d8e60c6dad8636"
 
 LEARNING = "ca955dc3e9d16ccc9a9c4828bb2aab7ebc4c7096"
@@ -47,6 +48,7 @@ def snapshot() -> dict:
                 EXTENSION,
                 ORBIT,
                 FOREST,
+                TOKEN,
                 LEARNING,
                 SUBSET,
                 EXHAUSTIVE,
@@ -72,6 +74,7 @@ def snapshot() -> dict:
         (SAMPLE_RISK, {"general_sample_risk_oracle", "general_sample_risk_study"}, 5),
         (EXHAUSTIVE, {"general_subset_exhaustive"}, 2),
         (LEARNING, {"general_learning_oracle", "general_learning"}, 4),
+        (TOKEN, {"general_token_oracle"} | {"token_" + name for name in PANELS}, 18),
         (FOREST, {"forest_" + name for name in PANELS}, 7),
     ):
         entry = manifest[commit[:7]]
@@ -374,6 +377,181 @@ def orbits(data: dict) -> None:
                     else ("excluded" if delta > 0 else "not_excluded")
                 )
                 require(x["point_criteria"][str(margin)][metric] == expected, name)
+
+
+def tokens(data: dict) -> None:
+    """Bind all six F2 reports to F1 and recompute each signed loss contrast."""
+    oracle = data["general_token_oracle"]
+    require(
+        oracle["protocol"] == "F2"
+        and oracle["support_checks"] == 24
+        and oracle["problems"] == 42
+        and oracle["forests"] == 832176
+        and oracle["partitions"] == 95292
+        and set(oracle["errors"])
+        == {
+            "normalization",
+            "rare_relative",
+            "density",
+            "log_root",
+            "order",
+            "evidence",
+            "tails",
+            "partition",
+        }
+        and 0
+        <= min(oracle["errors"].values())
+        <= max(oracle["errors"].values())
+        == oracle["max_error"]
+        < 1e-10
+        and oracle["min_control"] > 1e-5,
+        "F2 oracle",
+    )
+    arms = {"equality", "overlap", "joint"}
+    controls = {"prevalence", "splink"}
+    comparisons = {
+        "overlap_minus_equality": ("overlap", "equality", 1),
+        "joint_minus_overlap": ("joint", "overlap", 1),
+    }
+    for arm in arms:
+        for margin in (0, 2, 5):
+            suffix = f"_{margin}pct" if margin else ""
+            comparisons[arm + "_minus_splink" + suffix] = (
+                arm,
+                "splink",
+                1 + margin / 100,
+            )
+    ranges = dict.fromkeys(arms, 0)
+    pairs = positive = 0
+    for name in PANELS:
+        r = data["token_" + name]
+        f = data["forest_" + name]
+        p = r["per_arm"]
+        t, n = r["training"], r["roster"]
+        s = t + n
+        require(
+            r["protocol"] == "F2"
+            and all(
+                r[k] == f[k]
+                for k in (
+                    "dataset",
+                    "training",
+                    "roster",
+                    "units",
+                    "universe",
+                    "stream",
+                    "seed",
+                    "resamples",
+                    "selection",
+                )
+            )
+            and p["linked"] == f["complete_training_links"]
+            and 0 < p["unlinked"] <= math.comb(t, 2) - p["linked"]
+            and p["work"] == 16384 * s * s + 65536 * s + 65536 <= 17247043584
+            and p["bytes"] == 16384 * s + 16 * n * (n - 1) + 1048576 <= 22011904
+            and r["recurrence_terms"]
+            == 600 * sum(i * i for i in range(n))
+            <= 26764953600
+            and set(r["scores"]) == set(r["intervals"]) == arms | controls
+            and set(r["diagnostics"]) == arms
+            and set(r["points"]) == set(r["differences"]) == set(comparisons),
+            name,
+        )
+        for key, size in (("training", t), ("test", n)):
+            projection = r["projection"][key]
+            require(
+                len(projection) == 2
+                and all(
+                    0 <= x["absent"] <= size
+                    and 0 <= x["long_sequences"] <= size - x["absent"]
+                    and 0 <= x["long_tokens"] <= 5 * (size - x["absent"])
+                    for x in projection
+                ),
+                name,
+            )
+        frozen = f["scores"]["splink"]
+        pairs += frozen["n"]
+        positive += frozen["positive"]
+        scores = r["scores"]
+        for key, v in scores.items():
+            require(
+                v["n"] == frozen["n"] == sum(b[2] for b in v["bins"])
+                and v["positive"] == frozen["positive"]
+                and 0 <= v["brier"] <= 1
+                and 0 <= v["ece"] <= 1
+                and 0 <= v["average_precision"] <= 1
+                and math.isfinite(v["log_loss"])
+                and v["log_loss"] >= 0
+                and len(v["risk_coverage"]) == 7,
+                name,
+            )
+            if key in controls:
+                require(
+                    all(
+                        abs(v[k] - f["scores"][key][k]) < 1e-10
+                        for k in ("log_loss", "brier", "average_precision", "ece")
+                    ),
+                    name,
+                )
+            else:
+                d = r["diagnostics"][key]
+                require(
+                    d["orders"] == 100
+                    and math.isfinite(d["log_evidence"])
+                    and d["log_evidence"] <= 0
+                    and 0 <= d["over_tenth"] <= v["n"]
+                    and 0 <= d["mean_range"] <= d["max_range"] <= 1
+                    and 0.01 - 1e-10 <= d["max_weight"] <= 1 + 1e-10
+                    and 1 - 1e-10 <= d["effective_orders"] <= 100 + 1e-10
+                    and 1 - 1e-10 <= d["max_weight"] * d["effective_orders"],
+                    name,
+                )
+                ranges[key] += d["over_tenth"]
+        for key, interval in (r["differences"] | r["intervals"]).items():
+            for metric in ("brier", "log_loss"):
+                q = interval[metric]
+                lo, hi = q["interval"]
+                require(
+                    q["valid"] == 2000
+                    and math.isfinite(lo)
+                    and math.isfinite(hi)
+                    and lo <= hi,
+                    name,
+                )
+                if key in controls:
+                    ref = f["intervals"][key][metric]
+                    require(
+                        ref["valid"] == q["valid"]
+                        and all(
+                            abs(x - y) < 1e-10
+                            for x, y in zip(q["interval"], ref["interval"], strict=True)
+                        ),
+                        name,
+                    )
+                if key in comparisons:
+                    a, b, scale = comparisons[key]
+                    require(
+                        abs(
+                            r["points"][key][metric]
+                            - (scores[a][metric] - scale * scores[b][metric])
+                        )
+                        < 1e-10,
+                        name,
+                    )
+        joint = scores["joint"]
+        require(joint["slope"] > 1.10 and joint["ece"] <= 0.03, name)
+        for m in ("log_loss", "brier"):
+            require(
+                (r["differences"]["joint_minus_splink"][m]["interval"][1] < 0)
+                == (name in {"abt_buy", "amazon_google"})
+                and (joint[m] > 1.05 * frozen[m]) == (name in {"cora", "restaurant"}),
+                name,
+            )
+    require(
+        (pairs, positive) == (451717, 923)
+        and ranges == {"equality": 157, "overlap": 4704, "joint": 2448},
+        "F2 totals",
+    )
 
 
 def forests(data: dict) -> None:
@@ -741,6 +919,7 @@ if __name__ == "__main__":
     recovery(reports)
     orbits(reports)
     forests(reports)
+    tokens(reports)
     learning(reports)
     subset(reports)
     sample_risk(reports)
