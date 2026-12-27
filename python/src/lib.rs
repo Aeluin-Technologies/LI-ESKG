@@ -55,6 +55,10 @@ fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(truth::general_truth_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        truth::general_truth_reseat_v1,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(key::general_key_v1, module)?)?;
     module
         .add_function(wrap_pyfunction!(nested::general_nested_v1, module)?)?;

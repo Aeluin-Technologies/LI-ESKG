@@ -506,6 +506,9 @@ def partition_review(request: str) -> str:
 def general_truth_calibrate_v1(request: str) -> str:
     """Estimate private stage rates from verified counts in one comparable group."""
 
+def general_truth_reseat_v1(request: str) -> str:
+    """Resample all tables for private zero-discount trajectory comparisons."""
+
 def general_truth_v1(request: str) -> str:
     """Assess one private set history and its conditional partition uncertainty."""
 

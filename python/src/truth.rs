@@ -6,7 +6,7 @@ use li_core::partition::Selection;
 use li_core::population::{Budget, Report};
 use li_core::truth::Projection;
 use li_inference::population::general::truth::{
-    Anchor, LogTails, Plan, analyze,
+    Anchor, LogTails, Plan, analyze, analyze_reseating,
 };
 use pyo3::prelude::*;
 use pyo3::types::PyString;
@@ -108,7 +108,13 @@ fn reference(law: &Law) -> PyResult<Vec<Scenario>> {
         .collect()
 }
 
-fn run(data: Input) -> PyResult<String> {
+#[derive(Clone, Copy)]
+enum Route {
+    Automatic,
+    Reseating,
+}
+
+fn run(data: Input, route: Route) -> PyResult<String> {
     let plan = Plan {
         selection: data.selection,
         budget: data.budget,
@@ -121,12 +127,21 @@ fn run(data: Input) -> PyResult<String> {
         },
     };
     let polls = Cell::new(0u64);
-    let result = analyze(&data.projection, &plan, || {
+    let live = || {
         polls.set(polls.get() + 1);
         !polls.get().is_multiple_of(256) ||
             Python::attach(|py| py.check_signals().is_ok())
-    })
-    .map_err(value_error)?;
+    };
+    let (origin, result) = match route {
+        Route::Automatic => {
+            ("set_trajectory_v1", analyze(&data.projection, &plan, live))
+        },
+        Route::Reseating => (
+            "set_trajectory_reseat_v1",
+            analyze_reseating(&data.projection, &plan, live),
+        ),
+    };
+    let result = result.map_err(value_error)?;
     let v = result.posterior;
     let anchor = Field {
         log_states: v.log_states,
@@ -144,7 +159,7 @@ fn run(data: Input) -> PyResult<String> {
     report.work += result.diagnostic_work;
     report.bytes += result.diagnostic_bytes;
     encode(&Output {
-        origin: "set_trajectory_v1",
+        origin,
         publishable: false,
         abstain: true,
         known_at: data.projection.known_at,
@@ -168,13 +183,31 @@ pub(crate) fn general_truth_v1(
     py: Python<'_>,
     request: &Bound<'_, PyString>,
 ) -> PyResult<String> {
+    invoke(py, request, Route::Automatic)
+}
+
+/// Compare private posterior draws after integrating out the partition
+/// during the history sweep. No receipt or publication is possible.
+#[pyfunction]
+pub(crate) fn general_truth_reseat_v1(
+    py: Python<'_>,
+    request: &Bound<'_, PyString>,
+) -> PyResult<String> {
+    invoke(py, request, Route::Reseating)
+}
+
+fn invoke(
+    py: Python<'_>,
+    request: &Bound<'_, PyString>,
+    route: Route,
+) -> PyResult<String> {
     py.check_signals()?;
     let raw = text(request)?;
     if !raw.trim_start().starts_with('{') {
         return Err(value_error(INVALID));
     }
     let input = decode(raw)?;
-    let result = py.detach(move || run(input))?;
+    let result = py.detach(move || run(input, route))?;
     py.check_signals()?;
     Ok(result)
 }
