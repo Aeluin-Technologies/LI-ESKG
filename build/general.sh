@@ -15,7 +15,7 @@ case "$1" in
         "$PYO3_PYTHON" -B -m unittest general.test_collision
         exec "$PYO3_PYTHON" -B -m general.collision ;;
     transfer_oracle) exec "$PYO3_PYTHON" -B -m general.transfer_oracle ;;
-    transfer_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_transfer ;;
+    transfer_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_transfer general.test_transfer_panel ;;
     continuous_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_continuous general.test_continuous_recovery ;;
     continuous_recovery) exec "$PYO3_PYTHON" -B -m general.continuous_recovery ;;
     continuous_oracle) exec "$PYO3_PYTHON" -B -m general.continuous_oracle ;;
@@ -89,6 +89,6 @@ case "$1" in
     design)
         "$PYO3_PYTHON" -B -m unittest general.test_design
         exec "$PYO3_PYTHON" -B -m general.design "${@:2}" ;;
-    methods|synthetic|scale|public|magellan|literal|group|forest_panel|pair_panel|token_panel|fitted_panel|conditional_panel|key_panel|nested_panel|resolution_panel) exec "$PYO3_PYTHON" -B -m "general.$1" "${@:2}" ;;
+    methods|synthetic|scale|public|magellan|literal|group|forest_panel|pair_panel|token_panel|fitted_panel|conditional_panel|key_panel|nested_panel|resolution_panel|transfer_panel) exec "$PYO3_PYTHON" -B -m "general.$1" "${@:2}" ;;
     *) exit 2 ;;
 esac

@@ -67,6 +67,12 @@ def reconstruct(dataset, kind, old):
             if kind == "additional"
             else fitted_frames.third(full, train, test, other)
         )
+    stream = 100 * (1 + FRAMES.index(kind)) + list(DOMAINS).index(dataset)
+    return prepare(train, a, t, test, stream, old)
+
+
+def prepare(train, a, t, test, stream, old=None):
+    """Apply the common evaluation frame and fit controls on the original train set."""
     queries = test.pairs()
     if queries != [
         (i, j)
@@ -86,11 +92,12 @@ def reconstruct(dataset, kind, old):
             "labelled": _counts(t),
             "test": _counts(test),
         },
-        "stream": 100 * (1 + FRAMES.index(kind)) + list(DOMAINS).index(dataset),
+        "stream": stream,
         "resamples": evaluation.BOOT,
     }
-    for k, v in metadata.items():
-        compare(old[k], v)
+    if old is not None:
+        for k, v in metadata.items():
+            compare(old[k], v)
     base = (len(train.annotation) + 1) / (len(train.pairs()) + 2)
     controls = {
         "prevalence": (np.full(len(queries), base), np.full(len(queries), 1 - base)),

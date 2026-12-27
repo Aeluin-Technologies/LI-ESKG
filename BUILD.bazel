@@ -676,6 +676,19 @@ qualification_test(
     for frame in (["original", "additional", "third"] if dataset in ["abt-buy", "amazon-google", "dblp-acm"] else ["original"])
 ]
 
+[
+    qualification_test(
+        name = "transfer_" + frame + "_" + dataset.replace("-", "_"),
+        args = ["general", "transfer_panel", dataset, frame],
+        exec_properties = _REFERENCE_GUEST,
+        inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/key_*.jsonl", "docs/general/supplements/literal_*.jsonl", "docs/general/supplements/conditional_*.jsonl", "docs/general/supplements/nested_*.jsonl", "docs/general/supplements/resolution_*.jsonl"]),
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
+    for frame in (["original", "additional", "third", "fourth"] if dataset in ["abt-buy", "amazon-google", "dblp-acm"] else ["original"])
+]
+
 qualification_test(
     name = "general_collision",
     args = ["general", "collision"],
