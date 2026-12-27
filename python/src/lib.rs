@@ -9,6 +9,7 @@ mod h3_provider;
 mod identity;
 mod independent;
 mod inference;
+mod key;
 mod latent;
 mod learning;
 mod model;
@@ -46,6 +47,7 @@ use workspace::PyHotWorkspace;
 fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(dependence::general_fit, module)?)?;
     module.add_function(wrap_pyfunction!(general::general_infer, module)?)?;
+    module.add_function(wrap_pyfunction!(key::general_key_v1, module)?)?;
     module.add_function(wrap_pyfunction!(
         independent::general_independent_v1,
         module

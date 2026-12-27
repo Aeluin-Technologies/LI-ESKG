@@ -416,7 +416,7 @@ _FITTED_CONTROLS = ["docs/general/supplements/manifest.json"] + glob(["docs/gene
         runner = "build/qualify.sh",
         timeout = "long",
     )
-    for name in ["oracle", "methods", "collision_tests", "independent_tests", "independent_oracle", "literal_tests", "forest_tests", "token_wire", "token_tests", "conditional_oracle", "conditional_tests", "conditional_wire", "fitted_tests", "fitted_oracle", "pair_tests", "pair_oracle", "token_oracle", "learning_oracle", "learning", "sample_risk_oracle", "sample_risk_tests", "subset_oracle", "subset_tests", "subset_exhaustive", "recovery_tests", "recovery", "recovery_extension"]
+    for name in ["oracle", "methods", "collision_tests", "key_tests", "independent_tests", "independent_oracle", "literal_tests", "forest_tests", "token_wire", "token_tests", "conditional_oracle", "conditional_tests", "conditional_wire", "fitted_tests", "fitted_oracle", "pair_tests", "pair_oracle", "token_oracle", "learning_oracle", "learning", "sample_risk_oracle", "sample_risk_tests", "subset_oracle", "subset_tests", "subset_exhaustive", "recovery_tests", "recovery", "recovery_extension"]
 ]
 
 qualification_test(
