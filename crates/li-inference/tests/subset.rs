@@ -222,3 +222,61 @@ fn only_complete_canonical_draws_and_unique_pairs() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn typed_underflow_is_not_a_schema_failure() -> Test {
+    // Same 16-field schema, two opposing reports and eleven missing rows
+    // as X3's rare(13,16). Change only the source corruption rate.
+    let repeat = |value: &str| [value; 16].join(",");
+    let record = |fields: &str| {
+        format!(r#"{{"source":0,"document":0,"time":0,"fields":[{fields}]}}"#)
+    };
+    let zero = repeat(r#"{"Category":0}"#);
+    let one = repeat(r#"{"Category":1}"#);
+    let missing = record(&repeat("null"));
+    let rows = std::iter::once(record(&zero))
+        .chain(std::iter::once(record(&one)))
+        .chain(std::iter::repeat_n(missing, 11))
+        .collect::<Vec<_>>()
+        .join(",");
+    let schema = repeat(
+        r#"{"kind":{"Category":{"mass":[1e-12,1e-12,0.999999999998]}},"mask":{"Mcar":{"absent":0.1}}}"#,
+    );
+    for (rate, representable) in [("1e-6", true), ("1e-12", false)] {
+        let text=r#"{
+          "classes":[0,1],"states":[{"versions":[{"since":0,"fields":[ZERO]}]},{"versions":[{"since":0,"fields":[ONE]}]}],
+          "observations":{"schema":[SCHEMA],"rows":[ROWS]},
+          "scenarios":[{"prior":[0.5,0.5],"weight":1.0,"channel_scenario":{"documents":[0.0],
+              "sources":[{"bad":0.0,"stale":0.0,"error":[RATES],"absence":[ABSENCE]}]}}]
+        }"#.replace("ZERO",&zero).replace("ONE",&one).replace("SCHEMA",&schema)
+           .replace("ROWS",&rows).replace("RATES",&repeat(rate)).replace("ABSENCE",&repeat("0.1"));
+        let projection: Projection = wire::decode(&text)?;
+        assert_eq!(projection.compile()?.size(), 13);
+        let p = Observation {
+            projection: &projection,
+            selection: Selection {
+                profile: Profile::CustomPartitionModel,
+                prior: Prior::EwensPitman {
+                    theta_ppm: 1_000_000,
+                    discount_ppm: 0,
+                },
+            },
+            draws: &[(0..13).collect()],
+            queries: &[(0, 1)],
+            work: 1_000_000_000_000,
+            bytes: 536870912,
+        };
+        let result = integrate(&p, || true);
+        if representable {
+            let value = result?.tails.first().ok_or("short series")?.0;
+            let hit = (1. - 1e-6_f64 + 1e-18).powi(16);
+            let miss = 1e-18_f64.powi(16);
+            let a = 23. * hit * miss;
+            let b = 133. * ((hit + miss) * 0.5).powi(2);
+            assert!((value / (a / (a + b)) - 1.).abs() < 1e-10);
+        } else {
+            assert_eq!(result, Err(SolveError::Numeric));
+        }
+    }
+    Ok(())
+}
