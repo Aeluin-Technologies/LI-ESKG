@@ -25,6 +25,28 @@ def components(population: Population) -> list[int]:
     return [mapping.setdefault(find(i), len(mapping)) for i in range(len(parent))]
 
 
+class InsufficientFrame(ValueError):
+    """No comparable observations remain after disjoint separation."""
+
+
+class UnverifiedGroups(ValueError):
+    """Pair labels cannot establish the partition required by supervised fitting."""
+
+
+def closed_groups(p: Population) -> list[int]:
+    """Admit a bounded complete partition or a closed cross-file reference.
+
+    The latter is conditional on treating the published components as entities,
+    including an assumption of no additional within-file links.
+    """
+    if p.universe == "listed_pairs":
+        raise UnverifiedGroups("no verified entities")
+    unit = components(p)
+    if any((unit[i] == unit[j]) != ((i, j) in p.annotation) for i, j in p.pairs()):
+        raise UnverifiedGroups("inconsistent closure")
+    return unit
+
+
 def _take(p, rows, key, listed=None):
     rows = sorted(rows)
     random.Random(key).shuffle(rows)
@@ -74,6 +96,8 @@ def split_by_component(
             allowed = {unit[i] for edge in edges for i in edge} - exclude
             keep = bounded(allowed)
             valid = frozenset((i, j) for i, j in edges if i in keep and j in keep)
+            if not valid:
+                raise InsufficientFrame("no disjoint listed pairs")
             return _take(p, {i for edge in valid for i in edge}, seed, valid)
 
         return select(train, excluded, key + 1), select(test, set(), key + 2)

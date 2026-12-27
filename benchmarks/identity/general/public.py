@@ -19,7 +19,13 @@ from scipy.special import expit
 from . import evaluation
 from .projection import fit
 from .sources import DATA, Population, Row
-from .splits import components, split_by_component
+from .splits import (
+    InsufficientFrame,
+    UnverifiedGroups,
+    closed_groups,
+    components,
+    split_by_component,
+)
 
 REFUSALS = (
     ArithmeticError,
@@ -228,6 +234,27 @@ def _sample(train, test, queries, name):
     }
 
 
+def panel_checks(resolved, units, positives, negatives, scores, intervals, details):
+    """Keep design, calibration and precision as separate necessary conditions."""
+    v2 = scores.get("v2", {})
+    controls = {"v1", "v2", "prevalence", "splink"}
+    diagnostics = [details.get(k, {}).get("diagnostics", {}) for k in ("v1", "v2")]
+    return {
+        "design": resolved and min(units, positives, negatives) >= 30,
+        "controls": controls <= scores.keys(),
+        "calibration": v2.get("slope") is not None
+        and 0.9 <= v2["slope"] <= 1.1
+        and v2["ece"] <= 0.03,
+        "bootstrap": all(
+            intervals.get(k, {}).get(metric, {}).get("interval") is not None
+            for k in controls
+            for metric in ("brier", "log_loss")
+        ),
+        "monitored_passed": all(d.get("status") == "passed" for d in diagnostics),
+        "all_queries_monitored": all(d.get("unmonitored") == 0 for d in diagnostics),
+    }
+
+
 def compare(train: Population, test: Population, stream: int = 0):
     """Compare frozen systems on an identical held-out pair frame."""
     queries = test.pairs()
@@ -243,29 +270,31 @@ def compare(train: Population, test: Population, stream: int = 0):
                 predictions[name] = structured(train, test.records, queries, base)
             else:
                 predictions[name], details[name] = _sample(train, test, queries, name)
-        except REFUSALS as error:
-            details[name] = {"status": "unavailable", "error": type(error).__name__}
-    unit = components(test)
+        except UnverifiedGroups:
+            details[name] = {
+                "status": "indeterminate",
+                "reason": "unverified_training_groups",
+            }
+        except InsufficientFrame:
+            details[name] = {
+                "status": "indeterminate",
+                "reason": "insufficient_training_groups",
+            }
+    try:
+        unit = closed_groups(test)
+        resolved = True
+    except UnverifiedGroups:
+        unit = components(test)
+        resolved = False
     scores = {name: evaluation.scores(y, p, q) for name, (p, q) in predictions.items()}
-    draws = evaluation.bootstrap(unit, queries, y, predictions, stream=stream)
+    draws = (
+        evaluation.bootstrap(unit, queries, y, predictions, stream=stream)
+        if resolved
+        else {}
+    )
     intervals = evaluation.intervals(draws)
-    calibrated = scores.get("v2", {})
-    eligible = (
-        test.universe != "listed_pairs"
-        and len(set(unit)) >= 30
-        and min(sum(y), len(y) - sum(y)) >= 30
-        and len(scores) == 4
-        and calibrated.get("slope") is not None
-        and 0.9 <= calibrated["slope"] <= 1.1
-        and calibrated["ece"] <= 0.03
-        and all(
-            x["interval"] is not None for t in intervals.values() for x in t.values()
-        )
-        and all(
-            details[k].get("diagnostics", {}).get("status") == "passed"
-            and details[k]["diagnostics"]["unmonitored"] == 0
-            for k in ("v1", "v2")
-        )
+    checks = panel_checks(
+        resolved, len(set(unit)), sum(y), len(y) - sum(y), scores, intervals, details
     )
     return {
         "training": len(train.records),
@@ -273,11 +302,15 @@ def compare(train: Population, test: Population, stream: int = 0):
         "units": len(set(unit)),
         "universe": test.universe,
         "pair_count": len(y),
-        "resampling": "observed positive components, conditional on fixed fitted models and source effects",
+        "resampling": "published entities, conditional on complete components, fixed fits and sources"
+        if resolved
+        else "withheld, unverified entities",
+        "checks": checks,
+        "abstain": True,
         "risk_bound_95": evaluation.risk_bound(0, 0, independent=False),
         "independent_risk_validations": 0,
         "publication": False,
-        "eligible": eligible,
+        "eligible": all(checks.values()),
         "scores": scores,
         "intervals": intervals,
         "details": details,
@@ -416,8 +449,11 @@ def run(dataset: str, retrieval_only: bool = False):
         block_outputs=usage.ru_oublock,
     )
     if task == "dblp-scholar":
-        result["cost_passed"] = (
+        result["observed_cost_passed"] = (
             result["wall_seconds"] < 3600 and usage.ru_maxrss < 32 * 1024**2
+        )
+        result["cost_passed"] = (
+            result["observed_cost_passed"] and result["worker"]["verified"]
         )
     if retrieval_only:
         result["usage"] = result["retrieval_usage"]
@@ -431,8 +467,12 @@ def run(dataset: str, retrieval_only: bool = False):
             result["posterior"]["scope_warning"] = (
                 "reference is not transitively complete"
             )
-    except REFUSALS as error:
-        result["posterior"] = {"status": "unavailable", "error": type(error).__name__}
+    except InsufficientFrame:
+        result["posterior"] = {
+            "status": "indeterminate",
+            "reason": "insufficient_disjoint_pairs",
+            "eligible": False,
+        }
         draws = {}
     result["usage"] = measure()
     result["complete_seconds"] = perf_counter() - start
@@ -449,6 +489,7 @@ def main():
     domains = {}
     tasks = list(DOMAINS) if args.dataset == "all" else [args.dataset]
     complete = True
+    unavailable = False
     for dataset in tasks:
         try:
             result, draws = run(dataset, args.retrieval_only)
@@ -458,6 +499,7 @@ def main():
                 complete = False
             print(json.dumps(result, allow_nan=False), flush=True)
         except REFUSALS as error:
+            unavailable = True
             complete = False
             print(
                 json.dumps(
@@ -475,13 +517,19 @@ def main():
             json.dumps(
                 {
                     "noninferiority": evaluation.noninferiority(
-                        domains if complete else {}
+                        domains
+                        if complete
+                        and all(len(tasks) == 1 for tasks in domains.values())
+                        else {}
                     ),
                     "publication": False,
                 },
                 allow_nan=False,
             )
         )
+
+    if unavailable:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

@@ -185,3 +185,66 @@ class Mannheim(unittest.TestCase):
             self.assertRaises(ValueError),
         ):
             load_public("mannheim-dblp-scholar")
+
+
+class ScientificScope(unittest.TestCase):
+    def test_partial_and_nonclosed_groups_are_rejected(self):
+        from general.projection import fit
+        from general.sources import Population, Row
+        from general.splits import UnverifiedGroups
+
+        rows = tuple(Row(i, i % 2, ("item", "vendor")) for i in range(4))
+        edges = frozenset({(0, 1), (1, 2), (2, 3)})
+        for data in (
+            Population(rows, edges, "cross_source", "test"),
+            Population(rows, frozenset(), "listed_pairs", "test", (edges,)),
+        ):
+            with self.assertRaises(UnverifiedGroups):
+                fit(data, rows)
+
+    def test_design_and_diagnostics_are_independent(self):
+        from general.public import panel_checks
+
+        scores = {
+            k: {"slope": 1, "ece": 0.01} for k in ("v1", "v2", "splink", "prevalence")
+        }
+        intervals = {
+            k: {m: {"interval": [0, 1]} for m in ("log_loss", "brier")} for k in scores
+        }
+        for status, unmonitored, diagnostic, coverage in [
+            ("passed", 28, True, False),
+            ("indeterminate", 0, False, True),
+            ("passed", 0, True, True),
+        ]:
+            details = {
+                k: {"diagnostics": {"status": status, "unmonitored": unmonitored}}
+                for k in ("v1", "v2")
+            }
+            checks = panel_checks(True, 30, 30, 30, scores, intervals, details)
+            self.assertTrue(checks["design"])
+            self.assertEqual(checks["monitored_passed"], diagnostic)
+            self.assertEqual(checks["all_queries_monitored"], coverage)
+            self.assertEqual(all(checks.values()), diagnostic and coverage)
+            self.assertFalse(
+                panel_checks(False, 30, 30, 30, scores, intervals, details)["design"]
+            )
+            self.assertFalse(
+                panel_checks(True, 30, 29, 30, scores, intervals, details)["design"]
+            )
+
+    def test_empty_official_fold_is_reported(self):
+        from general.sources import Population, Row
+        from general.splits import InsufficientFrame, split_by_component
+
+        rows = tuple(Row(i, i % 2, ("item", "vendor")) for i in range(4))
+        edges = frozenset({(0, 1), (1, 2)})
+        with self.assertRaises(InsufficientFrame):
+            split_by_component(
+                Population(
+                    rows,
+                    edges,
+                    "listed_pairs",
+                    "test",
+                    (frozenset({(0, 1)}), frozenset(), frozenset({(1, 2)})),
+                )
+            )

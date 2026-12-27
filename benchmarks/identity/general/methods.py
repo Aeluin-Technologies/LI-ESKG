@@ -106,6 +106,7 @@ def compare(req: dict) -> dict:
                 not v["valid"] for v in monitors.get("metrics", {}).values()
             ),
             "traces": len(monitors.get("metrics", {})),
+            "diagnostics": monitors.get("metrics", {}),
             "transitions": {
                 k: run[k]
                 for k in (

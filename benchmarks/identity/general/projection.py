@@ -8,7 +8,7 @@ from collections import Counter
 from statistics import median_low
 
 from .sources import Population, Row
-from .splits import components
+from .splits import InsufficientFrame, closed_groups
 
 
 def _feature(row: Row, field: int):
@@ -135,7 +135,7 @@ def fit(train: Population, observed: tuple[Row, ...]) -> tuple[dict, dict]:
     """Fit global scenario weights and state priors on groups disjoint from support."""
     import licorne
 
-    unit = components(train)
+    unit = closed_groups(train)
     representative = {}
     for i, k in enumerate(unit):
         representative.setdefault(k, train.records[i])
@@ -143,7 +143,7 @@ def fit(train: Population, observed: tuple[Row, ...]) -> tuple[dict, dict]:
     smoothing = tuple(v for k, v in representative.items() if k % 4 == 2)
     fitting = tuple(r for k, r in zip(unit, train.records, strict=True) if k % 2)
     if not fitting:
-        raise ValueError("insufficient groups")
+        raise InsufficientFrame("insufficient groups")
     prior, _ = design(support, fitting, smoothing)
     target, audit = design(support, observed, smoothing)
     states = [s["versions"][0]["fields"] for s in prior["states"]]
