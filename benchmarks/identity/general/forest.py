@@ -125,7 +125,7 @@ def _ratios(model: Model, rows: Roster, k: int) -> tuple[float, np.ndarray]:
     present = np.array([v is not None for v in values])
     either_missing = ~(present[:, None] & present[None, :])
     a = model.strength[k]
-    size = a + np.cumsum(present) - present
+    size = a + (np.cumsum(present) - present)
     h = np.ones((len(rows), len(rows), 3))
     for j, d in enumerate(DEPTHS[1:], 1):
         ids: dict[str, int] = {}
