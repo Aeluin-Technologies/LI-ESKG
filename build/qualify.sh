@@ -39,6 +39,9 @@ export UV_SYSTEM_CERTS=true
 if [[ "$1" == magellan_catalogue ]]; then
     exec uv run --no-project --python 3.13 python -B benchmarks/identity/general/magellan.py
 fi
+if [[ "$1" == general ]]; then
+    exec bash build/general.sh "$@"
+fi
 if [[ "$1" == general_sources ]]; then
     exec uv run --no-project --python 3.13 python -B benchmarks/identity/general/sources.py
 fi

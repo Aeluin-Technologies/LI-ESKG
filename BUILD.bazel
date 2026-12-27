@@ -405,3 +405,33 @@ qualification_test(
     tags = ["manual"],
     timeout = "long",
 )
+
+filegroup(
+    name = "general_inputs",
+    srcs = [":workspace", "build/general.sh"] + glob([
+        "providers/splink/src/**/*.py",
+        "providers/splink/integration/**/*.py",
+    ]),
+)
+
+[
+    qualification_test(
+        name = "general_" + name,
+        args = ["general", name],
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for name in ["oracle", "methods"]
+]
+
+[
+    qualification_test(
+        name = "simulation_" + str(index),
+        args = ["general", "synthetic", str(index)],
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for index in range(1, 17)
+]
