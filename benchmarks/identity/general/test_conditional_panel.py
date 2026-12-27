@@ -1,7 +1,7 @@
 """Private F4 controls and paired factorial design."""
 
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -9,6 +9,7 @@ from . import conditional_panel as p
 from . import fitted_copy, forest, token_copy
 from . import fitted_panel as f3
 from .splits import InsufficientFrame, closed_groups
+from .test_fitted_copy import sample
 from .test_fitted_grid import groups
 
 
@@ -50,6 +51,37 @@ class PanelTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 p.compare({"a": [1, 3.0]}, changed)
+
+    def test_refusal_still_checks_controls(self):
+        frame = Mock(labelled=groups(6), test=groups(8))
+        with (
+            patch.object(f3, "prepare", return_value=frame),
+            patch.object(p, "forecast", return_value=None),
+            patch.object(
+                f3, "controls", return_value={"refusal": "numerical"}
+            ) as check,
+            self.assertRaisesRegex(ValueError, "unavailable F3 controls"),
+        ):
+            p.run("sn", "original")
+        check.assert_called_once_with(frame, False)
+
+    def test_feature_update_is_separate_from_conditional_prediction(self):
+        x = sample()
+        orders = forest.orders(4)[:3]
+        labels = x["groups"]
+        train = p.c.native(x, labels, orders)
+
+        def predict(y):
+            study = fitted_copy.compute(x, labels, y, [(0, 1), (2, 3)], orders, orders)
+            return p.c.predict(study, train, p.c.Audit())[0]
+
+        observed = predict(x)
+        missing = predict(x | {"rows": [[None, None]] * 4})
+        for arm in ("CC", "JC"):
+            np.testing.assert_array_equal(observed[arm].weights, missing[arm].weights)
+            self.assertFalse(np.allclose(observed[arm].tails, missing[arm].tails))
+        for arm in ("CJ", "JJ"):
+            self.assertFalse(np.allclose(observed[arm].weights, missing[arm].weights))
 
     def test_frozen_predictions_and_controls(self):
         a, t, u = groups(10), groups(6), groups(8)
