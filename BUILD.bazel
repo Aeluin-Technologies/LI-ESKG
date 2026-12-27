@@ -651,7 +651,20 @@ qualification_test(
         runner = "build/qualify.sh",
         timeout = "long",
     )
-    for name in ["continuous_tests", "continuous_oracle", "continuous_recovery", "transfer_tests", "transfer_oracle", "truth_methods_tests", "truth_tests", "truth_oracle", "truth_comparison", "truth_comparison_tests", "truth_scale_tests", "truth_calibration_tests", "truth_recovery", "truth_transfer", "truth_recovery_tests", "truth_transfer_tests"]
+    for name in ["continuous_tests", "continuous_oracle", "continuous_recovery", "transfer_tests", "transfer_oracle", "truth_methods_tests", "truth_tests", "truth_oracle", "truth_comparison", "truth_comparison_tests", "truth_scale_tests", "truth_calibration_tests", "truth_recovery", "truth_transfer", "truth_recovery_tests", "truth_transfer_tests", "truth_ceiling_tests", "truth_overlap_tests", "truth_population_tests"]
+]
+
+[
+    qualification_test(
+        name = "truth_population_" + str(n) + "_" + arm,
+        args = ["general", "truth_population", str(n), arm],
+        exec_properties = _REFERENCE_GUEST,
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for n in [504, 864, 4096]
+    for arm in ["mep", "dp"]
 ]
 
 [
