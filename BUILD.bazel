@@ -642,6 +642,18 @@ qualification_test(
     for frame in (["original", "additional", "third"] if dataset in ["abt-buy", "amazon-google", "dblp-acm"] else ["original"])
 ]
 
+[
+    qualification_test(
+        name = "general_" + name,
+        args = ["general", name],
+        exec_properties = _REFERENCE_GUEST,
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for name in ["continuous_tests", "continuous_oracle"]
+]
+
 qualification_test(
     name = "general_resolution_recovery",
     args = ["general", "resolution_recovery"],
