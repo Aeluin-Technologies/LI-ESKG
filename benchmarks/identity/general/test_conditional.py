@@ -28,8 +28,12 @@ class ConditionalTests(unittest.TestCase):
         self.assertEqual(latest, fitted_frames.third(full, train, test, old))
         with self.assertRaises(ValueError):
             fitted_frames.third(full, train, test, train)
+        small = groups(544)
+        with self.assertRaisesRegex(ValueError, "changed frozen input"):
+            fitted_frames.third(small, train, test, old)
+        exhausted = fitted_frames.additional(small, train, test)
         with self.assertRaises(InsufficientFrame):
-            fitted_frames.third(groups(544), train, test, old)
+            fitted_frames.third(small, train, test, exhausted)
 
     def test_rare_and_dominant(self):
         for partition_minor in (True, False):
