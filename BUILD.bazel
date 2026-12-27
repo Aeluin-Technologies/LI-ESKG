@@ -435,3 +435,15 @@ filegroup(
     )
     for index in range(1, 17)
 ]
+
+qualification_test(
+    name = "general_large",
+    args = ["general", "scale"],
+    inputs = [":general_inputs"],
+    runner = "build/qualify.sh",
+    exec_properties = {
+        "EstimatedCPU": "8",
+        "EstimatedMemory": "32GiB",
+    },
+    timeout = "eternal",
+)

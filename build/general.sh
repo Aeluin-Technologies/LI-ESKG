@@ -14,6 +14,6 @@ case "$1" in
     oracle)
         "$PYO3_PYTHON" -B -m unittest general.test_posterior general.test_channels general.test_synthetic
         exec "$PYO3_PYTHON" -B -m general.oracle ;;
-    methods|synthetic) exec "$PYO3_PYTHON" -B -m "general.$1" "${@:2}" ;;
+    methods|synthetic|scale) exec "$PYO3_PYTHON" -B -m "general.$1" "${@:2}" ;;
     *) exit 2 ;;
 esac
