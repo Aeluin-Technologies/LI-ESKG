@@ -152,6 +152,16 @@ pub fn compare(
     {
         return Err(Invalid);
     }
+    if exact {
+        let baseline = at(scores, 0)? - at(masses, 0)?.ln();
+        if scores.iter().zip(masses).any(|(&score, &mass)| {
+            (score - mass.ln() - baseline).abs() > 1e-10
+        }) {
+            return Err(Invalid);
+        }
+    } else if masses.iter().any(|&m| (m - 1. / d as f64).abs() > 1e-14) {
+        return Err(Invalid);
+    }
     if d * n > 4_000_000 {
         return Err(SolveError::Budget);
     }
@@ -177,7 +187,15 @@ pub fn compare(
             *frequencies.entry(w).or_insert(0.) += mass
         }
     }
-    map.risk = frequencies.values().map(|p| 1. - p).fold(0., f64::max);
+    let (&worst, _) = frequencies
+        .iter()
+        .min_by(|a, b| f64::total_cmp(a.1, b.1))
+        .ok_or(Invalid)?;
+    map.risk = worlds
+        .iter()
+        .zip(masses)
+        .filter_map(|(w, &mass)| (w != worst).then_some(mass))
+        .sum();
     let actions = if exact {
         candidates
     } else {

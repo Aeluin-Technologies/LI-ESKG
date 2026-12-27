@@ -84,7 +84,30 @@ fn scenario(law: &Law, labels: &[usize], rng: &mut Stream) -> Fallible<usize> {
                 law.centered_world(t, labels).map_err(|_| Numeric)?,
         );
     }
-    Ok(Categorical::scale(&mut logs)?.draw(&logs, rng))
+    draw_log(logs.into_iter(), rng)
+}
+
+// Exponential race in log space. No near-zero latent coefficient is
+// rounded to zero before a fresh observation can change its odds.
+// Use 52-bit open-interval midpoint uniforms for finite scores.
+fn draw_log(
+    logs: impl Iterator<Item = f64>,
+    rng: &mut Stream,
+) -> Fallible<usize> {
+    let mut best = None;
+    let mut high = f64::NEG_INFINITY;
+    for (i, log) in logs.enumerate() {
+        let u = ((rng.uniform() / f64::EPSILON).floor() + 0.5) * f64::EPSILON;
+        let value = log - (-u.ln()).ln();
+        if !value.is_finite() {
+            return Err(Numeric);
+        }
+        if value > high {
+            best = Some(i);
+            high = value;
+        }
+    }
+    best.ok_or(Invalid)
 }
 
 // Normalize only inside each log sum. Never materialize trajectory
@@ -98,15 +121,31 @@ fn lse(values: impl Iterator<Item = f64> + Clone) -> Fallible<f64> {
 struct Block {
     size: usize,
     logs: Vec<f64>,
+    error: Vec<f64>,
     retained: usize,
     normalizer: f64,
 }
 
 impl Block {
     fn change(&mut self, row: &[f64], sign: f64) {
-        for (x, y) in self.logs.iter_mut().zip(row) {
-            *x += sign * y
+        // Neumaier compensation keeps the residual when an extreme
+        // emission is later removed from a still occupied block.
+        for ((x, correction), y) in
+            self.logs.iter_mut().zip(&mut self.error).zip(row)
+        {
+            let term = sign * y;
+            let next = *x + term;
+            *correction += if x.abs() >= term.abs() {
+                (*x - next) + term
+            } else {
+                (term - next) + *x
+            };
+            *x = next;
         }
+    }
+
+    fn values(&self) -> impl Iterator<Item = f64> + Clone + '_ {
+        self.logs.iter().zip(&self.error).map(|(x, e)| x + e)
     }
 
     fn refresh(
@@ -119,8 +158,7 @@ impl Block {
         self.retained = if classes.is_empty() {
             0
         } else {
-            let mut mass = self.logs.clone();
-            let h = Categorical::scale(&mut mass)?.draw(&mass, rng);
+            let h = draw_log(self.values(), rng)?;
             at(classes, h)?
         };
         self.update(classes)
@@ -128,19 +166,18 @@ impl Block {
 
     fn update(&mut self, classes: &[usize]) -> Fallible<()> {
         self.normalizer = if classes.is_empty() {
-            lse(self.logs.iter().copied())?
+            lse(self.values())?
         } else {
             lse(self
-                .logs
-                .iter()
+                .values()
                 .zip(classes)
-                .filter_map(|(&x, &c)| (c == self.retained).then_some(x)))?
+                .filter_map(|(x, &c)| (c == self.retained).then_some(x)))?
         };
         Ok(())
     }
 
     fn predict(&self, row: &[f64], classes: &[usize]) -> Fallible<f64> {
-        let values = self.logs.iter().zip(row).map(|(x, y)| x + y);
+        let values = self.values().zip(row).map(|(x, y)| x + y);
         let joint = if classes.is_empty() {
             lse(values)?
         } else {
@@ -186,6 +223,7 @@ impl<'a> Workspace<'a> {
                 .map(|_| Block {
                     size: 0,
                     logs: vec![0.; law.states()],
+                    error: vec![0.; law.states()],
                     normalizer: 0.,
                     retained: 0,
                 })
@@ -209,6 +247,7 @@ impl<'a> Workspace<'a> {
         for b in &mut self.blocks {
             b.size = 0;
             b.logs.copy_from_slice(prior);
+            b.error.fill(0.);
         }
         for (i, (row, &label)) in
             self.rows.iter_mut().zip(&self.labels).enumerate()
@@ -243,6 +282,7 @@ impl<'a> Workspace<'a> {
         if current.size == 0 {
             self.occupied -= 1;
             current.logs.copy_from_slice(prior);
+            current.error.fill(0.);
         } else {
             current.change(row, -1.);
             current.update(&self.classes)?;
@@ -374,4 +414,98 @@ pub(super) fn sample(
         run.report.complements.push(q);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use li_core::partition::Prior;
+
+    use super::*;
+
+    fn two_states() -> Block {
+        Block {
+            size: 1,
+            logs: vec![0.4f64.ln(), 0.6f64.ln()],
+            error: vec![0.; 2],
+            retained: 0,
+            normalizer: 0.,
+        }
+    }
+    #[test]
+    fn large_removal_preserves_another_rows_mass() -> Fallible<()> {
+        let mut b = two_states();
+        b.change(&[-1e8, -5e8], 1.);
+        b.change(&[-0.2, -0.5], 1.);
+        b.change(&[-1e8, -5e8], -1.);
+        b.update(&[])?;
+        assert!(
+            (b.normalizer.exp() -
+                (0.4 * (-0.2f64).exp() + 0.6 * (-0.5f64).exp()))
+            .abs() <
+                1e-12
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn singleton_birth_and_every_class_obey_balance() -> Fallible<()> {
+        // Seat row b beside a or as a new block. At fixed retained
+        // class of a there are 1+C possible worlds. The direct joint
+        // weights sum over every compatible trajectory of each block.
+        let prior = [0.1, 0.2, 0.3, 0.4];
+        let first = [0.2f64, 0.3, 0.4, 0.5];
+        let second = [0.7f64, 0.6, 0.8, 0.1];
+        let rates = Rates::new(
+            Prior::MicroEp {
+                lambda_ppm: 1_000_000,
+                discount_ppm: 0,
+            },
+            2,
+        )?;
+        for map in [[0, 0, 0, 0], [0, 1, 1, 0], [0, 1, 2, 3]] {
+            let count = 1 + map.iter().copied().max().ok_or(Invalid)?;
+            for retained in 0..count {
+                let mut b = Block {
+                    size: 1,
+                    logs: prior.map(f64::ln).to_vec(),
+                    error: vec![0.; 4],
+                    retained,
+                    normalizer: 0.,
+                };
+                b.change(&first.map(f64::ln), 1.);
+                b.update(&map)?;
+                let join = at(&rates.join, 1)? +
+                    b.predict(&second.map(f64::ln), &map)?;
+                let child =
+                    prior.iter().zip(second).map(|(p, y)| p * y).sum::<f64>();
+                let birth = at(&rates.birth, 1)? + child.ln();
+                let mut slots = [join, birth];
+                let distribution = Categorical::scale(&mut slots)?;
+                let mut tally = (0., 0.);
+                distribution.add(0, at(&slots, 0)?, &mut tally)?;
+                let mut joint = vec![0.; count + 1];
+                let mut transition = vec![tally.0];
+                transition.resize(count + 1, 0.);
+                for (i, &c) in map.iter().enumerate() {
+                    let new = at(&prior, i)? * at(&second, i)?;
+                    *at_mut(&mut transition, c + 1)? += tally.1 * new / child;
+                    if c != retained {
+                        continue;
+                    }
+                    let present = at(&prior, i)? * at(&first, i)?;
+                    *at_mut(&mut joint, 0)? += present * at(&second, i)?;
+                    for (j, &other) in map.iter().enumerate() {
+                        *at_mut(&mut joint, 1 + other)? +=
+                            2. * present * at(&prior, j)? * at(&second, j)?;
+                    }
+                }
+                for (&a, &pa) in joint.iter().zip(&transition) {
+                    for (&b, &pb) in joint.iter().zip(&transition) {
+                        assert!((a * pb - b * pa).abs() < 1e-12);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }

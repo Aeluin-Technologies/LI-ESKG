@@ -135,3 +135,15 @@ fn refuse_overruns_invalid_edges_and_withdrawal() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn empty_guides_fall_back_to_the_uniform_tape() -> Test {
+    let law = fixture(3, -1.)?;
+    let mut r = request();
+    r.method = Method::GuidedSplit;
+    r.budget.draws = 64;
+    let guided = infer(&law, &r, || true)?;
+    r.method = Method::UniformSplit;
+    assert_eq!(guided, infer(&law, &r, || true)?);
+    Ok(())
+}

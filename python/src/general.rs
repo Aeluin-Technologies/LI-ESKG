@@ -165,7 +165,11 @@ struct Advice {
 fn assess(data: Assessment) -> PyResult<String> {
     if data.labels.len() > 8192 ||
         data.labels.iter().any(|w| {
-            !w.is_ascii() || w.len() > 4 * 864 || !w.len().is_multiple_of(4)
+            w.len() > 4 * 864 ||
+                !w.len().is_multiple_of(4) ||
+                !w.bytes().all(|b| {
+                    b.is_ascii_hexdigit() && !b.is_ascii_uppercase()
+                })
         })
     {
         return Err(value_error(INVALID));
