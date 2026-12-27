@@ -9,6 +9,7 @@ mod literal;
 mod moves;
 mod sampler;
 pub mod study;
+pub mod subset;
 
 use li_core::dependence::Law;
 use li_core::partition::Selection;
