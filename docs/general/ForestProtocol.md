@@ -94,7 +94,7 @@ for k<i with same-block diagonal one and different-block diagonal zero,
 
 Restore original row coordinates before any comparison. The root
 reference B=∏ Q_i(x_i) over present fields is invariant to order by
-the rising factorial identity. Calculate it once in log space. Each
+the rising factorial identity. Use one value in log space and check agreement across orders. Each
 order's log evidence is log B + Σ log(D_i/(n+i)). Use log-sum-exp on
 relative evidence for order weights and restore log B for absolute
 evidence. Mix both tails by those posterior weights. Refuse nonfinite
@@ -130,6 +130,20 @@ same training prevalence and full-field Splink, the L1 fixed-model
 2,000 paired entity bootstrap with stream 100 + dataset index, both
 losses, ECE, slope, PR and risk-coverage. Report joint minus independent
 and joint minus both controls, without selecting. Verify denominators
-and controls against frozen L1. Earlier v1 empirical log-loss remains
-infinite and unqualified. These data cannot certify noninferiority.
+and controls against frozen L1. Earlier v1 empirical log-loss is finite on
+Cora alone. All six v1 panels remain unqualified. These data cannot
+certify noninferiority.
 Keep costs separate from sampler benchmarks. No production decisions.
+
+## Binding clarifications before implementation
+
+Adopt the [math](MathForest.md) and [boundary](SecurityForest.md)
+conditions on 0a418a2. All positions are zero-based. Retain the seeded
+multiset, even duplicate orders. Normalize each channel separately.
+Use two passes with at most 17,843,302,400 multiply-adds for the
+two marginal recurrences across both channels and 100 orders on
+512 rows. Preflight the full frame. Also count at most 130,816
+distinct pairs and 2,000 resamples in batches of eight. Include
+Splink, data preparation and scoring in total costs. Report absolute
+log evidence with the uniform order prior. Use the same stream
+formula as L1, based on the index in DOMAINS.
