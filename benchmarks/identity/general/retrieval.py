@@ -147,26 +147,70 @@ def indexed(
     left = [i for i, r in enumerate(rows) if r.source == 0]
     right = [i for i, r in enumerate(rows) if r.source == 1]
     if not (
-        1 <= len(left) <= 3500
+        1 <= len(left) <= (7000 if listed is not None else 3500)
         and 1 <= len(right) <= 65000
         and len(left) + len(right) == len(rows)
     ):
         raise ValueError("index roster")
-    edges = {}
-    providers = {}
-    for name, field, analyzer, k, bit in (
-        ("title_words", 0, "word", 160, 1),
-        ("title_chars", 0, "char", 110, 2),
-        ("secondary_words", 1, "word", 112, 4),
-    ):
-        providers[name] = _index(rows, left, right, field, analyzer, k, bit, edges)
-    metrics = _score(rows, edges)
     if any(
         not (0 <= i < j < len(rows) and rows[i].source != rows[j].source)
         for i, j in gold
     ):
         raise ValueError("invalid linkage truth")
-    hits = Counter(edges.get(pair, 0) for pair in gold)
+    # Keep every descriptor available for transductive IDF, while bounding
+    # candidate storage per disjoint query batch. No edge crosses batches.
+    providers = {}
+    hits = Counter()
+    missing_fields = [0, 0]
+    listed_candidates = 0
+    scored = 0
+    elapsed = 0.0
+    score_totals = [0.0, 0.0]
+    compared = [0, 0]
+    for start in range(0, len(left), 3500):
+        batch = left[start : start + 3500]
+        members = set(batch)
+        edges = {}
+        for name, field, analyzer, k, bit in (
+            ("title_words", 0, "word", 160, 1),
+            ("title_chars", 0, "char", 110, 2),
+            ("secondary_words", 1, "word", 112, 4),
+        ):
+            summary = _index(rows, batch, right, field, analyzer, k, bit, edges)
+            provider = providers.setdefault(name, {})
+            for key, value in summary.items():
+                if key in ("nnz", "vocabulary"):
+                    provider[key] = value
+                else:
+                    provider[key] = provider.get(key, 0) + value
+        if listed is not None:
+            listed_candidates += len(listed.intersection(edges))
+        for i, j in gold:
+            if i not in members and j not in members:
+                continue
+            mask = edges.get((i, j), 0)
+            hits[mask] += 1
+            if not mask:
+                for f in (0, 1):
+                    missing_fields[f] += int(not rows[i].text[f] or not rows[j].text[f])
+        partial = _score(rows, edges)
+        scored += partial["scored"]
+        elapsed += partial["scoring_seconds"]
+        for f, values in enumerate(partial["score_fields"]):
+            compared[f] += values["compared"]
+            score_totals[f] += values["compared"] * (values["mean_similarity"] or 0)
+    metrics = {
+        "scored": scored,
+        "scoring_seconds": elapsed,
+        "score_fields": [
+            {
+                "compared": n,
+                "missing": scored - n,
+                "mean_similarity": v / n if n else None,
+            }
+            for n, v in zip(compared, score_totals, strict=True)
+        ],
+    }
     for (name, provider), bit in zip(providers.items(), (1, 2, 4), strict=True):
         provider.update(
             exclusive=hits[bit],
@@ -174,15 +218,7 @@ def indexed(
         )
     possible = len(left) * len(right)
     recall = 1 - hits[0] / len(gold) if gold else None
-    reduction = 1 - len(edges) / possible
-    missing_fields = [
-        sum(
-            not rows[i].text[f] or not rows[j].text[f]
-            for i, j in gold
-            if (i, j) not in edges
-        )
-        for f in (0, 1)
-    ]
+    reduction = 1 - scored / possible
     return {
         "n": len(rows),
         "possible": possible,
@@ -191,11 +227,9 @@ def indexed(
         "missing_fields_on_misses": missing_fields,
         "recall": recall,
         "reduction": reduction,
-        "candidates": len(edges),
+        "candidates": scored,
         "providers": providers,
-        "listed_candidates": len(listed.intersection(edges))
-        if listed is not None
-        else None,
+        "listed_candidates": listed_candidates if listed is not None else None,
         "passed": listed is None
         and recall is not None
         and recall >= 0.99

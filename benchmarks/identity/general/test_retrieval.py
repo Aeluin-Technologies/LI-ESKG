@@ -32,3 +32,15 @@ class Retrieval(unittest.TestCase):
         self.assertEqual(result["scored"], result["candidates"])
         with self.assertRaises(ValueError):
             indexed(rows, {(1, 2)}, None)
+
+    def test_listed_index_uses_bounded_left_batches(self):
+        rows = tuple(Row(i, int(i == 3501), ("abc", "def")) for i in range(3502))
+        edges = frozenset({(0, 3501), (3500, 3501)})
+        result = indexed(rows, edges, edges)
+        self.assertEqual(result["hits"], 2)
+        self.assertEqual(result["listed_candidates"], 2)
+        self.assertEqual(result["candidates"], 3501)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["providers"]["title_words"]["misses"], 0)
+        with self.assertRaises(ValueError):
+            indexed(rows, edges, None)

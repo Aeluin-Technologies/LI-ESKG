@@ -214,10 +214,25 @@ def main():
                 flush=True,
             )
         except (ValueError, KeyError, csv.Error, StopIteration) as error:
+            reason = (
+                str(error)
+                if str(error)
+                in {
+                    "index roster",
+                    "invalid schema",
+                    "invalid record",
+                    "invalid reference",
+                    "duplicate or empty key",
+                    "text index limit",
+                    "missing reference",
+                }
+                else "invalid table"
+            )
             print(
                 json.dumps(
                     {
                         "edition": key,
+                        "reason": reason,
                         "status": "unavailable",
                         "error": type(error).__name__,
                         "publication": False,
