@@ -396,3 +396,12 @@ qualification_test(
     runner = "build/qualify.sh",
     timeout = "long",
 )
+
+qualification_test(
+    name = "magellan_catalogue",
+    args = ["magellan_catalogue"],
+    inputs = ["benchmarks/identity/general/magellan.py"],
+    runner = "build/qualify.sh",
+    tags = ["manual"],
+    timeout = "long",
+)
