@@ -75,6 +75,11 @@ separation probabilities by integrating two assignments at a time.
 Use `general_pair_condition_v1` only with the host-pinned full roster,
 explicit selection and authenticated draws. The original diagnostics
 and mandatory abstention remain in force.
+[I1](IndependentResults.md) adds a private direct simulation control via
+`general_independent_v1` under explicit zero-discount DP and M-EP.
+Use only the authorized complete projection, frozen seed, limits and
+locked NumPy environment. Keep all generated partitions, conditional
+statistics and attempt counts confidential. The controls retain abstention.
 The [same-worker control](HistoryControl.md) documents a GitHub performance
 alert. All studies withhold publication.
 
