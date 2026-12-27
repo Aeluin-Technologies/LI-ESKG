@@ -147,3 +147,37 @@ fn empty_guides_fall_back_to_the_uniform_tape() -> Test {
     assert_eq!(guided, infer(&law, &r, || true)?);
     Ok(())
 }
+
+#[test]
+fn opposing_scenario_offsets_must_not_erase_prior_odds() -> Test {
+    let law = Law::new(
+        vec![0],
+        vec![
+            Scenario {
+                weight: 0.5,
+                prior: vec![1.],
+                log_mass: vec![vec![-1e9], vec![0.]],
+            },
+            Scenario {
+                weight: 0.5,
+                prior: vec![1.],
+                log_mass: vec![vec![0.], vec![-1e9]],
+            },
+        ],
+    )
+    .map_err(|_| "law")?;
+    let mut r = request();
+    r.selection.prior = Prior::EwensPitman {
+        theta_ppm: 1_100_000,
+        discount_ppm: 0,
+    };
+    match infer(&law, &r, || true) {
+        Err(SolveError::Numeric) => (),
+        Ok(run) => assert!(
+            (run.report.probabilities.first().ok_or("pair")? - 1. / 2.1).abs() <
+                1e-10
+        ),
+        Err(other) => return Err(other.into()),
+    }
+    Ok(())
+}

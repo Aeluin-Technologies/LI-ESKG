@@ -65,7 +65,14 @@ pub(super) fn enumerate(
     let report = &mut run.report;
     loop {
         check(live)?;
-        report.log_weights.push(score(law, &world, rates)?);
+        let target = score(law, &world, rates)?;
+        // Opposing regimes can leave huge common terms after row centering.
+        // Do not infer small prior contrasts from a rounded absolute log
+        // score.
+        if target.abs() > 8192. {
+            return Err(Numeric);
+        }
+        report.log_weights.push(target);
         report.worlds.push(world.clone());
         let Some(i) = (1..world.len()).rev().find(|&i| {
             let Some((head, tail)) = world.split_at_checked(i) else {
