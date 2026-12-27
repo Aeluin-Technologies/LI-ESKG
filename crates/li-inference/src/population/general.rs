@@ -3,6 +3,7 @@
 
 pub mod decision;
 mod exact;
+pub mod feasibility;
 pub mod independent;
 pub mod key;
 pub mod large;

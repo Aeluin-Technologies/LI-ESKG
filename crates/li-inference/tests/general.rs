@@ -49,6 +49,78 @@ fn request() -> Request<'static> {
 }
 
 #[test]
+fn identify_unattainable_link_probabilities_before_sampling() -> Test {
+    use li_inference::population::general::feasibility::pair_limit;
+
+    let mut r = request();
+    for n in 2..=8 {
+        let law = fixture(n, -1.)?;
+        let limit = pair_limit(&law, r.selection)?.ok_or("missing ceiling")?;
+        assert!((limit.maximum() - 1. / (1. + 0.25 * n as f64)).abs() < 1e-12);
+        assert_eq!(limit.symmetric_binder_singletons(), n > 4);
+        let exact = infer(&law, &r, || true)?;
+        assert!(
+            exact
+                .report
+                .probabilities
+                .iter()
+                .all(|&p| p <= limit.maximum() + 1e-10)
+        );
+    }
+    let law = fixture(4096, -1.)?;
+    let limit =
+        pair_limit(&law, r.selection)?.ok_or("missing large ceiling")?;
+    assert!((limit.maximum() - 1. / 1025.).abs() < 1e-12);
+    r.selection.prior = Prior::EwensPitman {
+        theta_ppm: 1_000_000,
+        discount_ppm: 0,
+    };
+    let limit = pair_limit(&law, r.selection)?.ok_or("missing DP ceiling")?;
+    assert!((limit.maximum() - 0.8).abs() < 1e-12);
+    assert!(!limit.symmetric_binder_singletons());
+
+    let rare = Law::new(
+        vec![0, 0],
+        vec![
+            Scenario {
+                weight: 0.99999,
+                prior: vec![0.5, 0.5],
+                log_mass: vec![vec![-1., -1.]; 2],
+            },
+            Scenario {
+                weight: 0.00001,
+                prior: vec![0.99, 0.01],
+                log_mass: vec![vec![-1., -1.]; 2],
+            },
+        ],
+    )
+    .map_err(|_| SolveError::Invalid)?;
+    let limit = pair_limit(&rare, r.selection)?.ok_or("missing rare state")?;
+    assert!((limit.maximum() - 1. / 1.01).abs() < 1e-12);
+
+    for other in [
+        Prior::EwensPitman {
+            theta_ppm: 1_000_000,
+            discount_ppm: 1,
+        },
+        Prior::MicroEp {
+            lambda_ppm: 1_000_000,
+            discount_ppm: 1,
+        },
+        Prior::Esc { success_ppm: 1 },
+    ] {
+        r.selection.prior = other;
+        assert!(pair_limit(&law, r.selection)?.is_none());
+    }
+    r.selection.profile = Profile::GeneralClustering;
+    assert!(matches!(
+        pair_limit(&law, r.selection),
+        Err(SolveError::Invalid)
+    ));
+    Ok(())
+}
+
+#[test]
 fn literal_cancellation_withholds_partial_traces() {
     use std::cell::Cell;
 

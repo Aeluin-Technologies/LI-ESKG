@@ -21,7 +21,7 @@ Three possible histories for that field are
 ]
 ```
 
-These rows belong to the `states` array of a
+These histories belong to the `states` array of a
 [Projection](../../crates/li-core/src/truth.rs). The third history
 asserts coexistence within that hypothesis. Posterior mass split
 between the first two expresses uncertainty between alternatives.
@@ -46,6 +46,27 @@ fixing weights. The feature expresses association. Use the same
 mechanism for author and affiliation, model and manufacturer, or
 identifier and role. Freeze each relation's external vocabulary.
 A change in a relationship cannot establish a legal merger.
+
+## Inspect the proposed design before sampling
+
+Given an authorized compiled `Law` and a pinned registry `Selection`,
+call [`feasibility::pair_limit`](../../crates/li-inference/src/population/general/feasibility.rs).
+This Rust check reads only the roster size and the normalized trajectory
+masses in each scenario. It does not inspect a reference label. A valid
+zero-discount EP or M-EP request returns a bound on every posterior
+link marginal. For another valid population prior the check returns
+`None`. An invalid profile is refused. Recompute the bound after every
+design change, including a change of roster.
+
+When `symmetric_binder_singletons()` is true, the conditional model
+makes the all-singleton action uniquely optimal under unconstrained,
+symmetric Binder loss. The check leaves the action to the decision
+policy. A false result makes no assertion about the optimum. The
+[assumptions](SetTruthCeiling.md) exclude extra block effects and
+asymmetric costs from that conclusion. Never cap empirical samples
+using the bound or change priors silently. The [population results](SetTruthPopulationResults.md)
+show why both the concentration and the number of distinguishable
+histories matter.
 
 ## Follow one revision in Rust
 

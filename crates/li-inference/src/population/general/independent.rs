@@ -7,7 +7,6 @@ mod envelope;
 
 use envelope::Plan;
 use li_core::dependence::{ModelError, Projection};
-use li_core::partition::Prior;
 use li_core::population::PopulationPin;
 
 use super::{
@@ -82,18 +81,8 @@ fn reserve(p: &Problem<'_>) -> Fallible<(f64, u64, u64)> {
     let h = p.projection.states.len();
     let q = p.queries.len();
     let (d, a) = (p.draws, p.attempts);
-    PopulationPin::new(p.selection, n).map_err(|_| Invalid)?;
-    let theta = match p.selection.prior {
-        Prior::EwensPitman {
-            theta_ppm,
-            discount_ppm: 0,
-        } => f64::from(theta_ppm) / 1e6,
-        Prior::MicroEp {
-            lambda_ppm,
-            discount_ppm: 0,
-        } => f64::from(lambda_ppm) / 1e6 * n as f64,
-        _ => return Err(Invalid),
-    };
+    let pin = PopulationPin::new(p.selection, n).map_err(|_| Invalid)?;
+    let theta = super::feasibility::concentration(pin).ok_or(Invalid)?;
     if !(0.25..=100000.).contains(&theta) ||
         !(1..=16).contains(&h) ||
         p.projection.classes.len() != h ||
