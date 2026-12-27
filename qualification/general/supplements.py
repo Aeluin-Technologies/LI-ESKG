@@ -4,17 +4,19 @@
 import hashlib
 import json
 import math
-from itertools import pairwise
+from itertools import pairwise, product
 from pathlib import Path
 
 ROOT = Path("docs/general/supplements")
 PANELS = ("sn", "restaurant", "cora", "abt_buy", "amazon_google", "dblp_acm")
+RESOLUTION = "4556753afc9b357765b50be054a28a9fb0917a58"
 NESTED = "418c0610bcdf85069b48d4d7edecc728d3dbc3aa"
 KEY = "7d8d2a7c6ea8e734dc97952f3749b05438a78ea9"
 KEY_PANELS = {"key_original_" + n for n in PANELS} | {
     "key_" + f + "_" + n for f in ("additional", "third") for n in PANELS[3:]
 }
 NESTED_PANELS = {k.replace("key_", "nested_", 1) for k in KEY_PANELS}
+RESOLUTION_PANELS = {k.replace("nested_", "resolution_", 1) for k in NESTED_PANELS}
 COLLISION = "999e5d130a25c4168434eb059ed313308ed21ada"
 INDEPENDENT = "c2555fd8214e348a8a054b0c90d80fe0d4d0c43d"
 MATRIX = "1ce66801bfc096d502c4d68508fe69b0675b8bc6"
@@ -56,6 +58,7 @@ def snapshot() -> dict:
                 INDEPENDENT,
                 KEY,
                 NESTED,
+                RESOLUTION,
                 COLLISION,
                 RESCUE,
                 GROUP,
@@ -94,6 +97,12 @@ def snapshot() -> dict:
                 "independent_4096",
             },
             9,
+        ),
+        (
+            RESOLUTION,
+            RESOLUTION_PANELS
+            | {"general_resolution_oracle", "general_resolution_recovery"},
+            17,
         ),
         (NESTED, NESTED_PANELS | {"general_nested_oracle"}, 16),
         (KEY, KEY_PANELS | {"general_key_oracle"}, 16),
@@ -2129,6 +2138,325 @@ def nested_study(data: dict) -> None:
     require(totals == [822682, 2206, 96, 2, 4, 0], "K2 totals")
 
 
+def source_controls(data: dict) -> None:
+    """Keep all finite experiments, the rejected constant case and all simulation strata."""
+    r = data["general_resolution_oracle"]
+    require(
+        r["protocol"] == "K3"
+        and (r["comparisons"], r["saturated"], r["partitions"]) == (16, 1, 11416)
+        and r["designs"]
+        == {
+            "none": 2352,
+            "source_0": 3696,
+            "source_1": 3696,
+            "unordered": 6216,
+            "ordered": 8232,
+        }
+        and set(r["errors"])
+        == {
+            "normalization",
+            "emission",
+            "equivalence",
+            "log_tails",
+            "weights",
+            "odds",
+            "means",
+            "tails",
+            "rate_bounds",
+            "tail_bounds",
+            "reversal",
+            "relabelling",
+        }
+        and all(0 <= v < 1e-10 for v in r["errors"].values()),
+        "resolution oracle",
+    )
+    s = data["general_resolution_recovery"]
+    rows = s["rows"]
+    require(
+        s["protocol"] == "K3"
+        and s["worker"]["verified"] is True
+        and len(rows) == 40
+        and 0 <= s["errors"]["training"] < 1e-10
+        and {(row["truth"], row["design"], row["m"]) for row in rows}
+        == {
+            (k, d, m)
+            for k in ("low_low", "low_high", "high_low", "high_high")
+            for d in ("cross", "repeated")
+            for m in (1, 4, 16, 64, 128)
+        },
+        "recovery denominator",
+    )
+    for x in rows:
+        key = x["truth"]
+        sides = key.split("_")
+        require(
+            x["draws"] == 1000
+            and x["screen"] is False
+            and all(rate > 0.98 for rate in x["coverage"])
+            and 0 <= x["ties"] <= 1000
+            and 0 <= x["mass"] <= 1
+            and (
+                x["correct"] is None
+                if sides[0] == sides[1]
+                else 0 <= x["correct"] <= 1000 - x["ties"]
+            ),
+            key,
+        )
+        if x["design"] == "cross":
+            require(
+                x["ties"] == 1000
+                and (sides[0] == sides[1] or x["mass"] <= 0.5 + 1e-10),
+                key,
+            )
+        for i, sense in enumerate(sides):
+            bias = x["bias"][i]
+            sd = x["empirical_sd"][i]
+            rel = x["standardized"][i]
+            require(
+                0 <= x["coverage"][i] <= 1
+                and 0 <= x["average_sd"][i] <= 0.25 + 1e-10
+                and 0 <= x["rmse"][i] <= 0.5
+                and 0 <= sd <= 0.26
+                and (bias >= 0 if sense == "low" else bias <= 0)
+                and (rel is None if sd == 0 else abs(abs(bias / sd) - rel) < 1e-10)
+                and abs(x["rmse"][i] ** 2 - bias**2 - 0.999 * sd**2) < 1e-10,
+                key,
+            )
+        mid = x["median"]
+        require(
+            (
+                mid is None
+                if None in x["standardized"]
+                else abs(mid - sum(x["standardized"]) / 2) < 1e-10
+            )
+            and x["screen"]
+            is (
+                x["design"] == "repeated"
+                and mid is not None
+                and mid < 0.15
+                and all(0.9 <= p <= 0.98 for p in x["coverage"])
+            ),
+            key,
+        )
+
+
+def source_update(name: str, audit: dict, cells: dict) -> None:
+    """Rebuild the four-cell updates and check all sharp parameter bounds."""
+    cells_order = ("low_low", "low_high", "high_low", "high_high")
+    axes = ((0.25, 0.25, 0), (0.25, 0.75, -0.5), (0.75, 0.25, 0.5), (0.75, 0.75, 0))
+    groups = {
+        "none": ((0, 1, 2, 3),),
+        "source_0": ((0, 1), (2, 3)),
+        "source_1": ((0, 2), (1, 3)),
+        "unordered": ((0,), (1, 2), (3,)),
+        "ordered": ((0,), (1,), (2,), (3,)),
+    }
+    t, u, both = audit["resolution"]
+    require(
+        u != "none"
+        and 0 <= audit["error"] < 1e-10
+        and 0 <= audit["change"] <= 1
+        and set(audit["native"]) == set(cells_order),
+        name,
+    )
+    for key in cells_order:
+        r = audit["native"][key]
+        require(
+            all(
+                r[k] == cells[key][k]
+                for k in ("bytes", "work", "dropped", "training", "prediction")
+            ),
+            name,
+        )
+
+    def code(status):
+        return {frozenset((i, j)) for g in groups[status] for i in g for j in g}
+
+    require(code(both) == code(t) & code(u), name)
+    train, obs = [
+        [cells[k][s] for k in cells_order] for s in ("training", "prediction")
+    ]
+    full = [x + y for x, y in zip(train, obs, strict=True)]
+    for status, x, odds in zip(
+        (t, u, both), (train, obs, full), audit["log_odds"], strict=True
+    ):
+        require(
+            abs(odds - (x[2] - x[1])) < 1e-10
+            and all(
+                max(x[i] for i in g) - min(x[i] for i in g) < 1e-10
+                for g in groups[status]
+            ),
+            name,
+        )
+    priors = (5, 3, 3, 5)
+    for tag, stage, log in (("cut", "training", train), ("joint", "prediction", full)):
+        y = audit[tag]
+        require(
+            len(y["logs"]) == 4
+            and all(
+                abs(a - b) < 1e-10
+                for a, b in zip(
+                    y["logs"], cells["hierarchical"][stage + "_logs"], strict=True
+                )
+            )
+            and 0 <= y["mean_width"] <= y["max_width"] + 1e-10
+            and y["max_width"] <= 1
+            and len(y["dropped"]) == 3
+            and all(type(v) is int and v >= 0 for v in y["dropped"]),
+            name,
+        )
+        samples = []
+        for ids in product(*groups[t]):
+            masses = [sum(priors[j] for j in g) for g in groups[t]]
+            peak = max(log[i] for i in ids)
+            w = [p * math.exp(log[i] - peak) for p, i in zip(masses, ids, strict=True)]
+            samples.append(
+                [
+                    math.fsum(a * axes[i][k] for a, i in zip(w, ids, strict=True))
+                    / math.fsum(w)
+                    for k in range(3)
+                ]
+            )
+        require(
+            y["vertices"] == len(samples)
+            and (len(samples) > 1 or y["max_width"] < 1e-10),
+            name,
+        )
+        for k, (lo, hi, mean) in enumerate(zip(*y["bounds"], y["mean"], strict=True)):
+            require(
+                abs(lo - min(x[k] for x in samples)) < 1e-10
+                and abs(hi - max(x[k] for x in samples)) < 1e-10
+                and lo - 1e-10 <= mean <= hi + 1e-10
+                and abs(
+                    mean
+                    - math.fsum(
+                        math.exp(z) * a[k] for z, a in zip(y["logs"], axes, strict=True)
+                    )
+                )
+                < 1e-10,
+                name,
+            )
+    tv = (
+        math.fsum(
+            abs(math.exp(x) - math.exp(y))
+            for x, y in zip(audit["cut"]["logs"], audit["joint"]["logs"], strict=True)
+        )
+        / 2
+    )
+    require(abs(tv - audit["tv"]) < 1e-10 and audit["change"] <= tv + 1e-10, name)
+
+
+def source_study(data: dict) -> None:
+    """Verify all 24 fixed-grid feedback contrasts and the original vetoes."""
+    source_controls(data)
+    totals = [0, 0, 0, 0, 0, 0]
+    for name in sorted(RESOLUTION_PANELS):
+        r = data[name]
+        prior = data[name.replace("resolution_", "nested_", 1)]
+        require(
+            r["protocol"] == "K3"
+            and set(r["audit"]) == {"first", "second"}
+            and r["worker"]["verified"] is True
+            and all(
+                r[k] == prior[k]
+                for k in (
+                    "dataset",
+                    "frame",
+                    "selection",
+                    "training",
+                    "roster",
+                    "units",
+                    "universe",
+                    "folds",
+                    "stream",
+                    "resamples",
+                )
+            ),
+            name,
+        )
+        count = r["scores"]["splink"]
+        totals[0] += count["n"]
+        totals[1] += count["positive"]
+        comparisons = {}
+        expected = {"splink", "prevalence"}
+        for axis in ("first", "second"):
+            expected_design = {
+                "dblp-acm": ["unordered", "ordered", "ordered"],
+                "amazon-google": ["ordered"] * 3,
+                "abt-buy": ["ordered"] * 3,
+            }.get(r["dataset"], ["source_0"] * 3)
+            require(r["audit"][axis]["resolution"] == expected_design, name)
+            source_update(name, r["audit"][axis], prior["audit"][axis]["cells"])
+            cut = axis + "_cut"
+            joint = axis + "_joint"
+            expected.update((cut, joint))
+            comparisons[cut + "_minus_joint"] = (cut, joint, 1.0)
+            for tag, scale in (("", 1.0), ("_2pct", 1.02), ("_5pct", 1.05)):
+                comparisons[cut + "_minus_splink" + tag] = (cut, "splink", scale)
+            x = r["scores"][cut]
+            require(
+                x["n"] == count["n"]
+                and x["positive"] == count["positive"]
+                and 0 <= x["ece"] <= 1
+                and 0 <= x["average_precision"] <= 1,
+                name,
+            )
+            totals[2] += 1
+            totals[3] += x["slope"] is not None and 0.9 <= x["slope"] <= 1.1
+            totals[4] += all(x[m] <= 1.02 * count[m] for m in ("brier", "log_loss"))
+            totals[5] += all(
+                r["differences"][cut + "_minus_splink_2pct"][m]["interval"][1] <= 0
+                for m in ("brier", "log_loss")
+            )
+        for current, previous in (
+            ("prevalence", "prevalence"),
+            ("splink", "splink"),
+            ("first_joint", "first_hierarchical"),
+            ("second_joint", "second_hierarchical"),
+        ):
+            for m in ("brier", "log_loss"):
+                require(
+                    abs(r["scores"][current][m] - prior["scores"][previous][m]) < 1e-10
+                    and all(
+                        abs(x - y) < 1e-10
+                        for x, y in zip(
+                            r["intervals"][current][m]["interval"],
+                            prior["intervals"][previous][m]["interval"],
+                            strict=True,
+                        )
+                    ),
+                    name,
+                )
+        require(
+            expected == set(r["scores"]) == set(r["intervals"])
+            and len(comparisons) == 8
+            and comparisons.keys() == r["points"].keys() == r["differences"].keys(),
+            name,
+        )
+        for tag, (x, y, mult) in comparisons.items():
+            for m in ("brier", "log_loss"):
+                require(
+                    abs(
+                        r["points"][tag][m]
+                        - (r["scores"][x][m] - mult * r["scores"][y][m])
+                    )
+                    < 1e-10,
+                    name,
+                )
+        for item in (*r["intervals"].values(), *r["differences"].values()):
+            require(set(item) == {"brier", "log_loss"}, name)
+            for values in item.values():
+                lo, hi = values["interval"]
+                require(
+                    values["valid"] == 2000
+                    and math.isfinite(lo)
+                    and math.isfinite(hi)
+                    and lo <= hi,
+                    name,
+                )
+    require(totals == [822682, 2206, 24, 0, 2, 0], "K3 totals")
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -2149,3 +2477,4 @@ if __name__ == "__main__":
     collision(reports)
     key_study(reports)
     nested_study(reports)
+    source_study(reports)
