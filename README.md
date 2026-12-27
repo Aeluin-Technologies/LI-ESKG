@@ -12,6 +12,13 @@ event-state knowledge graph. The implementation separates three planes:
 
 ## Identity hypotheses
 
+The private [generative v2 profile](docs/general/Implementation.md) models
+dependent trajectories, shared measurement errors and missingness under
+explicit partition priors. The [qualification report](docs/general/Results.md)
+retains failed calibration, recall and diagnostic gates. All decisions
+abstain. See the [replacement index](docs/consolidation/README.md) for the
+history and scope of the three draft deliveries.
+
 The [generative evidence study](docs/latent/Results.md) evaluates source
 distortion, five sampling methods, variational inference, blocking and
 abstention. See the [mathematical assumptions](docs/latent/Design.md)

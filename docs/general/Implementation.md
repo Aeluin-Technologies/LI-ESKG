@@ -1,0 +1,59 @@
+# Generative v2 as a private research profile
+
+[Protocol amendment 1](Protocol.md) governs the [dependence law](Dependence.md), [observation channels](Channels.md), [inference design](Inference.md), [evaluation plan](Evaluation.md) and [authority boundary](Architecture.md). The signed support code is pinned at `776d0455370d1cf39c0523779c71b069f10c6747`. Review the [mathematical findings](MathImplementation.md) and [disposition](MathFollowup.md), and the [security findings](SecurityImplementation.md) and [disposition](SecurityFollowup.md). The two reviews cover private research with mandatory abstention. They confer no release authority.
+
+## Choosing an experiment
+
+Describe the population, the record and entity size regime, the source files, which time is measured, support coverage, missingness assumptions and validation units. Freeze the authorized roster, field dictionaries, candidate index settings, source quality information, interaction grid and permitted losses before evaluating test labels. If these cannot be justified, retain an unresolved question. There is no data-driven switch on evaluation scores or averaging across incompatible laws.
+
+| Observational design | Admissible comparison | Refusal or limitation |
+| --- | --- | --- |
+| Many small entities | Explicit `standard_entity_resolution` with M-EP, geometric ESC or Poisson/geometric Kolchin | No default family. Recompute the fixed-roster posterior on roster changes. |
+| Large clusters plausible | `general_clustering` with EP at zero or positive discount | Projectivity of a prior does not make an old posterior current after new evidence. |
+| Fixed cross-file descriptors | Conditional typed source effects and an explicitly chosen prior | No automatic one-to-one linkage. Dedicated multifile prior remains unavailable. |
+| Repeated observations | Prespecified finite trajectories, distinct source regimes and valid times | A trajectory support does not estimate an unrestricted temporal process. The dedicated longitudinal partition profile remains reserved. |
+| Historical evidence | Existing ordered, categorical-redraw/v1, roster LLR and capped energy routes | Order, pair dependence, normalization and temperature remain part of those separate targets. |
+
+Keep alternatives as distinct runs. The shared [registry](../../crates/li-core/src/partition.rs) binds the complete selection to the experiment. No change was made to the Splink provider, v1 output, GOL schemas or Amarth consumer.
+
+## Data path
+
+1. The host supplies a preauthorized [projection](../../crates/li-core/src/dependence.rs). Each trajectory has versioned field values. An event chooses the latest valid version. A separate stale regime may measure its predecessor. A change of source parameters uses a different declared source regime. No information after the event time repairs a past report.
+2. The [measurement compiler](../../crates/li-core/src/channels.rs) computes a proper discrete mass for the observed values and masks conditional on the trajectory and one common parameter scenario. A single quality draw and vintage draw per observation sit outside the product of field probabilities. The good regime has probability \((1-b_s)(1-d_j)\). The poor regime changes each source-specific field error rate from \(e\) to \((1+e)/2\). Fixed document quality changes row error rates. Shared uncertain document effects require joint scenarios. Ignorable absence, observed-prefix MAR and current-state MNAR have separate rules. MNAR parameters require sensitivity analysis.
+3. [Typed emission laws](../../crates/li-core/src/channels/emission.rs) support categorical redraws, Unicode strings with literal aliases, token order, deletion, truncation and a bounded background, and rounded integer or clock bins with folded geometric tails. An abbreviation or transliteration needs an explicit alias. Geographic grids, finite sets, fixed relation classes and calibrated confusion matrices are prototypes. A relation uses an external anchor, without recursive resolution. No string hash or raw embedding similarity defines a probability.
+4. [Training](../../crates/li-core/src/dependence/fit.rs) uses verified entity groups with optional external likelihoods over states. Prespecified interactions tilt base masses on at most 64 trajectories. Linearly dependent features are rejected. The posterior on at most four common scenarios propagates grid uncertainty into all blocks jointly. Gaussian shrinkage is applied before normalizing the grid. It cannot represent uncertainty outside the chosen support. Unlabelled rosters may be inferred under a declared law. They do not become verified training groups. Document-specific effects cannot be transferred as fitted source parameters. Partial pooling in the audited source experiment uses a shared Beta mean and concentration. Unknown hyperparameters, edits and the support itself are not automatically learned.
+5. [Inference](../../crates/li-inference/src/population/general.rs) accepts sorted upper-triangle queries and fixed guides. Guides do not exclude partitions. Use exact enumeration up to eight observations. The matched samplers use auxiliary, partial, collapsed, uniform split or guided split updates. Indexed collapse uses a tree of sufficient statistics, including disjoint sibling sums for complementary mass. The retained target is scored in canonical order. Compensated withdrawal protects a surviving slot and empty slots are reset. The centered log contrast limit is 8,192 through eight rows and 131,072 above eight for scenario scoring and fitting. A refusal leaves the question unresolved. The limits are implementation guards, without a universal rounding theorem.
+6. [Decision comparison](../../crates/li-inference/src/population/general/decision.rs) consumes the retained joint law. A unique MAP over visited worlds, expected symmetric or asymmetric Binder loss, weighted correlation clustering and VI are advisory. Weighted correlation clustering uses the asymmetric Binder objective. Sampled loss search has restricted support. Ties withhold the labels. Unit-cost realized Binder loss is the fraction of incorrectly classified pairs. The whole-action synthetic curve selects unique proposals with posterior Binder risk below each reported cutoff, divides coverage by all 100 replicates including ties, and reports conditional observed loss and the fraction with at least one false merge. It is descriptive. Actual accepted coverage is zero.
+
+### Host custody
+
+Use an exclusive implementation of [Authority](../../crates/li-runtime/src/research.rs) and a private Book. The host must authorize the entire extraction, including negative reads and every training dependency, and keep the lease through use of the result. The host retains independently authenticated records and latest head. On reopening, verify all records and the head together. A lost prefix, changed input, changed selection or budget, uncertain write, permission withdrawal or disagreement with the independent approval withholds the result. Change the operation and link the predecessor for a new scientific revision. Event validity is half-open and transaction order strictly increases. The [bounded two-pass commitment](../../crates/li-storage/src/ledger/research.rs) includes domain and length. It supplies neither an issuer signature nor a durable store.
+
+The Book is an in-memory prototype. Existing durable v1 pathways retain their own contracts. Durable custody and recovery of the new full records, fencing across hosts, external sink atomicity and real deployment authority remain unproven. No Python result can be submitted as a trusted receipt. The unprivileged JSON bindings `general_fit`, `general_infer` and `general_decide` are research tools only. An input may provide either a typed projection or raw scenario tables to inference. Raw tables always have unverified origin. See [the executable request example](../../benchmarks/identity/general/methods.py) and [the typed experimental projection](../../benchmarks/identity/general/projection.py).
+
+## Reproduction on BuildBuddy
+
+Use a complete LI checkout with the pinned GOL and Galadril objects available read-only. Point `BB_RC` to an external private Bazel configuration containing the BuildBuddy remote header. Never put the header in the repository or command line. Work from a clean Git archive. The authority staging script reads GOL `e27d955f0ba812b97ff6047ca79a2f8abc5fe3ac` and the SpiceDB schema from Galadril `a2be7bb046064c86040136b83f96c89c55a11af2`.
+
+```bash
+set -euo pipefail
+revision=776d0455370d1cf39c0523779c71b069f10c6747
+git verify-commit "$revision"
+work=$(mktemp -d)
+git archive "$revision" | tar -xf - -C "$work"
+cd "$work"
+build/stage-authorities.sh "$GOL_REPO" "$GALADRIL_REPO"
+bazel --bazelrc="$BB_RC" test --config=buildbuddy \
+  --build_metadata=COMMIT_SHA="$revision" \
+  --build_metadata=REPO_URL=https://github.com/Aeluin-Technologies/LI-ESKG \
+  --build_metadata=ROLE=CI --remote_download_regex='.*test[.]log' \
+  --keep_going --nocache_test_results --jobs=20 //... //:magellan_catalogue
+```
+
+The general worker uses Rust 1.98.1, CPython 3.13.18, checksum-verified uv 0.13.10 and locked packages. [Bazel targets](../../BUILD.bazel) pin Linux amd64 image manifests for Rust, R and Python. Image pins do not attest the remote service, external package repositories or ongoing data availability. Record the invocation, exact commit and tree, target results and aggregate outputs. Test-result reuse is disabled. Bazel may reuse build inputs.
+
+For the scale and large bibliographic targets, [BuildBuddy resource properties](https://www.buildbuddy.io/docs/rbe-platforms/) are scheduling hints. Firecracker with CPU hint 5 and memory hint 31,250 MiB produced a guest with eight CPUs online, eight in affinity and 34,359,738,368 bytes of physical RAM. Recheck each execution. The worker verifies the Linux x86 RAM map, including the low reserved gap and excluding the PCI hole. Unknown cgroup files are recorded explicitly. Guest capacity does not establish host isolation or an unlimited CPU quota. An unrecognized map cannot qualify. Wall time starts before data preparation. Process accounting includes native and Python copies. Build, tool installation and queue time are in the separate remote test duration.
+
+### Reading evidence
+
+Keep the aggregation and original experiment revisions distinct. The [source inventory](../consolidation/README.md) records the superseded stack. The [qualification report](Results.md) links the measurements. The `general_evidence` target on the documentation revision checks hashes, populations, losses, repeated audits, abstention and the stated failures. It does not rerun or certify the original experiments.
