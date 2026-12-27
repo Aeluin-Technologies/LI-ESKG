@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path("docs/general/supplements")
 PANELS = ("sn", "restaurant", "cora", "abt_buy", "amazon_google", "dblp_acm")
+INDEPENDENT = "c2555fd8214e348a8a054b0c90d80fe0d4d0c43d"
 MATRIX = "1ce66801bfc096d502c4d68508fe69b0675b8bc6"
 RESCUE = "a803f1686e2f3c39d5c23bd3a9be5f9f4e3c13e5"
 GROUP = "4479fbb72553fe80c0870c32607c638910b169a3"
@@ -45,6 +46,7 @@ def snapshot() -> dict:
             c[:7]
             for c in (
                 MATRIX,
+                INDEPENDENT,
                 RESCUE,
                 GROUP,
                 RECOVERY,
@@ -70,6 +72,18 @@ def snapshot() -> dict:
             {"population_candidates", "design_2", "design_6"}
             | {"literal_" + name for name in PANELS},
             94,
+        ),
+        (
+            INDEPENDENT,
+            {
+                "general_independent_oracle",
+                "independent_dp",
+                "independent_mep",
+                "independent_504",
+                "independent_864",
+                "independent_4096",
+            },
+            9,
         ),
         (RESCUE, {"rescue_names", "rescue_fields"}, 4),
         (GROUP, {"group_" + name for name in PANELS}, 8),
@@ -1450,6 +1464,158 @@ def conditional(data: dict) -> None:
     require(totals == [822682, 2206], "F4 population")
 
 
+def independent(data: dict) -> None:
+    name = "general_independent_oracle"
+    exact = data[name]
+    cases = exact["cases"]
+    require(
+        exact["protocol"] == "I1"
+        and [(c["arm"], c["n"]) for c in cases]
+        == [(arm, n) for arm in ("dp", "mep") for n in range(2, 9)]
+        and sum(c["partitions"] for c in cases) == 10588
+        and all(
+            c["allocations"] == 2 * 4 ** c["n"] and 0 < c["acceptance"] <= 1
+            for c in cases
+        )
+        and 0
+        <= exact["maximum"]
+        == max(max(c["errors"].values()) for c in cases)
+        < 1e-10,
+        name,
+    )
+    methods = {"auxiliary", "partial", "collapsed", "uniform_split", "guided_split"}
+    sizes = {"empirical": 6600, "scenario": 200, "conditional": 6600, "stopping": 100}
+    for arm, attempts, links in (("dp", 5003654, 2095), ("mep", 966034, 477)):
+        name = "independent_" + arm
+        r = data[name]
+        a = r["verification"]
+        require(
+            r["protocol"] == "I1"
+            and r["arm"] == arm
+            and r["seed"] == 20270105
+            and r["worker"]["verified"] is True
+            and r["status"] == "indeterminate"
+            and r["n"] == 12
+            and r["queries"] == 66
+            and r["critical"] == 4
+            and r["replicates"] == sum(r["scenarios"]) == 100
+            and r["resamples"] == 2000
+            and r["reference"]["positive"] == links
+            and r["reference"]["n"] == 6600
+            and set(r["methods"]) == methods | {"direct"}
+            and a["family"] == 27000
+            and a["threshold"] == 0.05 / 27000
+            and a["tested"] == sum(sizes.values())
+            and a["missing"] == a["failed"] == 0
+            and a["accepted"] == 100 * r["direct_draws"] == 409600
+            and a["attempts"] == attempts <= a["generated"] <= attempts + 12700
+            and 0 < a["theoretical_min"] <= a["theoretical_max"] < 1
+            and 0 < a["conditional_se"] < a["empirical_se"] < 0.01
+            and set(a["tests"]) == set(sizes),
+            name,
+        )
+        for key, size in sizes.items():
+            item = a["tests"][key]
+            require(
+                item["tested"] == size
+                and item["failed"] == 0
+                and a["threshold"] < item["minimum"] <= 1,
+                name,
+            )
+        for key, m in r["methods"].items():
+            d = m["diagnostics"]
+            require(
+                m["completed"] == m["attempted"] == d["indeterminate"] == 100
+                and all(v == 0 for v in m["failures"].values())
+                and sum(d[k] for k in ("constant", "passed", "threshold", "undefined"))
+                == 7100
+                and d["constant"] > 0,
+                name,
+            )
+            for estimator in ("empirical", "conditional"):
+                v = m[estimator]
+                require(
+                    v["scores"]["n"] == 6600
+                    and v["scores"]["positive"] == links
+                    and v["mse"]["valid"] == 2000
+                    and v["mse"]["n"] == 100
+                    and len(v["worst"]) == 2
+                    and abs(v["worst"][0] - v["worst"][1]) < 1e-10,
+                    name,
+                )
+                if key != "direct":
+                    contrast = m["direct_minus_method_mse"][estimator]
+                    delta = (
+                        r["methods"]["direct"][estimator]["mse"]["mean"]
+                        - v["mse"]["mean"]
+                    )
+                    lower, upper = contrast["interval"]
+                    require(
+                        contrast["n"] == 100
+                        and contrast["valid"] == 2000
+                        and abs(contrast["mean"] - delta) < 1e-10
+                        and lower < 0
+                        and (
+                            upper < 0
+                            if estimator == "conditional" or arm == "dp"
+                            else upper > 0
+                        ),
+                        name,
+                    )
+    for n, attempts in ((504, 49849), (864, 49477), (4096, 50925)):
+        name = f"independent_{n}"
+        r = data[name]
+        differences = r["absolute_difference"]
+        require(
+            r["protocol"] == "I1"
+            and r["status"] == "indeterminate"
+            and r["worker"]["verified"] is True
+            and r["n"] == n
+            and r["fields"] == r["sources"] == r["queries"] == 16
+            and r["critical"] == 4
+            and r["guides"] == (200000 if n == 4096 else 8000)
+            and r["direct_draws"] == 4096
+            and r["cap"] == 131072
+            and r["budget"]
+            == {
+                "chains": 4,
+                "burn": 512,
+                "draws": 1024,
+                "seed": 20261227,
+                "bytes": 536870912,
+                "work": 10**11,
+            }
+            and r["direct_budget"] == {"bytes": 536870912, "work": 10**12}
+            and set(r["methods"]) == {"direct", "indexed_collapsed"}
+            and r["methods"]["direct"]["attempts"] == attempts
+            and set(differences) == {"conditional", "empirical"}
+            and r["usage"]["max_rss_kib"] <= 16 << 20,
+            name,
+        )
+        for v in differences.values():
+            require(
+                len(v["mean"]) == len(v["max"]) == 2
+                and all(
+                    0 <= x <= y <= 1 for x, y in zip(v["mean"], v["max"], strict=True)
+                )
+                and abs(v["max"][0] - v["max"][1]) < 1e-10,
+                name,
+            )
+        for key, m in r["methods"].items():
+            d = m["diagnostics"]
+            b = r["direct_budget" if key == "direct" else "budget"]
+            require(
+                "failure" not in m
+                and d["status"] == "indeterminate"
+                and sum(d[k] for k in ("constant", "passed", "threshold", "undefined"))
+                == 19
+                and 0 < m["work"] <= b["work"]
+                and 0 < m["bytes"] <= b["bytes"]
+                and 0 < m["including_setup_seconds"] <= 1800,
+                name,
+            )
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -1466,3 +1632,4 @@ if __name__ == "__main__":
     subset(reports)
     sample_risk(reports)
     pair_condition(reports)
+    independent(reports)
