@@ -60,6 +60,11 @@ via `general_subset_v1`. [X2](SampleRiskResults.md) compares restricted
 and global empirical decisions on identical draws via
 `general_sample_risk_v1`. Keep these exploratory optima confidential.
 Neither interface confers permission to link, persist or publish.
+[X3](PairConditionResults.md) estimates private co-reference and
+separation probabilities by integrating two assignments at a time.
+Use `general_pair_condition_v1` only with the host-pinned full roster,
+explicit selection and authenticated draws. The original diagnostics
+and mandatory abstention remain in force.
 The [same-worker control](HistoryControl.md) documents a GitHub performance
 alert. All studies withhold publication.
 
