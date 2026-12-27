@@ -15,9 +15,8 @@ from .learning_design import ABSENT, BUDGET, WEIGHTS, projection, row
 from .methods import PRIORS, solve
 from .oracle import _prior
 from .posterior import decide
+from .subset import LOSSES, reference
 from .test_learning import ROWS, direct
-
-LOSSES = ("Binder", "asymmetric", "VI")
 
 
 def request(n: int, prior: dict = PRIORS[2]) -> dict:
@@ -30,14 +29,6 @@ def request(n: int, prior: dict = PRIORS[2]) -> dict:
         "work": 10**12,
         "bytes": 536870912,
     }
-
-
-def reference(data: dict) -> dict:
-    """Check that the reference remains a private statistic."""
-    result = json.loads(licorne.general_subset_v1(json.dumps(data, allow_nan=False)))
-    if result["origin"] != "private_subset_v1" or result["publishable"] is not False:
-        raise ValueError("unexpected authority")
-    return result
 
 
 def distance(x, y) -> float:
@@ -203,7 +194,10 @@ class Subset(unittest.TestCase):
             distance(ref[k], flipped[k])
         distance(
             after["log_evidence"] - ref["log_evidence"],
-            math.log(0.5 / 0.05) + 5 * math.log(0.5 / 0.95),
+            math.fsum(
+                math.log(0.5 / (0.05 if r["fields"][0] is None else 0.95))
+                for r in data["projection"]["observations"]["rows"]
+            ),
         )
 
     def test_refusals(self):

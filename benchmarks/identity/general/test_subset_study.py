@@ -1,7 +1,9 @@
 """X1 design tests. Choosing an action never authorizes publication."""
 
 import unittest
+
 import numpy as np
+
 from . import subset_study as study
 
 
