@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from .pair_diagnostics import screen, contrast, combine
+from .pair_diagnostics import combine, contrast, screen
 
 
 class Diagnostic(unittest.TestCase):
