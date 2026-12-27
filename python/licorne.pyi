@@ -502,3 +502,15 @@ def population_sample(request: str) -> str:
 def partition_review(request: str) -> str:
     """Exact private loss comparison for 2–6 observations, without writes."""
     ...
+
+def general_fit(request: str) -> str:
+    """Fit a finite interaction grid to preauthorized training groups."""
+    ...
+
+def general_infer(request: str) -> str:
+    """Evaluate an unprivileged general research projection."""
+    ...
+
+def general_decide(request: str) -> str:
+    """Compare bounded research decisions without publishing identities."""
+    ...

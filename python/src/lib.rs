@@ -2,7 +2,9 @@
 
 mod async_runtime;
 mod core;
+mod dependence;
 mod errors;
+mod general;
 mod h3_provider;
 mod identity;
 mod inference;
@@ -37,6 +39,9 @@ use workspace::PyHotWorkspace;
 /// Registers the native `licorne` module and its validated adapters.
 #[pymodule(gil_used = false)]
 fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(dependence::general_fit, module)?)?;
+    module.add_function(wrap_pyfunction!(general::general_infer, module)?)?;
+    module.add_function(wrap_pyfunction!(general::general_decide, module)?)?;
     module
         .add_function(wrap_pyfunction!(identity::resolve_identity, module)?)?;
     module.add_function(wrap_pyfunction!(retrieval::retrieval, module)?)?;
