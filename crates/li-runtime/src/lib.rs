@@ -8,6 +8,7 @@
 pub mod identity;
 pub mod pipeline;
 pub mod population;
+pub mod research;
 pub mod sealed;
 
 pub use pipeline::{
