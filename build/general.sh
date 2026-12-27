@@ -42,7 +42,7 @@ case "$1" in
         "$PYO3_PYTHON" -B -m unittest general.test_learning
         exec "$PYO3_PYTHON" -B -m general.test_learning ;;
     token_oracle) exec "$PYO3_PYTHON" -B -m general.token_oracle ;;
-    token_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_token_copy ;;
+    token_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_token_copy general.test_token_panel ;;
     token_wire) exec "$PYO3_PYTHON" -B -m unittest general.test_token_wire ;;
     forest_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_forest ;;
     literal_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_literal general.test_group ;;
