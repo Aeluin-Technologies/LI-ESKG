@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use super::marks::{Arrival, Marks, Pair, Seated, Side, Single, Waiting};
 use super::{
-    Audit, Cell, Fallible, Invalid, Leaf, Parent, Problem, at, check,
+    Audit, Channel, Fallible, Invalid, Leaf, Parent, Problem, at, check,
 };
 
 #[derive(Default)]
@@ -16,7 +16,7 @@ struct Block {
 // For a latent child, reports of that child gain an additional factor.
 // The all-redraw term accounts for every omitted latent state.
 pub(super) fn training(
-    p: &Problem<'_>,
+    p: &Problem<'_, impl Channel>,
     audit: &mut Audit,
     live: &impl Fn() -> bool,
 ) -> Fallible<f64> {
@@ -237,7 +237,7 @@ fn combine(
 
 pub(super) fn coarse(
     node: Parent,
-    cell: Cell,
+    cell: impl Channel,
     a: &mut Audit,
     live: &impl Fn() -> bool,
 ) -> Fallible<Vec<Marks>> {

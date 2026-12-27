@@ -53,6 +53,8 @@ fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
         .add_function(wrap_pyfunction!(nested::general_nested_v1, module)?)?;
     module
         .add_function(wrap_pyfunction!(nested::general_nested_v2, module)?)?;
+    module
+        .add_function(wrap_pyfunction!(nested::general_nested_v3, module)?)?;
     module.add_function(wrap_pyfunction!(
         independent::general_independent_v1,
         module

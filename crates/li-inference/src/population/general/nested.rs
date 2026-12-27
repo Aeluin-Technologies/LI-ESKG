@@ -32,7 +32,36 @@ pub enum Cell {
     /// Both sources have high fine preservation.
     HighHigh,
 }
-impl Cell {
+/// Two finite source preservation rates for a fixed half-coarse channel.
+/// Neither a posterior weight nor a source identification claim.
+#[derive(Clone, Copy)]
+pub struct Retention([f64; 2]);
+
+impl Retention {
+    /// Check the two coordinates before evaluating any report.
+    ///
+    /// # Errors
+    /// Rejects nonfinite values and rates outside the admitted interior.
+    pub fn new(rates: [f64; 2]) -> Result<Self, SolveError> {
+        if rates.iter().all(|x| (1e-8..=1. - 1e-8).contains(x)) {
+            Ok(Self(rates))
+        } else {
+            Err(Invalid)
+        }
+    }
+}
+
+trait Channel: Copy {
+    fn rates(self) -> ([f64; 2], f64);
+}
+
+impl Channel for Retention {
+    fn rates(self) -> ([f64; 2], f64) {
+        (self.0, 0.5)
+    }
+}
+
+impl Channel for Cell {
     fn rates(self) -> ([f64; 2], f64) {
         match self {
             Self::Joint => ([0.5; 2], 0.),
@@ -47,11 +76,11 @@ impl Cell {
 }
 
 /// One bounded experiment with preauthorized T and U rosters.
-pub struct Problem<'a> {
+pub struct Problem<'a, C = Cell> {
     /// Standard M-EP(1,0) only.
     pub selection: Selection,
     /// Predeclared rate cell.
-    pub cell: Cell,
+    pub cell: C,
     /// Fine keys of labelled training reports.
     pub training: &'a [usize],
     /// Source indices of training reports.
@@ -148,7 +177,7 @@ fn dense(v: impl Iterator<Item = usize>) -> Fallible<usize> {
     Ok(n)
 }
 
-fn validate(p: &Problem<'_>) -> Fallible<()> {
+fn validate(p: &Problem<'_, impl Channel>) -> Fallible<()> {
     let t = p.training.len();
     let n = p.observed.len();
     if !(2..=512).contains(&t) ||
@@ -205,7 +234,7 @@ impl Parent {
     }
 }
 
-fn groups(p: &Problem<'_>) -> Fallible<Vec<Parent>> {
+fn groups(p: &Problem<'_, impl Channel>) -> Fallible<Vec<Parent>> {
     let n = p.observed.len() as f64;
     let mut by_parent =
         BTreeMap::<usize, BTreeMap<usize, Vec<(usize, usize)>>>::new();
@@ -263,7 +292,10 @@ fn groups(p: &Problem<'_>) -> Fallible<Vec<Parent>> {
     Ok(out)
 }
 
-fn reserve(p: &Problem<'_>, nodes: &[Parent]) -> Fallible<(u64, u64)> {
+fn reserve(
+    p: &Problem<'_, impl Channel>,
+    nodes: &[Parent],
+) -> Fallible<(u64, u64)> {
     let t = p.training.len() as u64;
     let n = p.observed.len() as u64;
     let mut work = 128 * (t + n + 1).pow(2) + 128 * (n + 1).pow(3);
@@ -291,13 +323,29 @@ pub fn infer(p: &Problem<'_>, live: impl Fn() -> bool) -> Fallible<Estimate> {
     sum(p, prepare(p, &live)?, live)
 }
 
+/// Evaluate a single explicit-rate cell on the complete roster. The
+/// research host owns the training distribution and mixing weights.
+///
+/// # Errors
+/// Returns the same validation, budget, cancellation and numerical
+/// failures as [infer]. No structural classification is inferred.
+pub fn infer_at(
+    p: &Problem<'_, Retention>,
+    live: impl Fn() -> bool,
+) -> Fallible<Estimate> {
+    sum(p, prepare(p, &live)?, live)
+}
+
 struct Plan {
     nodes: Vec<Parent>,
     work: u64,
     bytes: u64,
 }
 
-fn prepare(p: &Problem<'_>, live: &impl Fn() -> bool) -> Fallible<Plan> {
+fn prepare(
+    p: &Problem<'_, impl Channel>,
+    live: &impl Fn() -> bool,
+) -> Fallible<Plan> {
     check(live)?;
     validate(p)?;
     let nodes = groups(p)?;
@@ -306,7 +354,7 @@ fn prepare(p: &Problem<'_>, live: &impl Fn() -> bool) -> Fallible<Plan> {
 }
 
 fn sum(
-    p: &Problem<'_>,
+    p: &Problem<'_, impl Channel>,
     plan: Plan,
     live: impl Fn() -> bool,
 ) -> Fallible<Estimate> {
@@ -350,6 +398,42 @@ mod tests {
     use std::cell::Cell as Polls;
 
     use super::*;
+    #[test]
+    fn continuous_admission_and_cancellation() -> Result<(), SolveError> {
+        for f in [0., 1., -0.1, f64::INFINITY, f64::NAN] {
+            assert!(Retention::new([0.3, f]).is_err());
+            assert!(Retention::new([f, 0.3]).is_err());
+        }
+        let p = Problem {
+            selection: Selection {
+                profile: Profile::StandardEntityResolution,
+                prior: Prior::MicroEp {
+                    lambda_ppm: 1_000_000,
+                    discount_ppm: 0,
+                },
+            },
+            cell: Retention::new([1e-8, 1. - 1e-8])?,
+            training: &[0, 1],
+            labels: &[0, 0],
+            train_sources: &[0, 1],
+            observed: &[0, 1],
+            sources: &[1, 0],
+            parent: &[0, 0],
+            fine: &[0.1, 0.1],
+            coarse: &[0.3],
+            bytes: 268_435_456,
+            work: 60_000_000_000,
+        };
+        let polls = Polls::new(0);
+        let got = infer_at(&p, || {
+            polls.set(polls.get() + 1);
+            polls.get() < 3
+        });
+        assert!(matches!(got, Err(SolveError::Cancelled)));
+        assert_eq!(polls.get(), 3);
+        Ok(())
+    }
+
     #[test]
     fn cancel_during_marked_convolution() {
         let mut audit = Audit::default();

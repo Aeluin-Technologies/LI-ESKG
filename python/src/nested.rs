@@ -3,7 +3,7 @@ use li_core::dependence::wire;
 use li_core::partition::Selection;
 use li_inference::finite::SolveError;
 use li_inference::population::general::nested::{
-    Cell, Problem, Resolution, infer, infer_rates,
+    Cell, Problem, Resolution, Retention, infer, infer_at, infer_rates,
 };
 use pyo3::exceptions::PyKeyboardInterrupt;
 use pyo3::prelude::*;
@@ -15,12 +15,19 @@ use crate::errors::value_error;
 
 const INVALID: &str = "invalid private nested request";
 
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum Parameter {
+    Preset(String),
+    Explicit([f64; 2]),
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Input {
     #[serde(deserialize_with = "crate::key::selection")]
     selection: Selection,
-    cell: String,
+    cell: Parameter,
     training: Vec<usize>,
     labels: Vec<usize>,
     train_sources: Vec<usize>,
@@ -38,7 +45,7 @@ struct Output {
     origin: &'static str,
     publishable: bool,
     abstain: bool,
-    cell: String,
+    cell: Parameter,
     #[serde(skip_serializing_if = "Option::is_none")]
     resolution: Option<[&'static str; 3]>,
     groups: Vec<usize>,
@@ -70,10 +77,75 @@ pub(crate) fn general_nested_v2(
     run(py, request, Version::Rates)
 }
 
+/// Evaluate one explicit retention vector without accepting any caller
+/// weight, training membership on U, or structural resolution claim.
+#[pyfunction]
+pub(crate) fn general_nested_v3(
+    py: Python<'_>,
+    request: &Bound<'_, PyString>,
+) -> PyResult<String> {
+    run(py, request, Version::Explicit)
+}
+
 #[derive(Clone, Copy)]
 enum Version {
     Cell,
     Rates,
+    Explicit,
+}
+
+enum Call {
+    Cell(Cell),
+    Rates(Cell),
+    Explicit(Retention),
+}
+
+impl Input {
+    fn problem<C>(&self, cell: C) -> Problem<'_, C> {
+        Problem {
+            selection: self.selection,
+            cell,
+            training: &self.training,
+            labels: &self.labels,
+            train_sources: &self.train_sources,
+            observed: &self.observed,
+            sources: &self.sources,
+            parent: &self.parent,
+            fine: &self.fine,
+            coarse: &self.coarse,
+            work: self.work,
+            bytes: self.bytes,
+        }
+    }
+
+    fn call(&self, version: Version) -> PyResult<Call> {
+        match (&self.cell, version) {
+            (Parameter::Explicit(pair), Version::Explicit) => {
+                Retention::new(*pair)
+                    .map(Call::Explicit)
+                    .map_err(|_| value_error(INVALID))
+            },
+            (Parameter::Preset(name), Version::Cell | Version::Rates) => {
+                let cell = match name.as_str() {
+                    "joint" => Cell::Joint,
+                    "equal" => Cell::Equal,
+                    "partial" => Cell::Partial,
+                    "low_low" => Cell::LowLow,
+                    "low_high" => Cell::LowHigh,
+                    "high_low" => Cell::HighLow,
+                    "high_high" => Cell::HighHigh,
+                    _ => return Err(value_error(INVALID)),
+                };
+
+                Ok(if matches!(version, Version::Cell) {
+                    Call::Cell(cell)
+                } else {
+                    Call::Rates(cell)
+                })
+            },
+            _ => Err(value_error(INVALID)),
+        }
+    }
 }
 
 fn name(status: Resolution) -> &'static str {
@@ -97,33 +169,10 @@ fn run(
         return Err(value_error(INVALID));
     }
     let data: Input = decode(raw).map_err(|_| value_error(INVALID))?;
-    let cell = match data.cell.as_str() {
-        "joint" => Cell::Joint,
-        "equal" => Cell::Equal,
-        "partial" => Cell::Partial,
-        "low_low" => Cell::LowLow,
-        "low_high" => Cell::LowHigh,
-        "high_low" => Cell::HighLow,
-        "high_high" => Cell::HighHigh,
-        _ => return Err(value_error(INVALID)),
-    };
+    let call = data.call(version)?;
     py.check_signals()?;
     let (result, resolution) = py
         .detach(|| {
-            let p = Problem {
-                selection: data.selection,
-                cell,
-                training: &data.training,
-                train_sources: &data.train_sources,
-                labels: &data.labels,
-                observed: &data.observed,
-                sources: &data.sources,
-                parent: &data.parent,
-                fine: &data.fine,
-                coarse: &data.coarse,
-                work: data.work,
-                bytes: data.bytes,
-            };
             let ticks = std::cell::Cell::new(0u64);
             let live = || {
                 let next = ticks.get() + 1;
@@ -131,20 +180,20 @@ fn run(
                 !next.is_multiple_of(16) ||
                     Python::attach(|py| py.check_signals().is_ok())
             };
-            match version {
-                Version::Cell => {
-                    infer(&p, live).map(|estimate| (estimate, None))
-                },
-                Version::Rates => {
-                    infer_rates(&p, live).map(|(estimate, design)| {
+            match call {
+                Call::Explicit(cell) => infer_at(&data.problem(cell), live)
+                    .map(|estimate| (estimate, None)),
+                Call::Cell(cell) => infer(&data.problem(cell), live)
+                    .map(|estimate| (estimate, None)),
+                Call::Rates(cell) => infer_rates(&data.problem(cell), live)
+                    .map(|(estimate, design)| {
                         let stages = [
                             design.training,
                             design.prediction,
                             design.combined,
                         ];
                         (estimate, Some(stages.map(name)))
-                    })
-                },
+                    }),
             }
         })
         .map_err(|err| match err {
@@ -159,6 +208,7 @@ fn run(
         origin: match version {
             Version::Cell => "private_nested_v1",
             Version::Rates => "private_nested_v2",
+            Version::Explicit => "private_nested_v3",
         },
         resolution,
         publishable: false,
