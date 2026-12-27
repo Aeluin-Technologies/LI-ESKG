@@ -491,6 +491,11 @@ def partition_registry() -> str:
     """JSON inventory of profiles, properties, routes and parameter names."""
     ...
 
+def latent_sample(request: str) -> str:
+    """Sample categorical-redraw/v1 on an authorized research projection."""
+    ...
+
+
 def population_sample(request: str) -> str:
     """Run global population-gibbs/v1 on authorized energies without publication."""
     ...

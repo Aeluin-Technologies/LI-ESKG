@@ -6,6 +6,7 @@ mod errors;
 mod h3_provider;
 mod identity;
 mod inference;
+mod latent;
 mod model;
 mod partition;
 mod population;
@@ -57,6 +58,7 @@ fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
         population::population_sample,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(latent::latent_sample, module)?)?;
     module.add_class::<PyGeoPoint>()?;
     module.add_class::<PySpatialComponent>()?;
     module.add_class::<PyCovariance2D>()?;

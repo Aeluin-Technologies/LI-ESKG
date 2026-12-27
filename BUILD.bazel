@@ -300,3 +300,19 @@ qualification_test(
     },
     timeout = "short",
 )
+
+[
+    qualification_test(
+        name = "latent_" + panel,
+        args = ["latent", panel],
+        inputs = [":workspace"] + glob([
+            "providers/splink/pyproject.toml",
+            "providers/splink/src/**/*.py",
+            "providers/splink/uv.lock",
+            "providers/splink/integration/**/*.py",
+        ]),
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for panel in ["sn", "restaurant", "triples", "pairs", "known"]
+]

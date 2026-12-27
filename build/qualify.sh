@@ -49,7 +49,7 @@ if [[ "$1" == workspace ]]; then
 fi
 uv sync --project providers/splink --python 3.13 --locked --no-dev --no-install-project --no-build
 export PYO3_PYTHON="$UV_PROJECT_ENVIRONMENT/bin/python"
-if [[ "$1" == population || "$1" == balanced ]]; then
+if [[ "$1" == population || "$1" == balanced || "$1" == latent ]]; then
     cargo --config 'profile.dev.package.li-inference.opt-level=3' build --locked -p licorne --features pyo3/extension-module
 else
     cargo build --locked -p licorne --features pyo3/extension-module
@@ -112,6 +112,13 @@ if [[ "$1" == population || "$1" == balanced ]]; then
         exec "$PYO3_PYTHON" -B benchmarks/identity/population.py "--${3:-balanced}" "$2"
     fi
     exec "$PYO3_PYTHON" -B benchmarks/identity/population.py
+fi
+if [[ "$1" == latent ]]; then
+    export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MPLBACKEND=Agg
+    export PYTHONPATH="$PWD/benchmarks/li-d1:$PWD/providers/splink/integration:$PYTHONPATH"
+    uv pip install --python "$PYO3_PYTHON" --no-build numpy==2.3.5 scipy==1.16.3 arviz==0.22.0
+    "$PYO3_PYTHON" -B -m unittest discover -s benchmarks/identity -p 'test_latent*.py'
+    exec "$PYO3_PYTHON" -B benchmarks/identity/latent.py "$2"
 fi
 if [[ "$1" == population_candidates ]]; then
     export PYTHONPATH="$PWD/benchmarks/li-d1:$PYTHONPATH"
