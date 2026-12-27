@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path("docs/general/supplements")
 PANELS = ("sn", "restaurant", "cora", "abt_buy", "amazon_google", "dblp_acm")
-CONTINUOUS = "a2b8493722661bc15d75faebf9066357999cc5f6"
+CONTINUOUS = "e3eb0a544b496ec8eaa8a26f9ed2151533fe0333"
 RESOLUTION = "4556753afc9b357765b50be054a28a9fb0917a58"
 NESTED = "418c0610bcdf85069b48d4d7edecc728d3dbc3aa"
 KEY = "7d8d2a7c6ea8e734dc97952f3749b05438a78ea9"
@@ -2489,6 +2489,10 @@ def continuous_sources(data: dict) -> None:
         require(
             all(type(v) is int and v >= 0 for v in lost.values())
             and all(
+                k in lost and k + "_division" in lost
+                for k in ("full_nodes", "split_nodes", "grid_cells", "hyperstates")
+            )
+            and all(
                 lost[k] == 0
                 for k in (
                     "tails",
@@ -2496,6 +2500,8 @@ def continuous_sources(data: dict) -> None:
                     "prediction",
                     "hyperweights",
                     "grid_endpoints",
+                    "grid_cells_division",
+                    "hyperstates_division",
                 )
             ),
             "K4 required support",
