@@ -81,6 +81,30 @@
     "tracked_files": 525,
     "tree": "6c17154e3d6c4e3b915602ad86f991a47b27c754"
   },
+  "674d2dc": {
+    "commit": "674d2dc5d76988ea5c1a1b3889d8e60c6dad8636",
+    "invocation": "01ca10f5-efcc-4c03-b52a-022f1359b7ae",
+    "passed": 7,
+    "seconds": {
+      "forest_abt_buy": 34.9,
+      "forest_amazon_google": 39.2,
+      "forest_cora": 25.1,
+      "forest_dblp_acm": 36.8,
+      "forest_restaurant": 34.8,
+      "forest_sn": 38.7
+    },
+    "sha256": {
+      "forest_abt_buy": "72252faebf889cd5135032e3a68970ea395c5133ae39384f36ba62a2a6e3583e",
+      "forest_amazon_google": "03ac4cf8cb9b2aacf51c0153ac7cb777936b6afa4a97e54167cc4487db776c4c",
+      "forest_cora": "ae2927429d1f1b8861841b900fbfc6c726da3cd9e05a8734c158367af6e09252",
+      "forest_dblp_acm": "9cb2cbab89e1aeb423460f0d1133c316aaab6e11a8901fcf7e5982f663ec269e",
+      "forest_restaurant": "eb32311b4b2e23bdd069dd081c8113514b0395264daec79e19ba56a0d9a64ac1",
+      "forest_sn": "847cd49faa5c3936c27130924f9c80ac9853e933e4f1c1871a76859401fa35b3"
+    },
+    "test_cache": false,
+    "tracked_files": 544,
+    "tree": "7505c8aaa035f021e51d648b92dd0b8fe312ba51"
+  },
   "9c149e1": {
     "commit": "9c149e12b1d1880e13e5bf9d202d43fd3d1e34fb",
     "invocation": "feaf2f6c-1b15-4f20-aca0-e6f8a7f144f4",

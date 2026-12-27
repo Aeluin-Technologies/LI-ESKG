@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import math
 from pathlib import Path
 
 ROOT = Path("docs/general/supplements")
@@ -13,6 +14,7 @@ GROUP = "4479fbb72553fe80c0870c32607c638910b169a3"
 RECOVERY = "9c149e12b1d1880e13e5bf9d202d43fd3d1e34fb"
 EXTENSION = "4c80cb08f46d840a6c462b51dde37e467bd43065"
 ORBIT = "3b650d50a5e1fe76ee33da29a6b8227541d774d6"
+FOREST = "674d2dc5d76988ea5c1a1b3889d8e60c6dad8636"
 
 
 def require(condition: bool, key: str) -> None:
@@ -28,7 +30,7 @@ def snapshot() -> dict:
     manifest = json.loads((ROOT / "manifest.json").read_text())
     require(
         set(manifest)
-        == {c[:7] for c in (MATRIX, RESCUE, GROUP, RECOVERY, EXTENSION, ORBIT)},
+        == {c[:7] for c in (MATRIX, RESCUE, GROUP, RECOVERY, EXTENSION, ORBIT, FOREST)},
         "manifest",
     )
     reports = {}
@@ -44,6 +46,7 @@ def snapshot() -> dict:
         (RECOVERY, {"general_recovery"}, 2),
         (EXTENSION, {"general_recovery_extension"}, 3),
         (ORBIT, {"general_orbit"}, 1),
+        (FOREST, {"forest_" + name for name in PANELS}, 7),
     ):
         entry = manifest[commit[:7]]
         require(
@@ -347,6 +350,93 @@ def orbits(data: dict) -> None:
                 require(x["point_criteria"][str(margin)][metric] == expected, name)
 
 
+def forests(data: dict) -> None:
+    for stream, name in enumerate(PANELS, 100):
+        r = data["forest_" + name]
+        earlier = data["literal_" + name]
+        n = r["roster"]
+        require(
+            r["protocol"] == "F1"
+            and r["seed"] == 20261230
+            and r["resamples"] == 2000
+            and r["stream"] == stream
+            and all(
+                r[k] == earlier[k]
+                for k in (
+                    "dataset",
+                    "selection",
+                    "training",
+                    "roster",
+                    "units",
+                    "universe",
+                )
+            )
+            and 2 <= n <= 512
+            and 2 <= r["training"] <= 512
+            and 0 < r["complete_training_links"] <= math.comb(r["training"], 2)
+            and r["recurrence_terms"]
+            == 400 * sum(i * i for i in range(n))
+            <= 17843302400,
+            name,
+        )
+        channels = {"joint", "independent"}
+        controls = {"prevalence", "splink"}
+        universe = earlier["scores"]["splink"]
+        require(
+            set(r["scores"]) == set(r["intervals"]) == channels | controls
+            and set(r["diagnostics"]) == channels
+            and set(r["differences"])
+            == {"joint_minus_" + k for k in controls | {"independent"}},
+            name,
+        )
+        for predictions in (r["intervals"], r["differences"]):
+            for interval in predictions.values():
+                require(set(interval) == {"brier", "log_loss"}, name)
+                for bounds in interval.values():
+                    lower, upper = bounds["interval"]
+                    require(
+                        bounds["valid"] == 2000
+                        and math.isfinite(lower)
+                        and math.isfinite(upper)
+                        and lower <= upper,
+                        name,
+                    )
+        for key, score in r["scores"].items():
+            require(
+                score["n"] == universe["n"]
+                and score["positive"] == universe["positive"]
+                and sum(b[2] for b in score["bins"]) == score["n"]
+                and 0 <= score["brier"] <= 1
+                and 0 <= score["ece"] <= 1
+                and 0 <= score["average_precision"] <= 1
+                and math.isfinite(score["log_loss"])
+                and score["log_loss"] >= 0,
+                name,
+            )
+            if key in controls:
+                require(
+                    all(
+                        abs(score[k] - earlier["scores"][key][k]) < 1e-10
+                        for k in ("brier", "log_loss")
+                    ),
+                    name,
+                )
+        for diag in r["diagnostics"].values():
+            require(
+                diag["orders"] == 100
+                and 0 <= diag["reference_spread"] < 1e-10
+                and math.isfinite(diag["log_evidence"])
+                and diag["log_evidence"] <= 0
+                and 0 <= diag["mean_range"] <= diag["max_range"] <= 1
+                and 0 <= diag["over_tenth"] <= universe["n"]
+                and 0.01 - 1e-10 <= diag["max_weight"] <= 1 + 1e-10
+                and 1 - 1e-10 <= diag["effective_orders"] <= 100 + 1e-10
+                and 1 - 1e-10 <= diag["max_weight"] * diag["effective_orders"]
+                and diag["max_weight"] ** 2 * diag["effective_orders"] <= 1 + 1e-10,
+                name,
+            )
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -355,3 +445,4 @@ if __name__ == "__main__":
     groups(reports)
     recovery(reports)
     orbits(reports)
+    forests(reports)
