@@ -3,9 +3,11 @@
 //! No receipt, production dispatch, release decision or external authority.
 
 mod background;
+mod partition;
 mod tilt;
 
 use background::Base;
+pub use partition::{PartitionMass, PartitionScore, partition_score};
 use tilt::Tilt;
 
 use super::{Fallible, Invalid, Numeric, SolveError, at, at_mut, check};

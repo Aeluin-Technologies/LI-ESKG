@@ -58,6 +58,10 @@ fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
         subset::general_pair_condition_v1,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(
+        token::general_token_partition_v1,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(token::general_token_v1, module)?)?;
     module.add_function(wrap_pyfunction!(
         token::general_token_strength_v1,

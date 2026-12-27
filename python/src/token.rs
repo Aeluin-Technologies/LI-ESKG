@@ -1,4 +1,6 @@
 //! Confidential F2 research path. No link, evidence or authority input.
+mod partition;
+
 use std::cell::Cell;
 
 use li_core::dependence::wire;
@@ -6,6 +8,7 @@ use li_inference::finite::SolveError;
 use li_inference::population::general::token::{
     Arm, Design, Problem, Report, Strength, channel, joint_channel,
 };
+pub(crate) use partition::general_token_partition_v1;
 use pyo3::prelude::*;
 use pyo3::types::PyString;
 use serde::{Deserialize, Serialize};
@@ -181,6 +184,16 @@ pub(crate) fn general_token_v1(
     Ok(result)
 }
 
+fn parse_strength(tag: &str) -> PyResult<Strength> {
+    match tag {
+        "half" => Ok(Strength::Half),
+        "unit" => Ok(Strength::Unit),
+        "three_halves" => Ok(Strength::ThreeHalves),
+        "double" => Ok(Strength::Double),
+        _ => Err(value_error(INVALID)),
+    }
+}
+
 /// Evaluate one fixed F3 strength on preauthorized reports without a receipt.
 #[pyfunction]
 pub(crate) fn general_token_strength_v1(
@@ -193,13 +206,7 @@ pub(crate) fn general_token_strength_v1(
         return Err(value_error(INVALID));
     }
     let data: FittedInput = decode(raw)?;
-    let strength = match data.strength.as_str() {
-        "half" => Strength::Half,
-        "unit" => Strength::Unit,
-        "three_halves" => Strength::ThreeHalves,
-        "double" => Strength::Double,
-        _ => return Err(value_error(INVALID)),
-    };
+    let strength = parse_strength(&data.strength)?;
     let input = Input {
         training: data.training,
         groups: data.groups,

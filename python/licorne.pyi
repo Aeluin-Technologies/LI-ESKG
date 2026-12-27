@@ -503,6 +503,9 @@ def partition_review(request: str) -> str:
     """Exact private loss comparison for 2–6 observations, without writes."""
     ...
 
+def general_token_partition_v1(request: str) -> str:
+    """Score one authorized complete partition over the private finite order design."""
+
 def general_token_strength_v1(request: str) -> str:
     """Evaluate one renormalized private joint distortion from the fixed research grid."""
 
