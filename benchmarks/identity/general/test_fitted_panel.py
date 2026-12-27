@@ -36,6 +36,13 @@ class PanelTests(unittest.TestCase):
                     draws["joint"] - (1 + margin / 100) * draws[name],
                 )
 
+    def test_control_failure_invalidates_the_experiment(self):
+        with (
+            patch.object(panel, "evaluate", side_effect=ArithmeticError("control")),
+            self.assertRaises(ArithmeticError),
+        ):
+            panel.run("sn", False)
+
     def test_refusals(self):
         for exc, reason in (
             (InsufficientFrame, "insufficient_support"),
