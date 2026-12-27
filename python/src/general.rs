@@ -180,7 +180,9 @@ fn assess(data: Assessment) -> PyResult<String> {
         .map(|world| {
             world
                 .as_bytes()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|part| {
                     std::str::from_utf8(part)
                         .ok()
