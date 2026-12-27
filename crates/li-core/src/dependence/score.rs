@@ -24,6 +24,16 @@ pub(super) fn lse(values: &[f64]) -> Result<f64, ModelError> {
     result.is_finite().then_some(result).ok_or(ModelError::Mass)
 }
 
+// Do not let a large residual common offset swamp a scenario log weight or
+// a small prior contrast. The small-roster envelope also applies to fitting.
+// At larger scale cap at 2^17 (binary64 spacing at most 2^-35).
+pub(super) fn contrast(value: f64, n: usize) -> Result<f64, ModelError> {
+    let bound = if n <= 8 { 8192. } else { 131072. };
+    (value.abs() <= bound)
+        .then_some(value)
+        .ok_or(ModelError::Mass)
+}
+
 impl Law {
     /// Integrated absolute log mass of a single, possibly empty entity.
     pub fn block(
@@ -113,7 +123,7 @@ impl Law {
             self.accumulate(t, rows, &mut terms)?;
             masses.push(lse(&terms)?);
         }
-        Ok(sum(masses.into_iter()))
+        contrast(sum(masses.into_iter()), self.size())
     }
 
     /// Absolute log mass with one shared scenario per entire roster.

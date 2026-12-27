@@ -64,7 +64,7 @@ fn exhaustive_worlds_and_common_offsets() -> Test {
 }
 
 #[test]
-fn all_five_moves_target_the_same_mixture() -> Test {
+fn all_five_moves_and_indexed_collapse_target_the_same_mixture() -> Test {
     let law = fixture(4, -4.)?;
     let mut r = request();
     r.queries = &[(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
@@ -75,6 +75,7 @@ fn all_five_moves_target_the_same_mixture() -> Test {
         Method::Collapsed,
         Method::UniformSplit,
         Method::GuidedSplit,
+        Method::IndexedCollapsed,
     ] {
         r.method = method;
         if method == Method::GuidedSplit {
@@ -84,6 +85,23 @@ fn all_five_moves_target_the_same_mixture() -> Test {
         assert_eq!(run, infer(&law, &r, || true)?);
         assert_eq!(run.masses, vec![1. / 4096.; 4096]);
         assert_eq!(run.scenarios.len(), 4096);
+        if method == Method::IndexedCollapsed {
+            use li_inference::population::general::decision::{
+                Posterior, compare,
+            };
+            let actions = compare(
+                Posterior {
+                    worlds: &run.report.worlds,
+                    masses: &run.masses,
+                    scores: &run.report.log_weights,
+                    exact: false,
+                },
+                2.,
+                1.,
+                || true,
+            )?;
+            assert!(!actions.is_empty());
+        }
         for ((&(i, j), &p), &est) in r
             .queries
             .iter()
@@ -171,6 +189,21 @@ fn opposing_scenario_offsets_must_not_erase_prior_odds() -> Test {
         theta_ppm: 1_100_000,
         discount_ppm: 0,
     };
+    for method in [Method::Collapsed, Method::IndexedCollapsed] {
+        let q = Request { method, ..r };
+        assert_eq!(infer(&law, &q, || true), Err(SolveError::Numeric));
+    }
+    let training = li_core::dependence::Training {
+        groups: vec![0, 1],
+        responses: None,
+        features: vec![],
+        betas: vec![vec![], vec![]],
+        penalty: 0.,
+    };
+    assert!(matches!(
+        law.fit(&training),
+        Err(li_core::dependence::ModelError::Mass)
+    ));
     match infer(&law, &r, || true) {
         Err(SolveError::Numeric) => (),
         Ok(run) => assert!(

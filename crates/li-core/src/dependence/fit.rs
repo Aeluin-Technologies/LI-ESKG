@@ -185,11 +185,15 @@ impl Law {
                 }
                 masses.push(lse(&terms)?);
             }
-            let centered = sum(masses.into_iter());
+            let centered =
+                super::score::contrast(sum(masses.into_iter()), self.size())?;
             log_evidence.push(centered + self.total_offset());
             let penalty =
                 0.5 * design.penalty * sum(beta.iter().map(|x| x * x));
-            grid.push(scenario.log_weight - penalty + centered);
+            grid.push(super::score::contrast(
+                scenario.log_weight - penalty + centered,
+                self.size(),
+            )?);
             priors.push(prior);
         }
         let weights = normalized(&grid)?;
