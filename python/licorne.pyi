@@ -503,6 +503,10 @@ def partition_review(request: str) -> str:
     """Exact private loss comparison for 2–6 observations, without writes."""
     ...
 
+def general_sample_risk_v1(request: str) -> str:
+    """Compare hypothetical private actions from equal-weight partition draws."""
+    ...
+
 def general_subset_v1(request: str) -> str:
     """Return private exact marginals and loss summaries through twelve rows."""
     ...

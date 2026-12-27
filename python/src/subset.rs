@@ -3,6 +3,7 @@ use std::cell::Cell;
 
 use li_core::dependence::{Projection, wire};
 use li_core::partition::Selection;
+use li_inference::population::general::subset::empirical::{Sample, minimize};
 use li_inference::population::general::subset::{
     Problem, Reference, reference,
 };
@@ -99,6 +100,70 @@ pub(crate) fn general_subset_v1(
     py.check_signals()?;
     let input: Input = decode(text(request)?)?;
     let result = py.detach(move || solve(input))?;
+    py.check_signals()?;
+    Ok(result)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Draws {
+    draws: Vec<Vec<usize>>,
+    merge_cost: f64,
+    split_cost: f64,
+    work: u64,
+    bytes: u64,
+}
+
+#[derive(Serialize)]
+struct Choices {
+    origin: &'static str,
+    publishable: bool,
+    abstain: bool,
+    minimum: [f64; 3],
+    runner_up: [f64; 3],
+    labels: [Option<Vec<usize>>; 3],
+    work: u64,
+    bytes: u64,
+}
+
+fn empirical(input: Draws) -> PyResult<String> {
+    let p = Sample {
+        draws: &input.draws,
+        merge_cost: input.merge_cost,
+        split_cost: input.split_cost,
+        work: input.work,
+        bytes: input.bytes,
+    };
+    let polls = Cell::new(0u32);
+    let r = minimize(&p, || {
+        polls.set(polls.get().wrapping_add(1));
+        !polls.get().is_multiple_of(256) ||
+            Python::attach(|py| py.check_signals().is_ok())
+    })
+    .map_err(|_| value_error(INVALID))?;
+    let output = Choices {
+        origin: "private_sample_risk_v1",
+        publishable: false,
+        abstain: true,
+        minimum: r.minimum,
+        runner_up: r.runner_up,
+        labels: r.labels,
+        work: r.work,
+        bytes: r.bytes,
+    };
+    wire::encode_bounded(&output, 16 * 1024).map_err(|_| value_error(INVALID))
+}
+
+/// Compare private empirical optima from authorized equal-weight draws.
+/// Hypothetical labels are confidential and carry no publication rights.
+#[pyfunction]
+pub(crate) fn general_sample_risk_v1(
+    py: Python<'_>,
+    request: &Bound<'_, PyString>,
+) -> PyResult<String> {
+    py.check_signals()?;
+    let input: Draws = decode(text(request)?)?;
+    let result = py.detach(move || empirical(input))?;
     py.check_signals()?;
     Ok(result)
 }

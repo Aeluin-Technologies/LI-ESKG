@@ -49,6 +49,10 @@ fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(study::general_study_v1, module)?)?;
     module
         .add_function(wrap_pyfunction!(subset::general_subset_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        subset::general_sample_risk_v1,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(general::general_decide, module)?)?;
     module
         .add_function(wrap_pyfunction!(identity::resolve_identity, module)?)?;
