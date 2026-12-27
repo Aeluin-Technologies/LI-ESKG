@@ -11,6 +11,10 @@ ln -s "$CARGO_TARGET_DIR/debug/liblicorne.so" "$TEST_TMPDIR/bin/licorne.so"
 export PYTHONPATH="$PWD/benchmarks/identity:$PWD/benchmarks/li-d1:$PWD/providers/splink/integration:$PWD/providers/splink/src:$TEST_TMPDIR/bin"
 shift
 case "$1" in
+    collision)
+        "$PYO3_PYTHON" -B -m unittest general.test_collision
+        exec "$PYO3_PYTHON" -B -m general.collision ;;
+    collision_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_collision ;;
     independent_oracle) exec "$PYO3_PYTHON" -B -m general.independent_oracle ;;
     independent_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_independent general.test_independent_audit ;;
     independent_study|independent_scale) exec "$PYO3_PYTHON" -B -m "general.$1" "$2" ;;
