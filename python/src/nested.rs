@@ -15,11 +15,37 @@ use crate::errors::value_error;
 
 const INVALID: &str = "invalid private nested request";
 
-#[derive(Deserialize, Serialize)]
+#[derive(Serialize)]
 #[serde(untagged)]
 enum Parameter {
     Preset(String),
     Explicit([f64; 2]),
+}
+
+// The standard JSON fast path can round a centroid by one ulp.
+// Parse these two number tokens exactly without changing how any
+// historical version reads its dictionary probabilities.
+impl<'de> Deserialize<'de> for Parameter {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        decoder: D,
+    ) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        use serde_json::value::RawValue;
+
+        let raw = <&RawValue>::deserialize(decoder)?.get();
+        if raw.starts_with('[') {
+            let [u, v]: [&RawValue; 2] =
+                serde_json::from_str(raw).map_err(D::Error::custom)?;
+            let rate = |value: &RawValue| {
+                value.get().parse::<f64>().map_err(D::Error::custom)
+            };
+            Ok(Self::Explicit([rate(u)?, rate(v)?]))
+        } else {
+            serde_json::from_str(raw)
+                .map(Self::Preset)
+                .map_err(D::Error::custom)
+        }
+    }
 }
 
 #[derive(Deserialize)]

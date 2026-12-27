@@ -2,10 +2,23 @@
 
 import json
 import unittest
+from unittest.mock import patch
 
 import licorne
+import numpy as np
 
+from .continuous_rates import Audit
+from .nested_oracle import cases
 from .test_nested import call, request
+from .transfer_model import Study, estimate, normalize
+from .transfer_training import (
+    compress,
+    conditional,
+    integrate,
+    learn,
+    positive_weights,
+    weighted,
+)
 
 
 def fixed(payload):
@@ -83,3 +96,82 @@ class TransferTest(unittest.TestCase):
             )
             self.assertAlmostEqual(x["tails"][0][2], 1 / 3)
             self.assertNotIn("resolution", x)
+
+
+class TransferHostTest(unittest.TestCase):
+    def test_explicit_moments(self):
+        d = next(cases())
+        audit = Audit()
+        p, coarse, fine = learn(d, audit)
+        self.assertEqual((len(coarse.points), len(fine.points)), (16, 36))
+        for point in fine.points:
+            x = d.solve_at(tuple(point.tolist()))
+            self.assertAlmostEqual(
+                x.audit["training"], conditional(d, point), places=10
+            )
+        for k in (1, 4, 0):
+            with self.assertRaises(ValueError):
+                compress(p, k, {0}, audit)
+        with self.assertRaises(ValueError):
+            compress(p, 3, {2}, audit)
+        with self.assertRaises(ValueError):
+            integrate(d, 64, audit)
+
+    def test_refuse_stale_wire(self):
+        d = next(cases())
+        for rates in ((True, 0.5), (1e-9, 0.6), (float("nan"), 0.6), [0.1, 0.5]):
+            with self.assertRaises(ValueError):
+                d.solve_at(rates)
+        bridge = licorne.general_nested_v3
+        for change in (
+            {"cell": [0.25, 0.5]},
+            {"origin": "private_nested_v1"},
+            {"abstain": False},
+            {"resolution": []},
+            {"groups": []},
+            {"bytes": 1},
+        ):
+
+            def alter(raw, change=change):
+                return json.dumps(json.loads(bridge(raw)) | change)
+
+            with (
+                patch.object(licorne, "general_nested_v3", alter),
+                self.assertRaises(ValueError),
+            ):
+                d.solve_at((0.25, 0.75))
+
+
+class TransferBoundaryTest(unittest.TestCase):
+    def test_loss_accounting(self):
+        audit = Audit()
+        w, _ = positive_weights(np.array([0.0, 0.0, -745.0, -900.0]), audit)
+        self.assertEqual(audit.underflow["weights"], 1)
+        self.assertEqual(audit.underflow["weights_division"], 1)
+        weighted(np.array([np.nextafter(0.0, 1.0)]), np.array([0.125]), audit)
+        self.assertEqual(audit.underflow["products"], 1)
+        with self.assertRaises(ArithmeticError):
+            normalize(np.array([[0.0, 1.0]]), audit)
+        with self.assertRaises(ArithmeticError):
+            normalize(np.array([[0.9, 0.9]]), audit)
+        self.assertAlmostEqual(float(w.sum()), 1.0)
+
+    def test_reject_dispatch_and_stop_at_cancellation(self):
+        d = next(cases())
+        q = [(0, 1)]
+        study = Study(d, q)
+        study.charges["calls"] = 85
+        with self.assertRaises(ValueError):
+            study.evaluate(np.array([0.5, 0.5]))
+        with (
+            patch.object(
+                licorne, "general_nested_v3", side_effect=KeyboardInterrupt
+            ) as mock,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            estimate(d, q)
+        self.assertEqual(mock.call_count, 1)
+        with self.assertRaises(ValueError):
+            estimate(d, [(0, 2)])
+        with self.assertRaises(ValueError):
+            estimate(d, [])

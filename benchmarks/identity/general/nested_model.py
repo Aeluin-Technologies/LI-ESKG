@@ -118,6 +118,19 @@ class Design:
     def solve(self, cell: str, *, inspect_rates: bool = False) -> Exact:
         if cell not in CELLS or (inspect_rates and cell not in PRIORS["hierarchical"]):
             raise ValueError("unknown cell")
+        return self._solve(cell, inspect_rates)
+
+    def solve_at(self, rates: tuple[float, float]) -> Exact:
+        """Evaluate the same nested law at explicit private source rates."""
+        if (
+            type(rates) is not tuple
+            or len(rates) != 2
+            or any(type(x) is not float or not 1e-8 <= x <= 1 - 1e-8 for x in rates)
+        ):
+            raise ValueError("invalid rates")
+        return self._solve(list(rates), False)
+
+    def _solve(self, cell: str | list[float], inspect_rates: bool) -> Exact:
         groups, work, space = self.shape()
         request = vars(self) | {
             "cell": cell,
@@ -128,12 +141,14 @@ class Design:
         bridge = (
             licorne.general_nested_v2 if inspect_rates else licorne.general_nested_v1
         )
+        if isinstance(cell, list):
+            bridge = licorne.general_nested_v3
         raw = bridge(json.dumps(request, allow_nan=False))
         if type(raw) is not str or len(raw) > 32 << 20 or not raw.isascii():
             raise ValueError("oversized study")
         x = json.loads(raw)
         extra = {}
-        origin = "private_nested_v1"
+        origin = "private_nested_v3" if isinstance(cell, list) else "private_nested_v1"
         if inspect_rates:
             origin = "private_nested_v2"
             expected = source_design(self.labels, self.train_sources, self.sources)
@@ -170,6 +185,7 @@ class Design:
             or x["publishable"] is not False
             or x["abstain"] is not True
             or x["cell"] != cell
+            or (isinstance(cell, list) and any(type(k) is not float for k in x["cell"]))
             or x["groups"] != groups
             or any(type(i) is not int for i in x["groups"])
             or type(x["work"]) is not int
