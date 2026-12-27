@@ -6,7 +6,7 @@ from functools import cache
 from itertools import combinations
 
 import numpy as np
-from scipy.special import roots_legendre
+from scipy.special import logsumexp, roots_legendre
 
 from .key_model import RATES, solve
 
@@ -53,13 +53,19 @@ def reference(training, labels, observed, masses, rate):
 
     @cache
     def likelihood(values):
-        factors = np.ones((len(support), len(r)))
+        # Include the latent mass before exponentiating. At q=1e-190
+        # two matching row factors overflow in ordinary product space.
+        active = support > 0
+        log_mass = np.log(support[active])[:, None]
         for key in values:
             likelihood = (1 - r) * support[key] + r * (
                 np.arange(len(support))[:, None] == key
             )
-            factors *= likelihood / support[key]
-        return support @ factors
+            log_mass = log_mass + np.log(likelihood[active]) - math.log(support[key])
+        integrated = np.exp(logsumexp(log_mass, axis=0))
+        if not np.all(np.isfinite(integrated) & (integrated > 0)):
+            raise ArithmeticError("nonfinite latent integral")
+        return integrated
 
     prior = (
         np.prod(
