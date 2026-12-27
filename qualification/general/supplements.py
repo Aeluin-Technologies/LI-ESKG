@@ -15,6 +15,7 @@ GROUP = "4479fbb72553fe80c0870c32607c638910b169a3"
 RECOVERY = "9c149e12b1d1880e13e5bf9d202d43fd3d1e34fb"
 EXTENSION = "4c80cb08f46d840a6c462b51dde37e467bd43065"
 ORBIT = "3b650d50a5e1fe76ee33da29a6b8227541d774d6"
+CONDITIONAL = "a14f63bc74cc9ab6d8213ac69d5eea6309cfe799"
 FITTED = "5b6ebfccf3fb21d614bdc229e27eff86022cb950"
 TOKEN = "45cc03b1a0b24dd79fd1b70f28bf92cfafadabe7"
 FOREST = "674d2dc5d76988ea5c1a1b3889d8e60c6dad8636"
@@ -51,6 +52,7 @@ def snapshot() -> dict:
                 ORBIT,
                 FOREST,
                 TOKEN,
+                CONDITIONAL,
                 FITTED,
                 LEARNING,
                 SUBSET,
@@ -84,6 +86,17 @@ def snapshot() -> dict:
         ),
         (EXHAUSTIVE, {"general_subset_exhaustive"}, 2),
         (LEARNING, {"general_learning_oracle", "general_learning"}, 4),
+        (
+            CONDITIONAL,
+            {"general_conditional_oracle"}
+            | {"conditional_original_" + name for name in PANELS}
+            | {
+                "conditional_" + frame + "_" + name
+                for frame in ("additional", "third")
+                for name in PANELS[3:]
+            },
+            19,
+        ),
         (
             FITTED,
             {"general_fitted_oracle"}
@@ -1242,6 +1255,201 @@ def fitted_copy(data: dict) -> None:
     require((total, positives) == (637269, 1559), "F3 population")
 
 
+def conditional_contrasts(report: dict, name: str) -> None:
+    """Check all paired estimates and the direction of the interaction."""
+    scores = report["scores"]
+    points = report["points"]
+    require(len(points) == 18 and points.keys() == report["differences"].keys(), name)
+    for metric in ("brier", "log_loss"):
+        loss = {k: v[metric] for k, v in scores.items()}
+        expected = {
+            k: loss[k[:2]] - loss[k[-2:]]
+            for k in (
+                "CC_minus_JJ",
+                "JC_minus_JJ",
+                "CC_minus_CJ",
+                "CC_minus_JC",
+                "CJ_minus_JJ",
+            )
+        }
+        expected["interaction"] = expected["CC_minus_JC"] - expected["CJ_minus_JJ"]
+        for key in ("fixed", "f2", "splink", "prevalence"):
+            for extra, suffix in ((1.0, ""), (1.02, "_2pct"), (1.05, "_5pct")):
+                expected["CC_minus_" + key + suffix] = loss["CC"] - extra * loss[key]
+        for key, value in expected.items():
+            require(abs(points[key][metric] - value) < 1e-10, name)
+    for label in ("intervals", "differences"):
+        for values in report[label].values():
+            require(set(values) == {"brier", "log_loss"}, name)
+            for estimate in values.values():
+                lo, hi = estimate["interval"]
+                require(
+                    estimate["valid"] == 2000
+                    and math.isfinite(lo)
+                    and math.isfinite(hi)
+                    and lo <= hi,
+                    name,
+                )
+
+
+def conditional(data: dict) -> None:
+    """Preserve the prospective F4 experiment and its complete evaluation frame."""
+    oracle = data["general_conditional_oracle"]
+    require(
+        oracle["protocol"] == "F4"
+        and oracle["native_events"] == 896
+        and oracle["forecast_scores"] == 168
+        and oracle["forests"] == 4452672
+        and oracle["partitions"] == 517344
+        and oracle["mixtures"] == 56
+        and oracle["partition_masses"] == 42352
+        and oracle["wrong_order_gap"] > 0.04
+        and 0 <= oracle["max_error"] == max(oracle["errors"].values()) < 1e-10,
+        "F4 oracle",
+    )
+    arms = {"CC", "JC", "CJ", "JJ"}
+    controls = {"fixed", "f2", "splink", "prevalence"}
+    totals = [0, 0]
+    for index, frame in enumerate(("original", "additional", "third")):
+        for dataset in PANELS[3:] if index else PANELS:
+            name = "conditional_" + frame + "_" + dataset
+            r = data[name]
+            old = data[("fitted_new_" if index == 1 else "fitted_") + dataset]
+            scores = r["scores"]
+            n = r["roster"]
+            audit = r["audit"]
+            require(
+                r["protocol"] == "F4"
+                and r["frame"] == frame
+                and r["refusal"] is None
+                and r["dataset"] == old["dataset"]
+                and r["training"] == old["training"]
+                and r["selection"] == old["selection"]
+                and r["universe"] == old["universe"]
+                and r["seed"] == old["seed"]
+                and r["stream"] == data["fitted_" + dataset]["stream"] + index * 100
+                and r["resamples"] == 2000
+                and r["orders"] == 100
+                and r["cells"] == 16
+                and r["recurrence_terms"] == 3400 * sum(i * i for i in range(n))
+                and set(scores) == arms | controls
+                and scores.keys() == r["intervals"].keys()
+                and set(r["partition"]) == set(r["diagnostics"]) == arms
+                and set(audit["tv"])
+                == {"CC_JC", "CC_CJ", "CC_JJ", "JC_CJ", "JC_JJ", "CJ_JJ"}
+                and all(0 <= v <= 1 + 1e-10 for v in audit["tv"].values())
+                and all(
+                    0 <= audit[k] < 1e-10
+                    for k in ("training_error", "prediction_error", "jj_error")
+                )
+                and 0 <= audit["omitted_mass_bound"] < 1e-299,
+                name,
+            )
+            for fold in ("dictionary", "labelled"):
+                require(r["folds"][fold] == old["folds"][fold], name)
+            for charge in ("training_charge", "scoring_charge"):
+                x = audit[charge]
+                require(
+                    0 < x["work"] <= 23957995520
+                    and 0 < x["bytes"] <= 25354240
+                    and x["linked"] > 0
+                    and x["unlinked"] > 0,
+                    name,
+                )
+            if index < 2:
+                require(r["folds"] == old["folds"], name)
+                for k in ("omitted_mass_bound", "omitted_products", "omitted_weights"):
+                    require(audit["control"][k] == old["audit"][k], name)
+                for k in controls | {"JJ"}:
+                    was = old["scores"]["joint" if k == "JJ" else k]
+                    for metric in ("brier", "log_loss"):
+                        require(abs(scores[k][metric] - was[metric]) < 1e-10, name)
+            test = r["folds"]["test"]
+            q, links = test["pairs"], test["positive"]
+            require(
+                2 <= n == test["rows"] <= 512
+                and test["units"] == r["units"]
+                and 0 < links < q <= 130816,
+                name,
+            )
+            for v in scores.values():
+                require(
+                    v["n"] == q
+                    and v["positive"] == links
+                    and sum(b[2] for b in v["bins"]) == q
+                    and len(v["risk_coverage"]) == 7,
+                    name,
+                )
+            for k in arms:
+                d = r["diagnostics"][k]
+                p = r["partition"][k]
+                require(
+                    p["log_only"] is False
+                    and p["per_row"] > 0
+                    and abs(math.log(p["per_row"]) - p["log_per_row"]) < 1e-10
+                    and 0 <= d["max_unit_error"] < 1e-10
+                    and abs(sum(d["tail_means"]) - 1) < 1e-10
+                    and 0 <= d["mean_variance"] <= d["max_variance"] <= 0.25 + 1e-10
+                    and 0 <= d["variance_over_cent"] <= q
+                    and 0 <= d["upper_gamma"] <= 1 + 1e-10
+                    and 1 - 1e-10 <= d["effective_cells"] <= 16 + 1e-10,
+                    name,
+                )
+            conditional_contrasts(r, name)
+            require(
+                0 <= audit["control"]["omitted_mass_bound"] < 1e-299
+                and all(
+                    0 <= audit[k] <= 16
+                    for k in ("training_omissions", "scoring_omissions")
+                )
+                and all(scores[k]["ece"] <= 0.03 for k in arms)
+                and scores["CC"]["slope"] > 1.10
+                and r["diagnostics"]["CC"]["upper_gamma"] < 0.052
+                and audit["tv"]["CC_JC"] > 0.94
+                and audit["tv"]["CC_CJ"] > 0.99,
+                name,
+            )
+            for arm in ("JJ", "JC", "CJ"):
+                require(
+                    scores[arm]["slope"] < 0.90
+                    and r["diagnostics"][arm]["upper_gamma"] > 0.99999
+                    and r["partition"][arm]["per_row"]
+                    > r["partition"]["CC"]["per_row"],
+                    name,
+                )
+            for metric in ("brier", "log_loss"):
+                require(
+                    r["differences"]["CC_minus_JJ"][metric]["interval"][1] < 0
+                    and (r["points"]["interaction"][metric] > 0)
+                    == (dataset == "amazon_google"),
+                    name,
+                )
+            require(
+                (r["differences"]["CC_minus_f2_5pct"]["brier"]["interval"][0] > 0)
+                == (dataset == "amazon_google" and index < 2),
+                name,
+            )
+            if index:
+                first = data["conditional_original_" + dataset]
+                for arm in ("CC", "JC"):
+                    for key in ("gamma", "lambda", "effective_cells", "upper_gamma"):
+                        require(
+                            r["diagnostics"][arm][key]
+                            == first["diagnostics"][arm][key],
+                            name,
+                        )
+            if index == 2:
+                counts = {
+                    "abt_buy": (511, 254, 65278, 257),
+                    "amazon_google": (510, 356, 54824, 154),
+                    "dblp_acm": (512, 276, 65311, 236),
+                }
+                require((n, r["units"], q, links) == counts[dataset], name)
+            totals[0] += q
+            totals[1] += links
+    require(totals == [822682, 2206], "F4 population")
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -1253,6 +1461,7 @@ if __name__ == "__main__":
     forests(reports)
     tokens(reports)
     fitted_copy(reports)
+    conditional(reports)
     learning(reports)
     subset(reports)
     sample_risk(reports)
