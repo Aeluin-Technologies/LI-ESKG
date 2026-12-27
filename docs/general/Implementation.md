@@ -31,6 +31,8 @@ Use an exclusive implementation of [Authority](../../crates/li-runtime/src/resea
 
 The Book is an in-memory prototype. Existing durable v1 pathways retain their own contracts. Durable custody and recovery of the new full records, fencing across hosts, external sink atomicity and real deployment authority remain unproven. No Python result can be submitted as a trusted receipt. The unprivileged JSON bindings `general_fit`, `general_infer` and `general_decide` are research tools only. An input may provide either a typed projection or raw scenario tables to inference. Raw tables always have unverified origin. See [the executable request example](../../benchmarks/identity/general/methods.py) and [the typed experimental projection](../../benchmarks/identity/general/projection.py).
 
+The [supplementary experiments](Supplements.md) add a confidential research interface for conditional traces and literal-prefix models. They leave the receipts and default profile unchanged.
+
 ## Reproduction on BuildBuddy
 
 Use a complete LI checkout with the pinned GOL and Galadril objects available read-only. Point `BB_RC` to an external private Bazel configuration containing the BuildBuddy remote header. Never put the header in the repository or command line. Work from a clean Git archive. The authority staging script reads GOL `e27d955f0ba812b97ff6047ca79a2f8abc5fe3ac` and the SpiceDB schema from Galadril `a2be7bb046064c86040136b83f96c89c55a11af2`.

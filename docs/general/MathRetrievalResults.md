@@ -1,0 +1,18 @@
+# Independent R1 review
+
+I reviewed `92e53532d69b12664e42d7071ade6e203df59bb4` and the D1 correction in `1ce6680`. The staged simulation, retrieval, test and oracle sources matched the reviewed blobs. My review uses existing remote logs only.
+
+**D1.** The inherited unrestricted oracle check now rejects unequal shapes and requires absolute error strictly below 1e-10. Normalizing the independently summed admissible tails gives exact structural negatives. The added conditional Brier identity is correct. Its excess over t(1−t) equals (p−t)². This closes the earlier source-level caveat.
+
+**R1.** The constructor receives projected rows and the training-derived fallback flag. Upper triangles count each pair once. Exact support parity on reused panels precedes name rescue. The additional comparison count subtracts already indexed incident edges. Categorical source filters preserve all positives by assertion and use the same test and training design in each contrast. Interpret full-frame counts against all unordered pairs and unpruned counts against the structural frame. The latter can have high apparent reduction from source restrictions alone.
+
+**Initial blocker.** [rescue6a](https://app.buildbuddy.io/invocation/d9fb29e9-d09e-4152-9bf9-045598c756df) passed the two control targets. Both R1 targets stopped before measurement. The test at `test_rescue.py:52` expected a valid 600-row input to exceed the 864-row limit. This is a test defect. Check 864 and 865 without altering the limit. No R1 measurements can be assigned to that run.
+
+**Resolution.** I reviewed `a803f1686e2f3c39d5c23bd3a9be5f9f4e3c13e5` and the matching staged files. It checks both boundary sizes, restores projection bounds before indexing and leaves thresholds unchanged. [rescue6b](https://app.buildbuddy.io/invocation/7ef7a5a1-4195-460c-b5ec-59bcbf83c6a0) passed all four targets. The following observations come from its two R1 aggregates.
+
+- Reused Spend and Restaurant have no missing names. They retain all links and reduce the complete frame by 69.12% and 88.19%. The reused synthetic panels recover 11 and 5 missing links at costs of 9,321 and 4,668 extra comparisons.
+- Across the two fresh sets of 100 name rosters, the base fails recall on 86 triples panels and 58 pairs panels. Rescue recovers every missed link, 1,222 and 385 respectively, for 951,523 and 596,574 extra comparisons. Mean reduction falls from 88.19% to 73.47% for triples and from 89.61% to 80.38% for pairs.
+- Across 1,600 categorical rosters the number below 98% recall falls from 511 to zero. The minimum rescued recall is 98.046875%. Misses fall from 14,647 to 130 out of 569,600 links. The training veto fires 446 times and 446 entire admissible frames are retained, including all 100 in scenario 6. The average attribute reduction in scenario 13 is only 0.34% even though the veto never fires there.
+- The complete frame has 206,148,000 comparisons. The base offers 112,383,391 and rescue offers 177,301,903. Intersecting the latter with the 110,653,600 structurally admissible comparisons leaves 94,748,927 with identical hits. These are aggregate workloads across heterogeneous designs. The simulator-only source assumptions explain the difference between rescue variants.
+
+**Disposition.** No unresolved mathematical blocker for the private descriptive study. Both tracks abstain and deny eligibility and publication. Recovery here measures direct candidate availability. No new scores or identity decisions were evaluated on these extra edges. Reused data and deterministic simulator assumptions cannot establish external validity.
