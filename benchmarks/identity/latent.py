@@ -332,6 +332,10 @@ def fit(case: Study, method: str) -> dict[str, object]:
 
 
 if __name__ == "__main__":
+    if sys.argv[2:] == ["long"]:
+        BUDGET = {**BUDGET, "draws": 1024, "burn": 256, "seed": 631483}
+    elif sys.argv[2:]:
+        raise ValueError("unrecognized schedule")
     case = studies(sys.argv[1])
     for method in KERNELS:
         print(

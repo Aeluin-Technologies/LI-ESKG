@@ -332,3 +332,19 @@ qualification_test(
     )
     for panel in ["sn", "restaurant", "triples", "pairs", "known"]
 ]
+
+[
+    qualification_test(
+        name = "precision_" + panel,
+        args = ["latent", panel, "long"],
+        inputs = [":workspace"] + glob([
+            "providers/splink/pyproject.toml",
+            "providers/splink/src/**/*.py",
+            "providers/splink/uv.lock",
+            "providers/splink/integration/**/*.py",
+        ]),
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for panel in ["sn", "restaurant", "triples", "pairs", "known"]
+]

@@ -121,7 +121,7 @@ if [[ "$1" == latent || "$1" == variational ]]; then
     if [[ "$1" == variational ]]; then
         "$PYO3_PYTHON" -B -m unittest discover -s benchmarks/identity -p test_variational.py
     fi
-    exec "$PYO3_PYTHON" -B "benchmarks/identity/$1.py" "$2"
+    exec "$PYO3_PYTHON" -B "benchmarks/identity/$1.py" "${@:2}"
 fi
 if [[ "$1" == population_candidates ]]; then
     export PYTHONPATH="$PWD/benchmarks/li-d1:$PYTHONPATH"
