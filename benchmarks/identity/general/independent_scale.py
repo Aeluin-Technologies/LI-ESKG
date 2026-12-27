@@ -12,6 +12,8 @@ from .methods import PRIORS
 from .scale import SEED, F, M, N, guides, limits, sample, usage
 from .subset_study import BUDGET, SAMPLING
 
+INDEXED_BUDGET = BUDGET | SAMPLING | {"seed": SEED, "work": 10**11}
+
 
 def compare(n: int) -> dict:
     if n not in (504, 864, N):
@@ -27,7 +29,7 @@ def compare(n: int) -> dict:
         "guides": edges,
         "projection": projection,
         "selection": {"profile": "custom_partition_model", "prior": PRIORS[2]},
-        "budget": BUDGET | SAMPLING | {"seed": SEED},
+        "budget": INDEXED_BUDGET,
     }
     indexed = perf_counter()
     common = indexed - start
@@ -57,6 +59,7 @@ def compare(n: int) -> dict:
         "fields": F,
         "sources": F,
         "budget": data["budget"],
+        "direct_budget": BUDGET,
         "direct_draws": DRAWS,
         "cap": CAP,
         "methods": runs,

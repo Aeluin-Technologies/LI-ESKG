@@ -44,6 +44,31 @@ class Audit(unittest.TestCase):
                 self.assertEqual(source.call_count, 1)
                 self.assertNotIn("worlds", out)
 
+    def test_unknown_refusal_stops_the_study(self) -> None:
+        for reason in (
+            "independent simulation cancelled",
+            "invalid private simulation",
+        ):
+            with patch(
+                "general.independent_audit.simulate", side_effect=ValueError(reason)
+            ), self.assertRaises(ValueError):
+                run(design("dp", 0)[0], "direct")
+
+    def test_scale_budget_matches_indexed_admission(self) -> None:
+        from .independent_scale import INDEXED_BUDGET
+
+        self.assertEqual(
+            INDEXED_BUDGET,
+            {
+                "work": 10**11,
+                "bytes": 536870912,
+                "chains": 4,
+                "draws": 1024,
+                "burn": 512,
+                "seed": 20261227,
+            },
+        )
+
     def test_inconsistent_counts_or_bias_are_detected(self) -> None:
         raw = {"attempts": 4096, "log_bound": 0.0, "scenarios": [0] * 4096}
         truth = {

@@ -104,7 +104,9 @@ def run(data: dict, method: str, truth: dict | None = None) -> dict:
         failure = {
             "independent attempts exhausted": "exhausted",
             "independent numerical failure": "numeric",
-        }.get(str(exc), "solver")
+        }.get(str(exc))
+        if failure is None or not direct:
+            raise
         return {"failure": failure, "sampler_seconds": perf_counter() - start}
     inferred = perf_counter()
     if len(report["worlds"]) != DRAWS or report["scenario_count"] != len(
