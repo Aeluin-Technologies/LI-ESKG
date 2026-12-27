@@ -503,6 +503,12 @@ def partition_review(request: str) -> str:
     """Exact private loss comparison for 2–6 observations, without writes."""
     ...
 
+def general_truth_calibrate_v1(request: str) -> str:
+    """Estimate private stage rates from verified counts in one comparable group."""
+
+def general_truth_v1(request: str) -> str:
+    """Assess one private set history and its conditional partition uncertainty."""
+
 def general_token_partition_v1(request: str) -> str:
     """Score one authorized complete partition over the private finite order design."""
 

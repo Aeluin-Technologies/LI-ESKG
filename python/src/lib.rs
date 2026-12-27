@@ -19,6 +19,7 @@ mod population;
 mod provider;
 mod retrieval;
 mod sealed;
+mod stage_audit;
 mod storage;
 mod study;
 mod subset;
@@ -49,6 +50,10 @@ use workspace::PyHotWorkspace;
 fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(dependence::general_fit, module)?)?;
     module.add_function(wrap_pyfunction!(general::general_infer, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        stage_audit::general_truth_calibrate_v1,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(truth::general_truth_v1, module)?)?;
     module.add_function(wrap_pyfunction!(key::general_key_v1, module)?)?;
     module

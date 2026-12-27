@@ -6,10 +6,13 @@
 
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Serialize};
+
 use crate::dependence::ModelError;
 
 /// A stratum within one predeclared comparability group.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Stratum {
     /// Local instrument.
     pub source: usize,
@@ -24,7 +27,8 @@ pub struct Stratum {
 }
 
 /// What an external verification process actually observed.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Evidence {
     /// Final reports only. Stage rates cannot be disentangled.
     ReportsOnly,
@@ -46,7 +50,8 @@ pub enum Evidence {
 }
 
 /// Conditional beta parameters. Both shapes are integers in 1..=4096.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Beta {
     /// Success shape.
     pub alpha: u32,
@@ -55,7 +60,8 @@ pub struct Beta {
 }
 
 /// One shared population hypothesis, integrated once across all strata.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Hyperstate {
     /// Positive prior mass, normalized across the hypotheses.
     pub weight: f64,
@@ -64,7 +70,8 @@ pub struct Hyperstate {
 }
 
 /// No estimates are returned for unverified stages or absent trials.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
 pub enum Rate {
     /// Unknown intermediate outcomes.
     Unidentified,
@@ -82,6 +89,7 @@ pub enum Rate {
 }
 
 /// Uncertainty in population effects and individual stratum rates.
+#[derive(Serialize)]
 pub struct Calibration {
     /// Posterior masses in supplied hyperstate order.
     pub weights: Vec<f64>,

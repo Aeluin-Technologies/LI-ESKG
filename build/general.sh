@@ -14,6 +14,7 @@ case "$1" in
     collision)
         "$PYO3_PYTHON" -B -m unittest general.test_collision
         exec "$PYO3_PYTHON" -B -m general.collision ;;
+    truth_calibration_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_truth_calibration ;;
     truth_scale_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_truth_scale ;;
     truth_comparison_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_truth_comparison ;;
     truth_comparison|truth_scale) exec "$PYO3_PYTHON" -B -m "general.$1" "${@:2}" ;;
