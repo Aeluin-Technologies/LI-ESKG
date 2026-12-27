@@ -1,0 +1,5 @@
+SCALE n=256 edges=255 queries=1 draws=4 work=411636 bytes=94368 elapsed_us=1703
+SCALE n=504 edges=503 queries=1 draws=4 work=1560372 bytes=181664 elapsed_us=6134
+SCALE n=1024 edges=1023 queries=1 draws=4 work=6365172 bytes=364704 elapsed_us=24929
+SCALE n=2048 edges=2047 queries=1 draws=4 work=25313268 bytes=725152 elapsed_us=94976
+SCALE n=4096 edges=4095 queries=1 draws=4 work=100958196 bytes=1446048 elapsed_us=379347

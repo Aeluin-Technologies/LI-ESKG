@@ -126,7 +126,7 @@ fn policies(deny: Option<Right>) -> Test<PolicySet> {
     Ok(text.parse()?)
 }
 
-fn allows(set: &PolicySet, right: Right) -> Test<bool> {
+pub(super) fn allows(set: &PolicySet, right: Right) -> Test<bool> {
     let request = Request::new(
         r#"User::"reviewer""#.parse()?,
         action(right).parse()?,
@@ -143,7 +143,7 @@ fn allows(set: &PolicySet, right: Right) -> Test<bool> {
 pub(crate) struct Owner {
     pub(super) approved: Proposal,
     pub(super) expected_roots: u32,
-    current: RefCell<PolicySet>,
+    pub(super) current: RefCell<PolicySet>,
 }
 
 impl Owner {

@@ -1,0 +1,6 @@
+RESULT exchanger-salso-binder brier=0.01161921 tp=4 fp=0 fn=3
+RESULT exchanger-salso-VI brier=0.01161921 tp=4 fp=0 fn=3
+RESULT chomper-CAVI-salso-binder brier=0.02105263 tp=4 fp=0 fn=3
+RESULT SN-exchanger-salso-binder brier=0.00050754 tp=44 fp=21 fn=44
+RESULT SN-exchanger-salso-VI brier=0.00050754 tp=44 fp=21 fn=44
+RESULT SN-chomper-CAVI-salso-binder brier=0.00059878 tp=11 fp=4 fn=77
