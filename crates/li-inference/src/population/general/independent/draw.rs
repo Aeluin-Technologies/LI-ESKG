@@ -48,6 +48,24 @@ pub(super) fn choose(weights: &[f64], rng: &mut Stream) -> Fallible<usize> {
     Ok(selected)
 }
 
+// Separate tables for each history, globally canonical birth order.
+pub(in crate::population::general) fn seat_row(
+    previous: &mut Vec<usize>,
+    alpha: f64,
+    next: &mut usize,
+    rng: &mut Stream,
+) -> Fallible<usize> {
+    let count = previous.len();
+    let label = if count == 0 || wins(alpha, count as f64, rng)? {
+        *next += 1;
+        *next - 1
+    } else {
+        at(previous, (rng.uniform() * count as f64) as usize)?
+    };
+    previous.push(label);
+    Ok(label)
+}
+
 impl Component {
     pub(super) fn accept(
         &self,
@@ -113,15 +131,8 @@ impl Component {
             unit(sum(row.iter().copied()))?;
             let h = choose(row, rng)?;
             let previous = tables.get_mut(h).ok_or(Invalid)?;
-            let k = previous.len();
-            let label = if k == 0 || wins(at(&self.alpha, h)?, k as f64, rng)?
-            {
-                next += 1;
-                next - 1
-            } else {
-                at(previous, (rng.uniform() * k as f64) as usize)?
-            };
-            previous.push(label);
+            let label =
+                seat_row(previous, at(&self.alpha, h)?, &mut next, rng)?;
             labels.push(label);
         }
         Ok(labels)

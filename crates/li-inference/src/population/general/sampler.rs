@@ -1,5 +1,6 @@
 //! A joint scenario/class refresh followed by random-order reallocation.
 mod group;
+pub(super) mod reseat;
 
 use super::study::{Schedule, Supplement};
 use super::{
@@ -217,7 +218,9 @@ impl<'a> Workspace<'a> {
         monitor: &[usize],
     ) -> Fallible<Self> {
         let classes = match r.method {
-            Method::Auxiliary => (0..law.states()).collect(),
+            Method::Auxiliary | Method::TrajectoryReseat => {
+                (0..law.states()).collect()
+            },
             Method::Partial => (0..law.states())
                 .map(|h| law.class(h).ok_or(Invalid))
                 .collect::<Fallible<_>>()?,
@@ -442,18 +445,29 @@ pub(super) fn sample(
     supplement: &mut Supplement<'_>,
 ) -> Fallible<()> {
     let b = r.budget;
+    let mut allocation = (r.method == Method::TrajectoryReseat)
+        .then(|| reseat::Allocation::new(law, r))
+        .transpose()?;
     let mut state =
         Workspace::new(law, r, rates, supplement.rows, supplement.monitor)?;
     let mut summary = Marginals::new(r.queries.len());
     let mass = 1. / (b.chains * b.draws) as f64;
     let mut rng = Stream(b.seed);
     for chain in 0..b.chains {
-        start_chain(
-            &mut state,
-            chain,
-            &mut rng,
-            supplement.schedule.map(|_| b.seed),
-        )?;
+        if allocation.is_some() {
+            // Same initial partition widths as indexed collapse.
+            for (i, label) in state.labels.iter_mut().enumerate() {
+                *label = i / (chain + 1);
+            }
+            rng.shuffle(&mut state.labels)?;
+        } else {
+            start_chain(
+                &mut state,
+                chain,
+                &mut rng,
+                supplement.schedule.map(|_| b.seed),
+            )?;
+        }
         for sweep in 0..b.burn + b.draws {
             check(live)?;
             let t = scenario(law, &state.labels, &mut rng)?;
@@ -488,14 +502,20 @@ pub(super) fn sample(
             }
             let save = sweep >= b.burn;
             rng.shuffle(&mut state.order)?;
-            for k in 0..state.order.len() {
-                check(live)?;
-                state.step(
-                    at(&state.order, k)?,
-                    prior,
-                    &mut rng,
-                    save.then_some(summary.chain.as_mut_slice()),
-                )?;
+            let tally = save.then_some(summary.chain.as_mut_slice());
+            if let Some(histories) = &mut allocation {
+                histories.sweep(&mut state, prior, &mut rng, tally, live)?;
+            } else {
+                let mut tally = tally;
+                for k in 0..state.order.len() {
+                    check(live)?;
+                    state.step(
+                        at(&state.order, k)?,
+                        prior,
+                        &mut rng,
+                        tally.as_deref_mut(),
+                    )?;
+                }
             }
             if matches!(r.method, Method::UniformSplit | Method::GuidedSplit) {
                 moves::attempt(

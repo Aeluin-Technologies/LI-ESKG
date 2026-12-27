@@ -236,6 +236,29 @@ pub fn analyze(
     plan: &Plan<'_>,
     live: impl Fn() -> bool,
 ) -> Fallible<Analysis> {
+    assess(p, plan, live, route)
+}
+
+/// Assess the same anchor using a globally resampled partition under
+/// explicit zero-discount DP or M-EP. Requires full roster authorization.
+/// This opt-in comparator never overrides the ordinary routing rule.
+///
+/// # Errors
+/// As for [analyze], including rejection of incompatible priors.
+pub fn analyze_reseating(
+    p: &Projection,
+    plan: &Plan<'_>,
+    live: impl Fn() -> bool,
+) -> Fallible<Analysis> {
+    assess(p, plan, live, |_, _| Method::TrajectoryReseat)
+}
+
+fn assess(
+    p: &Projection,
+    plan: &Plan<'_>,
+    live: impl Fn() -> bool,
+    select: impl FnOnce(&Law, usize) -> Method,
+) -> Fallible<Analysis> {
     check(&live)?;
     let a = plan.anchor;
     let row = p.rows.get(a.row).ok_or(Invalid)?;
@@ -259,7 +282,7 @@ pub fn analyze(
         })
         .collect::<Fallible<Vec<_>>>()?;
     let width = at(&p.domains, a.field)?;
-    let method = route(&law, plan.guides.len());
+    let method = select(&law, plan.guides.len());
     let draws = if method == Method::Exact {
         super::exact::count(law.size())?
     } else {

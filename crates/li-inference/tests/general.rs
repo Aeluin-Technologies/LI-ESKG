@@ -312,3 +312,49 @@ fn opposing_scenario_offsets_must_not_erase_prior_odds() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn reseating_distinguishes_shared_truth_from_shared_identity() -> Test {
+    let law = Law::new(
+        vec![0],
+        vec![Scenario {
+            weight: 1.,
+            prior: vec![1.],
+            log_mass: vec![vec![-2.]; 8],
+        }],
+    )
+    .map_err(|_| SolveError::Invalid)?;
+    let mut r = request();
+    r.method = Method::TrajectoryReseat;
+    r.queries = &[(0, 1), (0, 7), (3, 5)];
+    let run = infer(&law, &r, || true)?;
+    assert_eq!(run, infer(&law, &r, || true)?);
+    assert_eq!(run.report.worlds.len(), 4096);
+    for (&p, &q) in
+        run.report.probabilities.iter().zip(&run.report.complements)
+    {
+        assert!((p - 1. / 9.).abs() < 1e-12 && (q - 8. / 9.).abs() < 1e-12);
+    }
+    assert!(run.report.worlds.iter().any(|w| w.first() == w.last()));
+    assert!(run.report.worlds.iter().any(|w| w.first() != w.last()));
+    r.budget.work = run.report.work - 1;
+    assert!(matches!(infer(&law, &r, || true), Err(SolveError::Budget)));
+    r.budget.work += 1;
+    r.budget.bytes = run.report.bytes - 1;
+    assert!(matches!(infer(&law, &r, || true), Err(SolveError::Budget)));
+    r.budget.bytes += 1;
+    let polls = std::cell::Cell::new(0);
+    assert!(matches!(
+        infer(&law, &r, || {
+            polls.set(polls.get() + 1);
+            polls.get() < 128
+        }),
+        Err(SolveError::Cancelled)
+    ));
+    r.selection.prior = Prior::EwensPitman {
+        theta_ppm: 1_000_000,
+        discount_ppm: 1,
+    };
+    assert!(matches!(infer(&law, &r, || true), Err(SolveError::Invalid)));
+    Ok(())
+}

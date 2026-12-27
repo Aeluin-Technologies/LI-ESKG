@@ -43,6 +43,9 @@ pub enum Method {
     GuidedSplit,
     /// Marginalize trajectories using an indexed destination sampler.
     IndexedCollapsed,
+    /// Integrate the partition during a history sweep and redraw all
+    /// blocks. Only for explicit finite zero-discount DP and M-EP.
+    TrajectoryReseat,
 }
 
 impl Method {
@@ -56,6 +59,7 @@ impl Method {
             Self::UniformSplit => "uniform_split",
             Self::GuidedSplit => "guided_split",
             Self::IndexedCollapsed => "indexed_collapsed",
+            Self::TrajectoryReseat => "trajectory_reseat",
         }
     }
 }
@@ -132,6 +136,9 @@ fn pairs(n: usize, p: &[(usize, usize)]) -> bool {
 }
 
 fn reserve(law: &Law, r: &Request<'_>) -> Fallible<(u64, u64, usize)> {
+    if r.method == Method::TrajectoryReseat {
+        return sampler::reseat::reserve(law, r);
+    }
     reserve_shape(
         law.size() as u64,
         law.states() as u64,
@@ -261,6 +268,11 @@ fn infer_inner(
         )?;
     } else {
         sampler::sample(law, request, &rates, &mut run, &live, supplement)?;
+    }
+    if request.method == Method::TrajectoryReseat &&
+        !run.report.valid(n, request.queries.len(), request.budget)
+    {
+        return Err(Numeric);
     }
     check(&live)?;
     Ok(run)

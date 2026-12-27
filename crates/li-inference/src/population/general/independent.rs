@@ -5,6 +5,7 @@
 mod draw;
 mod envelope;
 
+pub(super) use draw::seat_row;
 use envelope::Plan;
 use li_core::dependence::{ModelError, Projection};
 use li_core::population::PopulationPin;
