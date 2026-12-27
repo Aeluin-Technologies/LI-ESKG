@@ -9,6 +9,7 @@ pub mod large;
 pub mod learning;
 mod literal;
 mod moves;
+pub mod nested;
 mod sampler;
 pub mod study;
 pub mod subset;
