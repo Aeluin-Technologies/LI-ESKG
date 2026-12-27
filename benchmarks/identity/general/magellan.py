@@ -123,6 +123,57 @@ def panel(data: dict[str, bytes]):
     return tuple(rows), labels
 
 
+def listed(raw: bytes) -> dict:
+    """Feature-only pairs have no defensible full-population linkage keys."""
+    from rapidfuzz import fuzz
+
+    count = positive = hits = negative_hits = 0
+    score_sum = [0.0, 0.0]
+    for record in table(raw):
+        label = record["label"]
+        if label not in ("0", "1"):
+            raise ValueError("invalid pair label")
+        fields = []
+        for left, right in (("left_", "right_"), ("ltable_", "rtable_")):
+            for column, x in record.items():
+                suffix = column.removeprefix(left)
+                if (
+                    suffix == column
+                    or suffix in ("id", "key")
+                    or right + suffix not in record
+                ):
+                    continue
+                y = record[right + suffix]
+                fields.append((x.casefold().strip(), y.casefold().strip()))
+        if not fields:
+            raise ValueError("missing pair fields")
+        pairs = [(x, y) for x, y in fields[:2] if x and y]
+        match = any(set(x.split()) & set(y.split()) for x, y in pairs)
+        similarity = max((fuzz.token_sort_ratio(x, y) for x, y in pairs), default=0.0)
+        count += 1
+        score_sum[int(label)] += similarity
+        positive += label == "1"
+        hits += match and label == "1"
+        negative_hits += match and label == "0"
+    if not 0 < positive < count:
+        raise ValueError("support")
+    return {
+        "scope": "published test feature pairs only",
+        "listed": count,
+        "positive": positive,
+        "conditional_hits": hits,
+        "conditional_misses": positive - hits,
+        "negative_hits": negative_hits,
+        "conditional_recall": hits / positive,
+        "average_similarity": [
+            score_sum[0] / (count - positive),
+            score_sum[1] / positive,
+        ],
+        "publication": False,
+        "eligible": False,
+    }
+
+
 def main():
     """Report conditional recall within the official labelled subsets."""
     from .retrieval import indexed
@@ -131,6 +182,11 @@ def main():
     failed = []
     for key in TASKS:
         try:
+            test = data[f"existingDatasets/{key}/test.csv"]
+            header = next(table(test)).keys()
+            if "ltable_id" not in header and "rtable_id" not in header:
+                print(json.dumps({"edition": key, **listed(test)}), flush=True)
+                continue
             rows, labels = panel(
                 {table: data[f"existingDatasets/{key}/{table}.csv"] for table in TABLES}
             )
@@ -155,6 +211,14 @@ def main():
                         "edition": key,
                         "status": "unavailable",
                         "error": type(error).__name__,
+                        "schema": [
+                            x
+                            if x.isascii()
+                            and len(x) <= 48
+                            and x.replace("_", "").isalnum()
+                            else "?"
+                            for x in header
+                        ],
                     }
                 ),
                 flush=True,

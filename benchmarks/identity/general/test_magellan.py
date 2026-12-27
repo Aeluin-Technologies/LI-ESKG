@@ -21,3 +21,13 @@ class TestMagellan(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 panel(tables | {"test": payload})
+
+    def test_feature_pairs_without_foreign_keys(self):
+        from .magellan import listed
+
+        result = listed(
+            b"id,label,left_title,right_title\n100,1,Rain,Rain\n101,0,Rain,Snow\n"
+        )
+        self.assertEqual(result["positive"], 1)
+        self.assertEqual(result["conditional_hits"], 1)
+        self.assertNotIn("reduction", result)
