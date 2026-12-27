@@ -113,7 +113,7 @@ if [[ "$1" == population || "$1" == balanced ]]; then
     fi
     exec "$PYO3_PYTHON" -B benchmarks/identity/population.py
 fi
-if [[ "$1" == latent || "$1" == variational ]]; then
+if [[ "$1" == latent || "$1" == variational || "$1" == channel_audit ]]; then
     export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MPLBACKEND=Agg
     export PYTHONPATH="$PWD/benchmarks/li-d1:$PWD/providers/splink/integration:$PYTHONPATH"
     uv pip install --python "$PYO3_PYTHON" --no-build numpy==2.3.5 scipy==1.16.3 arviz==0.22.0
