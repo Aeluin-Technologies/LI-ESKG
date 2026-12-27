@@ -414,7 +414,7 @@ filegroup(
         runner = "build/qualify.sh",
         timeout = "long",
     )
-    for name in ["oracle", "methods", "literal_tests", "forest_tests", "learning_oracle", "learning", "sample_risk_oracle", "sample_risk_tests", "subset_oracle", "subset_tests", "subset_exhaustive", "recovery_tests", "recovery", "recovery_extension"]
+    for name in ["oracle", "methods", "literal_tests", "forest_tests", "token_wire", "learning_oracle", "learning", "sample_risk_oracle", "sample_risk_tests", "subset_oracle", "subset_tests", "subset_exhaustive", "recovery_tests", "recovery", "recovery_extension"]
 ]
 
 qualification_test(

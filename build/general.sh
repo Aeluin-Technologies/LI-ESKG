@@ -41,6 +41,7 @@ case "$1" in
     learning_oracle)
         "$PYO3_PYTHON" -B -m unittest general.test_learning
         exec "$PYO3_PYTHON" -B -m general.test_learning ;;
+    token_wire) exec "$PYO3_PYTHON" -B -m unittest general.test_token_wire ;;
     forest_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_forest ;;
     literal_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_literal general.test_group ;;
     oracle)
