@@ -20,6 +20,7 @@ FOREST = "674d2dc5d76988ea5c1a1b3889d8e60c6dad8636"
 LEARNING = "ca955dc3e9d16ccc9a9c4828bb2aab7ebc4c7096"
 
 SUBSET = "a90266df16ad6f2845b16627b2ddc108246d46c7"
+SAMPLE_RISK = "70ba0a8103dd03d67666e7f574848699c8c4054f"
 EXHAUSTIVE = "04a960242449a652e801e355af8a9ca848e85df2"
 
 
@@ -49,6 +50,7 @@ def snapshot() -> dict:
                 LEARNING,
                 SUBSET,
                 EXHAUSTIVE,
+                SAMPLE_RISK,
             )
         },
         "manifest",
@@ -67,6 +69,7 @@ def snapshot() -> dict:
         (EXTENSION, {"general_recovery_extension"}, 3),
         (ORBIT, {"general_orbit"}, 1),
         (SUBSET, {"general_subset_oracle", "general_subset_study"}, 5),
+        (SAMPLE_RISK, {"general_sample_risk_oracle", "general_sample_risk_study"}, 5),
         (EXHAUSTIVE, {"general_subset_exhaustive"}, 2),
         (LEARNING, {"general_learning_oracle", "general_learning"}, 4),
         (FOREST, {"forest_" + name for name in PANELS}, 7),
@@ -642,6 +645,93 @@ def subset(data: dict) -> None:
     )
 
 
+def sample_risk(data: dict) -> None:
+    a = data["general_sample_risk_oracle"]
+    require(
+        a["protocol"] == "X2"
+        and a["cases"] == 7
+        and a["draws"] == 119
+        and a["replicated"] == 357
+        and 0 <= a["max_error"] < 1e-10,
+        "X2 oracle",
+    )
+    r = data["general_sample_risk_study"]
+    population_study(r, "X2", 20270102)
+    require(r["scenarios"] == [16, 25, 26, 33], "X2 scenarios")
+    totals = {loss: [0] * 6 for loss in LOSSES}
+    for method, result in r["methods"].items():
+        require(
+            result["status"] == "indeterminate"
+            and result["runs"] == 100
+            and 0 <= result["max_rescore_error"] < 1e-10,
+            method,
+        )
+        for loss, item in result["risk"].items():
+            restricted_tie = int(method == "uniform_split" and loss == "Binder")
+            n = 100 - restricted_tie
+            require(
+                item["strata"]
+                == {
+                    "both_tied": 0,
+                    "restricted_tied": restricted_tie,
+                    "global_tied": 0,
+                    "unique": n,
+                },
+                loss,
+            )
+            outcomes = item["outcomes"]
+            values = [outcomes[k] for k in ("better", "worse", "equal")]
+            require(sum(values) == n and sum(values[:2]) <= item["outside"] <= n, loss)
+            values.extend(item[k] for k in ("outside", "missed", "misordered"))
+            totals[loss] = [x + y for x, y in zip(totals[loss], values, strict=True)]
+            for key in (
+                "search",
+                "ranking",
+                "restricted_unique",
+                "global_unique",
+                "restricted",
+                "global",
+                "paired_search",
+                "paired_ranking",
+                "empirical_difference",
+                "exact_difference",
+            ):
+                point = item[key]
+                lo, hi = point["interval"]
+                require(
+                    point["n"] == (100 if key in ("search", "global_unique") else n)
+                    and point["valid"] == 2000
+                    and -math.inf < lo <= hi < math.inf
+                    and math.isfinite(point["mean"]),
+                    key,
+                )
+                if key.endswith("difference"):
+                    require(hi < 0 and point["mean"] < 0, key)
+                else:
+                    require(point["mean"] >= 0, key)
+            local = item["restricted"]["mean"]
+            full = item["global"]["mean"]
+            require(
+                abs(
+                    local
+                    - item["paired_search"]["mean"]
+                    - item["paired_ranking"]["mean"]
+                )
+                < 1e-10
+                and abs(full - local - item["exact_difference"]["mean"]) < 1e-10,
+                loss,
+            )
+    require(
+        totals
+        == {
+            "Binder": [338, 3, 158, 341, 339, 11],
+            "asymmetric": [90, 1, 409, 91, 91, 6],
+            "VI": [245, 9, 246, 254, 250, 7],
+        },
+        "X2 comparisons",
+    )
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -653,3 +743,4 @@ if __name__ == "__main__":
     forests(reports)
     learning(reports)
     subset(reports)
+    sample_risk(reports)
