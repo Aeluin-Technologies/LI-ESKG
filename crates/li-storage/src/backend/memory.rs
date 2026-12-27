@@ -34,6 +34,18 @@ impl KvBackend for MemoryKvBackend {
             .and_then(|table| table.get(key).cloned()))
     }
 
+    fn has_key_in_range(
+        &self,
+        cf: ColumnFamily,
+        first: &[u8],
+        end: &[u8],
+    ) -> Result<bool, StorageError> {
+        Ok(first < end &&
+            self.tables.get(&cf).is_some_and(|table| {
+                table.range(first.to_vec()..end.to_vec()).next().is_some()
+            }))
+    }
+
     fn prefix_scan(
         &self,
         cf: ColumnFamily,

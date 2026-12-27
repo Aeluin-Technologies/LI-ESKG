@@ -196,3 +196,85 @@ pip install maturin pytest
 maturin develop --manifest-path python/Cargo.toml
 pytest python/tests
 ```
+
+## Experimental local sealed scheduling
+
+`LocalLane(tenant, scope, generation, capacity, solve)` is an opt-in,
+single-owner in-memory fixture for testing a trusted joint callback.
+Use one dedicated lane per private generation. A lane has one worker
+and 1–64 slots. The owner bounds lane count, provider memory and work.
+The fixed workspace is `private` and the collection is `observations`.
+The caller supplies stable tenant, scope and generation pins and ensures
+that each occurrence revision resolves to a unique approved payload.
+The lane has no ledger, host writes, independent authorization service,
+shared durable paths or advertised LI/2 deployment capability.
+
+Build 1–256 handles with `lane.occurrence(installation, key, revision)`.
+Use `lane.submit_batch(sequence, rows)` once per ordered batch. The private
+positive u64 sequence strictly increases on successful admission. The
+worker calls `solve(rows)` once, with the entire ordered list. Return a
+list of (zero-based position, identity marginal) pairs covering exactly
+that list. The runtime validates finite probabilities and restores caller
+order. A callback failure rejects the entire result. No automatic retry.
+
+Retain the returned operation for `status(op)`, `cancel(op)` and
+`await_result(op, timeout_ms)`. The last call waits synchronously with
+the interpreter released. Timeout preserves the operation. Successful
+consumption or a settled failure frees the slot. Explicit cancellation
+suppresses unread output and retains capacity through settlement and
+consumption. Losing the operation leaves that slot occupied until close.
+Always call `close()` in a finally block after waiters return. This cancels
+outstanding work and joins the worker. Providers must terminate and avoid
+owning or calling into their lane. An uncooperative provider can block
+shutdown and needs external confinement. No timing isolation is claimed.
+
+### Private joint inference
+
+`LocalCollective` is an opt-in, single-owner in-memory resolver. Its native
+worker admits one joint energy, enumerates canonical birth partitions with
+noise and returns co-reference probabilities with the first submitted row.
+The first value is the probability that row is not noise. No Python callback
+runs on the worker.
+
+```python
+from licorne import LocalCollective, LocalEvidence
+
+rows = tuple(
+    LocalEvidence("tenant", "owner", "g1", source, "7", "r1", source)
+    for source in ("a", "b")
+)
+lane = LocalCollective(rows, "model-1", (0.0,) * 6, 1)
+try:
+    operation = lane.submit_batch(1, rows)
+    probabilities = lane.await_result(
+        operation, 3000
+    )  # approximately [0.6, 0.2]
+finally:
+    lane.close()
+```
+
+The owner authenticates and freezes the entire manifest, including scope,
+tenant, generation, origins, complete selection and calibrated log weights.
+Each original record needs a distinct installation/key and independent
+origin. Transforms, existing identities and incomplete gates are unsupported.
+Use one to six rows. Tensor axes are sorted by canonical observation reference
+(installation then key for this profile), irrespective of submission order.
+Axis i, counting from zero, has birth labels 0 through i, followed by noise.
+Supply a tuple of finite floats in row-major order, last axis fastest,
+with shape (2, 3, ..., n + 1). Invalid partitions have zero support.
+Results follow the exact pinned submission order.
+
+Each instance uses one worker, 1 to 64 combined queued, running and unread
+slots and at most 1024 accepted evidence markers. Operation keys are positive,
+strictly increasing u64 values. A timeout preserves the slot for retry.
+Cancellation suppresses unread output and retains capacity until the worker
+settles and the caller consumes the cancellation. Invalidation permanently
+denies access. Delivery linearizes when the native vector is removed under
+the live gate. Python list construction can complete after invalidation.
+Close invalidates before joining, and waits and joins release the interpreter.
+An ongoing native solve polls authority and pending items drain through
+denial. No worker requires Python or external I/O. Call close explicitly.
+
+This fixture supplies no durable replay, correction, identity allocation,
+host effects or multi-principal permission checks. Each instance has its own
+lifecycle and handles. The host must retire obsolete instances explicitly.

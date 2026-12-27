@@ -1,0 +1,14 @@
+{
+  "fields": {
+    "contractModule": "li.port",
+    "contractVersion": "1.0.0",
+    "contractName": "IdentityProposal",
+    "subjectModule": "li.identity",
+    "subjectVersion": "1.0.0",
+    "subjectName": "ResolutionQuestion",
+    "payloadModule": "li.identity",
+    "payloadVersion": "1.0.0",
+    "payloadName": "ProposalEnvelope",
+    "kind": "IdentityHypothesis"
+  }
+}

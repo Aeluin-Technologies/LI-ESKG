@@ -1,0 +1,3 @@
+module(name = "li_eskg")
+
+bazel_dep(name = "platforms", version = "1.1.0")

@@ -6,6 +6,10 @@
 
 #![deny(unsafe_code)]
 
+mod checks;
+pub use checks::row_step;
+pub mod admission;
+pub mod multimodal;
 pub mod provider;
 
 pub use provider::{

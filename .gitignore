@@ -2,3 +2,5 @@
 .DS_Store
 identity_graph.html
 python/tests/__pycache__/
+/bazel-*
+__pycache__/

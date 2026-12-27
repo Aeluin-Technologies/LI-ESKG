@@ -195,3 +195,21 @@ def test_ledger_root_enforces_direct_non_symlink_tenant_paths(
         await legacy.wait_closed()
 
     asyncio.run(scenario())
+
+
+def test_cancelled_legacy_waiter_allows_resolver_shutdown() -> None:
+    """A cancelled receive does not replace explicit resolver shutdown."""
+
+    async def scenario() -> None:
+        resolver = licorne.AsyncResolver(providers=[NewIdentityProvider()])
+        pending = asyncio.ensure_future(resolver.next_result(0.1))
+        try:
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+        finally:
+            resolver.close()
+            await asyncio.wait_for(resolver.wait_closed(), 2.0)
+        assert resolver.stopped
+
+    asyncio.run(scenario())
