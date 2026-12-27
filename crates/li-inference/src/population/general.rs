@@ -4,6 +4,7 @@
 pub mod decision;
 mod exact;
 pub mod independent;
+pub mod key;
 pub mod large;
 pub mod learning;
 mod literal;
