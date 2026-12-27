@@ -20,6 +20,7 @@ case "$1" in
     orbit)
         "$PYO3_PYTHON" -B -m unittest general.test_orbit
         exec "$PYO3_PYTHON" -B -m general.orbit ;;
+    forest_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_forest ;;
     literal_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_literal general.test_group ;;
     oracle)
         "$PYO3_PYTHON" -B -m unittest general.test_posterior general.test_channels general.test_synthetic
