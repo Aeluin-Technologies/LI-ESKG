@@ -70,6 +70,45 @@ fn empty_present_missing_budgets_and_cancellation() -> Test {
 }
 
 #[test]
+fn normalized_joint_strength_only() -> Test {
+    use li_inference::population::general::token::{Strength, joint_channel};
+    let train = training();
+    let rare = Some(vec!["♢".repeat(8); 5]);
+    let rows = [
+        [rare.clone(), rare.clone()],
+        [rare.clone(), rare],
+        [None, None],
+        row("x", "β"),
+    ];
+    let mut p = request(&train, &rows);
+    assert_eq!(
+        channel(&p, || true)?,
+        joint_channel(&p, Strength::Unit, || true)?
+    );
+    for strength in [
+        Strength::Half,
+        Strength::Unit,
+        Strength::ThreeHalves,
+        Strength::Double,
+    ] {
+        let c = joint_channel(&p, strength, || true)?;
+        assert!(c.log_root < -2000. && c.log_root.is_finite());
+        assert!(c.ratios.iter().all(|v| v.is_normal() && *v > 0.));
+        assert_eq!(c.ratios.get(6..9), Some([1.; 3].as_slice()));
+        assert_eq!(
+            joint_channel(&p, strength, || false),
+            Err(SolveError::Cancelled)
+        );
+    }
+    p.arm = Arm::Overlap;
+    assert_eq!(
+        joint_channel(&p, Strength::Unit, || true),
+        Err(SolveError::Invalid)
+    );
+    Ok(())
+}
+
+#[test]
 fn source_restriction_only_limits_training() -> Test {
     let train = training();
     let mut p = request(&train, &train);
