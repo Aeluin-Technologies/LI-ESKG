@@ -25,6 +25,20 @@ class Comparisons(unittest.TestCase):
         np.testing.assert_allclose(study.direct(draws, (0, 0)), [1 / 3, 2 / 3, 1 / 3])
         np.testing.assert_allclose(study.direct(draws, (0, 1)), [2 / 3, 2 / 3, 2 / 3])
 
+    def test_unique_global_member_rules_out_restricted_tie(self):
+        action = (0, 0)
+        arm = {
+            "draws": [list(action)],
+            "search": {action},
+            "choices": dict.fromkeys(study.LOSSES),
+            "global": dict.fromkeys(study.LOSSES, action),
+            "sample_risks": dict.fromkeys(study.LOSSES, 0.0),
+            "optima": [0.0] * 3,
+            "diagnostic": {},
+        }
+        with self.assertRaisesRegex(ArithmeticError, "inconsistent unique solutions"):
+            study.compare(arm, {action: [0.0] * 3}, [0.0] * 3)
+
     def test_tied_arms_and_paired_regret(self):
         rows = [
             study.pair(0.1, 0.2, r, g, -0.01, True)
