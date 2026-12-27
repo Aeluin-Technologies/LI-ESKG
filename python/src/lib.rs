@@ -13,6 +13,7 @@ mod key;
 mod latent;
 mod learning;
 mod model;
+mod nested;
 mod partition;
 mod population;
 mod provider;
@@ -48,6 +49,8 @@ fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(dependence::general_fit, module)?)?;
     module.add_function(wrap_pyfunction!(general::general_infer, module)?)?;
     module.add_function(wrap_pyfunction!(key::general_key_v1, module)?)?;
+    module
+        .add_function(wrap_pyfunction!(nested::general_nested_v1, module)?)?;
     module.add_function(wrap_pyfunction!(
         independent::general_independent_v1,
         module

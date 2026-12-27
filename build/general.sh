@@ -14,6 +14,7 @@ case "$1" in
     collision)
         "$PYO3_PYTHON" -B -m unittest general.test_collision
         exec "$PYO3_PYTHON" -B -m general.collision ;;
+    nested_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_nested ;;
     key_oracle) exec "$PYO3_PYTHON" -B -m general.key_oracle ;;
     key_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_key general.test_key_panel ;;
     collision_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_collision ;;

@@ -48,7 +48,7 @@ impl<'de> Visitor<'de> for NamedSelection {
         })
     }
 }
-fn selection<'de, D: serde::Deserializer<'de>>(
+pub(crate) fn selection<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Selection, D::Error> {
     d.deserialize_map(NamedSelection)
