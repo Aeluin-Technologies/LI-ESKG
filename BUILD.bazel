@@ -391,8 +391,8 @@ qualification_test(
 
 qualification_test(
     name = "magellan_catalogue",
-    args = ["magellan_catalogue"],
-    inputs = ["benchmarks/identity/general/magellan.py"],
+    args = ["general", "magellan"],
+    inputs = [":general_inputs"],
     runner = "build/qualify.sh",
     tags = ["manual"],
     timeout = "long",
