@@ -134,5 +134,21 @@
     "test_cache": false,
     "tracked_files": 482,
     "tree": "edbec0ab762177dab752572b0fdb40bfbd10c33c"
+  },
+  "ca955dc": {
+    "commit": "ca955dc3e9d16ccc9a9c4828bb2aab7ebc4c7096",
+    "invocation": "992a9a1c-f152-4230-b1de-66c61a5cee5c",
+    "passed": 4,
+    "seconds": {
+      "general_learning": 40.8,
+      "general_learning_oracle": 22.4
+    },
+    "sha256": {
+      "general_learning": "5598450c9fa9883881082d7d4b20c958fe25939a49346039dcb6e6c4839515c5",
+      "general_learning_oracle": "57709b9c812809a4baafa3d4f9805dcac039624f5a2dcd83ed4b5017c95955b5"
+    },
+    "test_cache": false,
+    "tracked_files": 563,
+    "tree": "1e712a4b5203b5563d9ab29cf6e43450f4c9937b"
   }
 }

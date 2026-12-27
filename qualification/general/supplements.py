@@ -4,6 +4,7 @@
 import hashlib
 import json
 import math
+from itertools import pairwise
 from pathlib import Path
 
 ROOT = Path("docs/general/supplements")
@@ -15,6 +16,8 @@ RECOVERY = "9c149e12b1d1880e13e5bf9d202d43fd3d1e34fb"
 EXTENSION = "4c80cb08f46d840a6c462b51dde37e467bd43065"
 ORBIT = "3b650d50a5e1fe76ee33da29a6b8227541d774d6"
 FOREST = "674d2dc5d76988ea5c1a1b3889d8e60c6dad8636"
+
+LEARNING = "ca955dc3e9d16ccc9a9c4828bb2aab7ebc4c7096"
 
 
 def require(condition: bool, key: str) -> None:
@@ -30,7 +33,19 @@ def snapshot() -> dict:
     manifest = json.loads((ROOT / "manifest.json").read_text())
     require(
         set(manifest)
-        == {c[:7] for c in (MATRIX, RESCUE, GROUP, RECOVERY, EXTENSION, ORBIT, FOREST)},
+        == {
+            c[:7]
+            for c in (
+                MATRIX,
+                RESCUE,
+                GROUP,
+                RECOVERY,
+                EXTENSION,
+                ORBIT,
+                FOREST,
+                LEARNING,
+            )
+        },
         "manifest",
     )
     reports = {}
@@ -46,6 +61,7 @@ def snapshot() -> dict:
         (RECOVERY, {"general_recovery"}, 2),
         (EXTENSION, {"general_recovery_extension"}, 3),
         (ORBIT, {"general_orbit"}, 1),
+        (LEARNING, {"general_learning_oracle", "general_learning"}, 4),
         (FOREST, {"forest_" + name for name in PANELS}, 7),
     ):
         entry = manifest[commit[:7]]
@@ -437,6 +453,94 @@ def forests(data: dict) -> None:
             )
 
 
+def learning(data: dict) -> None:
+    oracle = data["general_learning_oracle"]
+    require(
+        oracle["protocol"] == "U1"
+        and oracle["cases"] == 35
+        and 0 <= oracle["max_error"] < 1e-10,
+        "U1 oracle",
+    )
+    r = data["general_learning"]
+    arms = {"prior", "unlabelled", "noisy", "verified", "complete", "oracle"}
+    require(
+        r["protocol"] == "U1"
+        and r["seed"] == 20261231
+        and r["replicates"] == 1000
+        and r["grid_counts"] == [142, 263, 264, 331]
+        and r["training_rosters"] == 12
+        and r["training_rows"] == 48
+        and r["forecast_rows"] == 6
+        and r["resamples"] == 2000
+        and set(r["scores"]) == arms
+        and set(r["minus_unlabelled"]) == arms - {"unlabelled"},
+        "U1 design",
+    )
+    losses = {}
+    for arm, result in r["scores"].items():
+        p, q = result["parameter"], result["pairs"]
+        require(
+            0 < p["true_mass"] <= 1
+            and 0 <= p["brier"] <= 2
+            and 0.95 <= p["set_mass"] <= 1
+            and 1 <= p["set_size"] <= 4
+            and 0 <= p["included"] <= 1
+            and q["n"] == r["replicates"] * math.comb(r["forecast_rows"], 2)
+            and q["positive"] == 2103
+            and 0 <= q["brier"] <= 1
+            and 0 <= q["average_precision"] <= 1
+            and math.isfinite(q["slope"])
+            and math.isfinite(q["intercept"])
+            and all(0 <= score["log_loss"] < math.inf for score in (p, q)),
+            arm,
+        )
+        bins = q["bins"]
+        error = math.fsum(b[2] * abs(b[3] - b[4]) for b in bins)
+        require(
+            sum(b[2] for b in bins) == q["n"]
+            and abs(math.fsum(b[2] * b[4] for b in bins) - q["positive"]) < 1e-10
+            and abs(error / q["n"] - q["ece"]) < 1e-10
+            and all(
+                0 <= b[0] <= b[3] <= b[1] <= 1 and b[2] > 0 and 0 <= b[4] <= 1
+                for b in bins
+            ),
+            arm,
+        )
+        curve = q["risk_coverage"]
+        require(
+            [x[0] for x in curve] == [0.5, 0.75, 0.9, 0.95, 0.99, 0.995, 1.0]
+            and curve[0][1] == 1
+            and curve[-1] == [1, 0, None, None]
+            and all(a[1] >= b[1] for a, b in pairwise(curve)),
+            arm,
+        )
+        if arm == "oracle":
+            require(
+                p["true_mass"] == p["set_mass"] == p["set_size"] == p["included"] == 1
+                and p["brier"] == p["log_loss"] == 0,
+                arm,
+            )
+        losses[arm] = {
+            f"{kind}_{metric}": score[metric]
+            for kind, score in (("parameter", p), ("pair", q))
+            for metric in ("brier", "log_loss")
+        }
+    base = losses["unlabelled"]
+    for arm, contrasts in r["minus_unlabelled"].items():
+        require(set(contrasts) == set(base), arm)
+        for key, delta in contrasts.items():
+            low, high = delta["interval"]
+            require(
+                abs(losses[arm][key] - base[key] - delta["difference"]) < 1e-10
+                and -math.inf < low <= high < math.inf,
+                key,
+            )
+            if arm in {"noisy", "verified", "complete"}:
+                require(
+                    high < 0 if key.startswith("parameter_") else low < 0 < high, key
+                )
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -446,3 +550,4 @@ if __name__ == "__main__":
     recovery(reports)
     orbits(reports)
     forests(reports)
+    learning(reports)
