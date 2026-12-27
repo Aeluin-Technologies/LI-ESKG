@@ -46,6 +46,7 @@ case "$1" in
         exec "$PYO3_PYTHON" -B -m general.test_learning ;;
     token_oracle) exec "$PYO3_PYTHON" -B -m general.token_oracle ;;
     fitted_oracle) exec "$PYO3_PYTHON" -B -m general.fitted_oracle ;;
+    conditional_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_conditional ;;
     conditional_wire) exec "$PYO3_PYTHON" -B -m unittest general.test_conditional_wire ;;
     fitted_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_fitted_copy general.test_fitted_grid general.test_fitted_panel ;;
     token_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_token_copy general.test_token_panel ;;
