@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path("docs/general/supplements")
 PANELS = ("sn", "restaurant", "cora", "abt_buy", "amazon_google", "dblp_acm")
+TRANSFER = "0503a1a85c612828b9a91f8b44e9876992f1b3f1"
 CONTINUOUS = "e3eb0a544b496ec8eaa8a26f9ed2151533fe0333"
 RESOLUTION = "4556753afc9b357765b50be054a28a9fb0917a58"
 NESTED = "418c0610bcdf85069b48d4d7edecc728d3dbc3aa"
@@ -18,6 +19,9 @@ KEY_PANELS = {"key_original_" + n for n in PANELS} | {
 }
 NESTED_PANELS = {k.replace("key_", "nested_", 1) for k in KEY_PANELS}
 RESOLUTION_PANELS = {k.replace("nested_", "resolution_", 1) for k in NESTED_PANELS}
+TRANSFER_PANELS = {
+    k.replace("resolution_", "transfer_", 1) for k in RESOLUTION_PANELS
+} | {"transfer_fourth_" + k for k in PANELS[3:]}
 COLLISION = "999e5d130a25c4168434eb059ed313308ed21ada"
 INDEPENDENT = "c2555fd8214e348a8a054b0c90d80fe0d4d0c43d"
 MATRIX = "1ce66801bfc096d502c4d68508fe69b0675b8bc6"
@@ -60,6 +64,7 @@ def snapshot() -> dict:
                 KEY,
                 NESTED,
                 RESOLUTION,
+                TRANSFER,
                 CONTINUOUS,
                 COLLISION,
                 RESCUE,
@@ -100,6 +105,7 @@ def snapshot() -> dict:
             },
             9,
         ),
+        (TRANSFER, TRANSFER_PANELS | {"general_transfer_oracle"}, 19),
         (CONTINUOUS, {"general_continuous_recovery", "general_continuous_oracle"}, 5),
         (
             RESOLUTION,
@@ -2606,6 +2612,221 @@ def continuous_sources(data: dict) -> None:
                 )
 
 
+def transfer_controls(data: dict) -> None:
+    """Check all continuous estimates, K3 reductions and paired contrasts."""
+    oracle = data["general_transfer_oracle"]
+    require(
+        oracle["protocol"] == "K5_oracle"
+        and [oracle[k] for k in ("cases", "partitions", "rates")] == [14, 11453, 812]
+        and {
+            "emission",
+            "prior",
+            "posterior",
+            "fixed_T",
+            "fixed_U",
+            "fixed_log",
+            "pair_log",
+            "cut_log",
+            "K4_evidence",
+            "permute_log",
+            "swap_log",
+            "integrated_log",
+        }
+        <= oracle["errors"].keys()
+        and all(0 <= x < 1e-10 for x in oracle["errors"].values()),
+        "transfer oracle",
+    )
+    totals = [0] * 6
+    for name in sorted(TRANSFER_PANELS):
+        r = data[name]
+        fourth = r["frame"] == "fourth"
+        require(
+            r["protocol"] == "K5"
+            and r["worker"]["verified"] is True
+            and "transfer_" + r["frame"] + "_" + r["dataset"].replace("-", "_") == name
+            and len((ROOT / (name + ".jsonl")).read_bytes()) <= 262144,
+            name,
+        )
+        previous = data[
+            name.replace("transfer_", "resolution_", 1).replace("fourth", "original")
+        ]
+        require(r["stream"] == previous["stream"] + (300 if fourth else 0), name)
+        if r["refusal"] is not None:
+            require(
+                fourth and r["refusal"] == "insufficient_support" and "fields" not in r,
+                name,
+            )
+            continue
+        require(
+            r["resamples"] == 2000
+            and r["training"] == previous["training"]
+            and r["universe"] == previous["universe"]
+            and r["selection"] == previous["selection"]
+            and set(r["fields"]) == {"first", "second"}
+            and all(
+                r["folds"][k] == previous["folds"][k]
+                for k in ("dictionary", "labelled")
+            )
+            and (
+                fourth or all(r[k] == previous[k] for k in ("roster", "units", "folds"))
+            ),
+            name,
+        )
+        test = r["folds"]["test"]
+        require(
+            0 < test["positive"] < test["pairs"]
+            and test["rows"] == r["roster"] <= 512
+            and test["units"] == r["units"],
+            name,
+        )
+        i = 3 if fourth else 0
+        totals[i] += 1
+        totals[i + 1] += test["pairs"]
+        totals[i + 2] += test["positive"]
+        for axis, v in r["fields"].items():
+            transfer_fit(v, test, name)
+            a = v["audit"]
+            train = r["folds"]["labelled"]["sources"]
+            require(
+                a["orders"] == [max(8, 2 * ((k + 7) // 4)) for k in train]
+                and max(a["orders"]) + 8 <= 266
+                and abs(a["log_training"] - r["background"]["training"] - a["training"])
+                < 1e-10
+                and all(0 <= x < 1e-10 for x in a["errors"].values())
+                and all(type(x) is int and x >= 0 for x in a["underflow"].values()),
+                name,
+            )
+            low, high = a["cells"]
+            c = a["charges"]
+            require(
+                1 <= low <= 16
+                and low <= high <= 64
+                and 5 + low + high == c["calls"] <= 85
+                and c["bytes"] <= 268435456
+                and c["work"] <= c["calls"] * 60_000_000_000
+                and len(c["dropped"]) == 3
+                and min(c["dropped"]) >= 0,
+                name,
+            )
+            m = a["moments"]
+            for j in range(2):
+                require(
+                    0 < m["mean"][j] < 1
+                    and 0 < m["sd"][j] < 0.5
+                    and abs(m["sd"][j] ** 2 - m["covariance"][j][j]) < 1e-10,
+                    name,
+                )
+                for k in range(2):
+                    require(
+                        abs(
+                            m["second"][j][k]
+                            - m["mean"][j] * m["mean"][k]
+                            - m["covariance"][j][k]
+                        )
+                        < 1e-10,
+                        name,
+                    )
+            left, right = a["residuals"]
+            diff = [[left[j][k] - right[j][k] for k in range(2)] for j in range(2)]
+            for (x, y), (z, w) in (left, right, diff, m["covariance"]):
+                require(
+                    abs(y - z) < 1e-10
+                    and min(x, w) >= -1e-10
+                    and x * w - y * z >= -1e-10,
+                    name,
+                )
+            if not fourth:
+                control = previous["audit"][axis]["native"]
+                require(set(a["native"]) == set(control), name)
+                for k, x in a["native"].items():
+                    require(
+                        all(x[j] == control[k][j] for j in ("bytes", "work", "dropped"))
+                        and all(
+                            abs(x[j] - control[k][j]) < 1e-10
+                            for j in ("training", "prediction")
+                        ),
+                        name,
+                    )
+                for new, old in (
+                    ("grid", axis + "_cut"),
+                    ("prevalence", "prevalence"),
+                    ("splink", "splink"),
+                ):
+                    for key in ("brier", "log_loss"):
+                        require(
+                            abs(v["scores"][new][key] - previous["scores"][old][key])
+                            < 1e-10,
+                            name,
+                        )
+            for key in ("scores", "intervals"):
+                for control in ("prevalence", "splink"):
+                    require(v[key][control] == r["fields"]["first"][key][control], name)
+    require(totals == [12, 822682, 2206, 3, 124018, 446], "transfer counts")
+
+
+def transfer_fit(v, test, name):
+    scores = v["scores"]
+    require(
+        set(scores)
+        == set(v["intervals"])
+        == {
+            "grid",
+            "grid_pair",
+            "coarse",
+            "coarse_pair",
+            "fine",
+            "fine_pair",
+            "mean",
+            "integrated",
+            "prevalence",
+            "splink",
+        },
+        name,
+    )
+    for x in scores.values():
+        require(
+            x["n"] == test["pairs"]
+            and x["positive"] == test["positive"]
+            and 0 <= x["ece"] <= 1
+            and 0 <= x["average_precision"] <= 1,
+            name,
+        )
+    contrasts = {
+        k + "_minus_" + k + "_pair": (k, k + "_pair", 1)
+        for k in ("grid", "coarse", "fine")
+    }
+    for k in ("grid", "mean", "coarse"):
+        contrasts["fine_minus_" + k] = ("fine", k, 1)
+    for k in ("grid_pair", "integrated"):
+        contrasts["fine_pair_minus_" + k] = ("fine_pair", k, 1)
+    for k in ("fine", "integrated"):
+        for suffix, scale in (("", 1.0), ("_2pct", 1.02), ("_5pct", 1.05)):
+            contrasts[k + "_minus_splink" + suffix] = (k, "splink", scale)
+    require(
+        len(contrasts) == 14
+        and v["differences"].keys() == v["points"].keys() == contrasts.keys(),
+        name,
+    )
+    for tag, (x, y, scale) in contrasts.items():
+        for key in ("brier", "log_loss"):
+            require(
+                abs(v["points"][tag][key] - (scores[x][key] - scale * scores[y][key]))
+                < 1e-10,
+                name,
+            )
+    for item in (*v["intervals"].values(), *v["differences"].values()):
+        require(set(item) == {"brier", "log_loss"}, name)
+        for values in item.values():
+            lo, hi = values["interval"]
+            require(
+                values["valid"] == 2000
+                and math.isfinite(lo)
+                and math.isfinite(hi)
+                and lo <= hi,
+                name,
+            )
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -2628,3 +2849,4 @@ if __name__ == "__main__":
     nested_study(reports)
     source_study(reports)
     continuous_sources(reports)
+    transfer_controls(reports)

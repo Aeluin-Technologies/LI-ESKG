@@ -14,11 +14,11 @@ from .test_nested import call, request
 from .transfer_model import Study, estimate, normalize
 from .transfer_training import (
     _partition,
-    moments,
     compress,
     conditional,
     integrate,
     learn,
+    moments,
     positive_weights,
     weighted,
 )
