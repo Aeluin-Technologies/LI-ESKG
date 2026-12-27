@@ -78,7 +78,11 @@ impl Support {
 
     /// Positive coverage. Undefined without labeled positives.
     pub fn recall(&self) -> Option<f64> {
-        (self.positives != 0).then(|| self.hits as f64 / self.positives as f64)
+        if self.positives == 0 {
+            None
+        } else {
+            Some(self.hits as f64 / self.positives as f64)
+        }
     }
 
     /// Fraction of possible pairs omitted. Undefined for a singleton.
