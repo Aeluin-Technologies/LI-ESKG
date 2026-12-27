@@ -125,6 +125,7 @@ def prepare(dataset: str, fresh: bool, *, third: bool = False) -> Prepared:
         or frozen["diagnostics"]["joint"]["orders"] != 100
     ):
         raise ValueError("changed development inputs")
+    a, t = fitted_frames.folds(train)
     test = development
     if fresh:
         full_source = load_public(dataset)
@@ -149,7 +150,6 @@ def prepare(dataset: str, fresh: bool, *, third: bool = False) -> Prepared:
         units=len(set(units)),
         stream=fixed["stream"] + 100 * (int(fresh) + int(third)),
     )
-    a, t = fitted_frames.folds(train)
     x, fit_projection = token_copy.request(a, t.records)
     y, test_projection = token_copy.request(a, test.records)
     full, control_projection = token_copy.request(train, test.records)

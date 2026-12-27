@@ -11,12 +11,12 @@ from time import perf_counter
 import numpy as np
 
 from . import conditional as c
-from . import evaluation, forest
+from . import evaluation, fitted_frames, forest
 from . import fitted_panel as f3
 from .literal import PANELS
 from .orbit import METRICS, SNAPSHOTS
 from .scale import limits, usage
-from .splits import InsufficientFrame, closed_groups
+from .splits import closed_groups
 
 FRAMES = ("original", "additional", "third")
 REVISION = "5b6ebfccf3fb21d614bdc229e27eff86022cb950"
@@ -110,6 +110,10 @@ def forecast(study, x, labels, td, y, ud, held) -> tuple[dict, dict] | None:
         "audit": checks
         | audit.report()
         | {
+            "control": {
+                k: study.audit[k]
+                for k in ("omitted_mass_bound", "omitted_weights", "omitted_products")
+            },
             "training_omissions": train.omitted,
             "scoring_omissions": test.omitted,
             "training_charge": train.charge,
@@ -235,7 +239,7 @@ def run(dataset: str, frame: str) -> dict:
     }
     try:
         return status | evaluate(dataset, frame)
-    except InsufficientFrame as error:
+    except fitted_frames.ThirdFrameShortage as error:
         if frame != "third":
             raise ValueError("lost frozen panel") from error
         return status | {"refusal": "insufficient_support"}

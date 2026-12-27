@@ -52,6 +52,10 @@ def additional(
     return _remaining(full, (train, development), 20270105)
 
 
+class ThirdFrameShortage(InsufficientFrame):
+    """Exhausted third-panel support after validating the preceding frames."""
+
+
 def third(
     full: Population,
     train: Population,
@@ -59,7 +63,16 @@ def third(
     additional_panel: Population,
 ) -> Population:
     """Reserve new complete components outside both prior evaluation rosters."""
-    return _remaining(full, (train, development, additional_panel), 20270107)
+    for p in (development, additional_panel):
+        if len(p.records) > 512 or not 0 < len(p.annotation) < len(p.pairs()):
+            raise ValueError("lost frozen panel")
+    try:
+        result = _remaining(full, (train, development, additional_panel), 20270107)
+    except InsufficientFrame as error:
+        raise ThirdFrameShortage("no remaining population") from error
+    if not 0 < len(result.annotation) < len(result.pairs()):
+        raise ThirdFrameShortage("insufficient test support")
+    return result
 
 
 def _remaining(

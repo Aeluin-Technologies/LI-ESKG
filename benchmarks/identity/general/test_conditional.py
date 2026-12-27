@@ -10,7 +10,6 @@ import numpy as np
 
 from . import conditional as c
 from . import fitted_frames
-from .splits import InsufficientFrame
 from .test_conditional_wire import request, score
 from .test_fitted_grid import groups
 
@@ -32,7 +31,7 @@ class ConditionalTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed frozen input"):
             fitted_frames.third(small, train, test, old)
         exhausted = fitted_frames.additional(small, train, test)
-        with self.assertRaises(InsufficientFrame):
+        with self.assertRaises(fitted_frames.ThirdFrameShortage):
             fitted_frames.third(small, train, test, exhausted)
 
     def test_rare_and_dominant(self):
