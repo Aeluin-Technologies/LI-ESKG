@@ -95,8 +95,9 @@ impl Layer {
                 let single = at(&row.tags, id)?;
                 let mass = a.product(w, past.mass);
                 dest.mass += a.product(mass, single.wait.mass);
+                let prior = a.product(w, past.excess);
                 dest.excess += a.product(mass, single.wait.together) +
-                    a.product(a.product(w, past.excess), single.wait.mass);
+                    a.product(prior, single.wait.mass);
                 dest.size += a.product(mass, single.seated.size);
             }
         }
