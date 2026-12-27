@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::f64::consts::LN_2;
 
 use super::{
-    Audit, Fallible, Group, Invalid, Numeric, Problem, Rate, at, at_mut, check,
+    Audit, Fallible, Group, Invalid, Numeric, Problem, Rate, at, check,
 };
 
 fn add(a: f64, b: f64, audit: &mut Audit) -> f64 {

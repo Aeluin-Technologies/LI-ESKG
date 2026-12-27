@@ -129,8 +129,8 @@ impl Prefix {
         audit: &mut Audit,
     ) {
         self.mass += audit.product(w, past.mass);
-        self.excess +=
-            audit.product(w, past.excess + past.mass * marks.excess);
+        let current = audit.product(past.mass, marks.excess);
+        self.excess += audit.product(w, past.excess + current);
         self.retained_size += audit.product(w, past.retained_size);
     }
 }
