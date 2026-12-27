@@ -125,11 +125,13 @@ def generate(
     scenario: int, replicate: int, track: str = "exact", split: str = "test"
 ) -> Population:
     """Draw one M1 replicate. Transfer cohorts are independent extra splits."""
+    diagnostic = split == "design_test"
     if (
         type(scenario) is not int
         or type(replicate) is not int
         or not 1 <= scenario <= 16
-        or not 0 <= replicate < 100
+        or not 0 <= replicate < (1000 if diagnostic else 100)
+        or (diagnostic and (scenario not in (2, 6) or track != "exact"))
     ):
         raise ValueError("unregistered synthetic replicate")
     transfers = ("transfer_train", "transfer_test")
@@ -138,6 +140,7 @@ def generate(
         "validation",
         "test",
         *transfers,
+        "design_test",
     ):
         raise ValueError("unregistered synthetic design")
     if split in transfers and scenario not in (7, 11):

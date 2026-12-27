@@ -95,6 +95,11 @@ def baseline(pop: Population) -> Tails:
 
 
 def solve(data: Projection, n: int) -> Tails:
+    """Return both unrestricted tails of the original M1 law."""
+    return enumerated(data, n)[0]
+
+
+def enumerated(data: Projection, n: int) -> tuple[Tails, NDArray[np.float64]]:
     """Reject missing worlds or discrepancies with direct weighted events."""
     frame = design(n)
     request = {
@@ -127,13 +132,14 @@ def solve(data: Projection, n: int) -> Tails:
         or not np.array_equal(frame.worlds, result["worlds"])
     ):
         raise ValueError("unsupported enumeration")
-    tails = _tails(frame, np.asarray(result["masses"], dtype=float))
+    masses = np.asarray(result["masses"], dtype=float)
+    tails = _tails(frame, masses)
     for calculated, reported in zip(
         tails, (result["probabilities"], result["complements"]), strict=True
     ):
         if not np.allclose(calculated, reported, rtol=0.0, atol=1e-10):
             raise ValueError("inconsistent exact tails")
-    return tails
+    return tails, masses
 
 
 def binder(tails: Tails, n: int) -> tuple[list[int] | None, float]:

@@ -428,6 +428,17 @@ filegroup(
     for index in range(1, 17)
 ]
 
+[
+    qualification_test(
+        name = "design_" + str(index),
+        args = ["general", "design", str(index)],
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for index in [2, 6]
+]
+
 # Only the measured guest topology qualifies. Scheduling hints include
 # neither the vCPU allowance nor the memory conversion applied by the host.
 _REFERENCE_GUEST = {

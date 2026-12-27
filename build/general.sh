@@ -20,6 +20,9 @@ case "$1" in
             "$PYO3_PYTHON" -B -m general.public "mannheim-$key"
         done ;;
     public_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_magellan general.test_public general.test_retrieval general.test_evaluation ;;
+    design)
+        "$PYO3_PYTHON" -B -m unittest general.test_design
+        exec "$PYO3_PYTHON" -B -m general.design "${@:2}" ;;
     methods|synthetic|scale|public|magellan|literal) exec "$PYO3_PYTHON" -B -m "general.$1" "${@:2}" ;;
     *) exit 2 ;;
 esac
