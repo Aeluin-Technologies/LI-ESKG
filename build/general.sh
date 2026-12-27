@@ -44,6 +44,7 @@ case "$1" in
     token_oracle) exec "$PYO3_PYTHON" -B -m general.token_oracle ;;
     token_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_token_copy general.test_token_panel ;;
     pair_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_pair_condition ;;
+    pair_oracle) exec "$PYO3_PYTHON" -B -m general.pair_oracle ;;
     token_wire) exec "$PYO3_PYTHON" -B -m unittest general.test_token_wire ;;
     forest_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_forest ;;
     literal_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_literal general.test_group ;;
