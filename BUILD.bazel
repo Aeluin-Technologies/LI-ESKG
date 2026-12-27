@@ -547,6 +547,17 @@ qualification_test(
 
 [
     qualification_test(
+        name = "pair_" + dataset.replace("-", "_"),
+        args = ["general", "pair_panel", dataset],
+        inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/literal_*.jsonl"]),
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
+]
+
+[
+    qualification_test(
         name = "forest_" + dataset.replace("-", "_"),
         args = ["general", "forest_panel", dataset],
         inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/literal_*.jsonl"]),
