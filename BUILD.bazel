@@ -519,6 +519,17 @@ qualification_test(
 )
 
 qualification_test(
+    name = "supplement_evidence",
+    args = [],
+    inputs = glob(["docs/general/supplements/*"]),
+    runner = "qualification/general/supplements.py",
+    exec_properties = {
+        "container-image": "docker://docker.io/library/python@sha256:2250ab58be81eeb3fc8bf1aed26c0cf3f3067a82646d2d769e032613e7432d7f",
+    },
+    timeout = "short",
+)
+
+qualification_test(
     name = "general_evidence",
     args = [],
     inputs = glob(["docs/general/evidence/*"]),
