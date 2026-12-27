@@ -14,6 +14,9 @@ case "$1" in
     collision)
         "$PYO3_PYTHON" -B -m unittest general.test_collision
         exec "$PYO3_PYTHON" -B -m general.collision ;;
+    truth_recovery_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_truth_recovery ;;
+    truth_transfer_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_truth_transfer ;;
+    truth_recovery|truth_transfer) exec "$PYO3_PYTHON" -B -m "general.$1" ;;
     truth_calibration_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_truth_calibration ;;
     truth_scale_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_truth_scale ;;
     truth_comparison_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_truth_comparison ;;
