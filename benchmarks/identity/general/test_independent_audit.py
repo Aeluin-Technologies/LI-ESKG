@@ -49,9 +49,12 @@ class Audit(unittest.TestCase):
             "independent simulation cancelled",
             "invalid private simulation",
         ):
-            with patch(
-                "general.independent_audit.simulate", side_effect=ValueError(reason)
-            ), self.assertRaises(ValueError):
+            with (
+                patch(
+                    "general.independent_audit.simulate", side_effect=ValueError(reason)
+                ),
+                self.assertRaises(ValueError),
+            ):
                 run(design("dp", 0)[0], "direct")
 
     def test_scale_budget_matches_indexed_admission(self) -> None:
