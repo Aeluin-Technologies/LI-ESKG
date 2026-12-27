@@ -2,6 +2,7 @@
 //! The solver never materializes a world or chooses an identity. See
 //! docs/general/SubsetProtocol.md for the factorization and numerical domain.
 
+pub mod empirical;
 mod mass;
 mod risk;
 
@@ -93,6 +94,20 @@ fn splits(mask: usize) -> impl Iterator<Item = (usize, usize)> {
     .map(move |child| (mask ^ child, child))
 }
 
+fn canonical(labels: &[usize], rows: usize) -> Fallible<()> {
+    if labels.len() != rows {
+        return Err(Invalid);
+    }
+    let mut next = 0;
+    for &id in labels {
+        if id > next {
+            return Err(Invalid);
+        }
+        next += usize::from(id == next);
+    }
+    Ok(())
+}
+
 fn reserve(p: &Problem<'_>) -> Fallible<(u64, u64)> {
     let rows = p.projection.observations.rows.len();
     let states = p.projection.states.len();
@@ -110,16 +125,7 @@ fn reserve(p: &Problem<'_>) -> Fallible<(u64, u64)> {
     }
     PopulationPin::new(p.selection, rows).map_err(|_| Invalid)?;
     for labels in p.actions {
-        if labels.len() != rows {
-            return Err(Invalid);
-        }
-        let mut next = 0;
-        for &id in labels {
-            if id > next {
-                return Err(Invalid);
-            }
-            next += usize::from(id == next);
-        }
+        canonical(labels, rows)?;
     }
     // All products bounded by n<=12, t<=4, h<=64 and j<=512 above.
     let n = rows as u64;
