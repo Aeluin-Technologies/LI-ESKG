@@ -44,6 +44,11 @@ by grouping indistinguishable pairs on the six original frames.
 [F1](ForestResults.md) evaluates a separate normalized copying experiment
 with exact co-reference marginals over a finite set of orders. This
 bounded Python comparator has no publication or persistence interface.
+[U1](LearningResults.md) learns a shared finite parameter from independent
+small training populations with uncertain membership. Reviews are optional
+measurements with known error rates. The private `general_learn_v1` binding
+reports evidence and a separate prediction, without changing verified-group
+training or conferring identity authority.
 The [same-worker control](HistoryControl.md) documents a GitHub performance
 alert. All studies withhold publication.
 
