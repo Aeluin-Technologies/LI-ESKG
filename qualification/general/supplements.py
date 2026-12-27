@@ -9,11 +9,10 @@ ROOT = Path("docs/general/supplements")
 PANELS = ("sn", "restaurant", "cora", "abt_buy", "amazon_google", "dblp_acm")
 MATRIX = "1ce66801bfc096d502c4d68508fe69b0675b8bc6"
 RESCUE = "a803f1686e2f3c39d5c23bd3a9be5f9f4e3c13e5"
-
-
 GROUP = "4479fbb72553fe80c0870c32607c638910b169a3"
 RECOVERY = "9c149e12b1d1880e13e5bf9d202d43fd3d1e34fb"
 EXTENSION = "4c80cb08f46d840a6c462b51dde37e467bd43065"
+ORBIT = "3b650d50a5e1fe76ee33da29a6b8227541d774d6"
 
 
 def require(condition: bool, key: str) -> None:
@@ -28,7 +27,8 @@ def reject(value: str) -> None:
 def snapshot() -> dict:
     manifest = json.loads((ROOT / "manifest.json").read_text())
     require(
-        set(manifest) == {c[:7] for c in (MATRIX, RESCUE, GROUP, RECOVERY, EXTENSION)},
+        set(manifest)
+        == {c[:7] for c in (MATRIX, RESCUE, GROUP, RECOVERY, EXTENSION, ORBIT)},
         "manifest",
     )
     reports = {}
@@ -43,6 +43,7 @@ def snapshot() -> dict:
         (GROUP, {"group_" + name for name in PANELS}, 8),
         (RECOVERY, {"general_recovery"}, 2),
         (EXTENSION, {"general_recovery_extension"}, 3),
+        (ORBIT, {"general_orbit"}, 1),
     ):
         entry = manifest[commit[:7]]
         require(
@@ -307,6 +308,45 @@ def recovery(data: dict) -> None:
     )
 
 
+def orbits(data: dict) -> None:
+    r = data["general_orbit"]
+    require(r["protocol"] == "O1" and len(r["frames"]) == len(PANELS), "O1")
+    require(
+        {x["dataset"].replace("-", "_") for x in r["frames"]} == set(PANELS),
+        "O1 frames",
+    )
+    for x in r["frames"]:
+        name = x["dataset"]
+        frozen = data["literal_" + name.replace("-", "_")]["scores"]["splink"]
+        a, b = x["literal"], x["singletons"]
+        require(
+            x["queries"] == frozen["n"]
+            and x["positive"] == frozen["positive"]
+            and 1 <= b["cells"] <= a["cells"] <= x["queries"],
+            name,
+        )
+        for t in (a, b):
+            require(
+                0 <= t["mixed"] <= t["cells"]
+                and t["mixed"] <= t["mixed_positives"] <= x["positive"]
+                and t["mixed_positives"] <= t["mixed_queries"] <= x["queries"],
+                name,
+            )
+        for metric in ("brier", "log_loss"):
+            require(
+                x["splink"][metric] == frozen[metric] and 0 <= a[metric] <= b[metric],
+                name,
+            )
+            for margin in (0.02, 0.05):
+                delta = b[metric] - (1 + margin) * frozen[metric]
+                expected = (
+                    "boundary"
+                    if abs(delta) <= 1e-10
+                    else ("excluded" if delta > 0 else "not_excluded")
+                )
+                require(x["point_criteria"][str(margin)][metric] == expected, name)
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -314,3 +354,4 @@ if __name__ == "__main__":
     retrieval(reports)
     groups(reports)
     recovery(reports)
+    orbits(reports)
