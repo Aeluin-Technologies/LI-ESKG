@@ -183,6 +183,14 @@ def combine(parts: dict[str, Exact], kind: str) -> Exact:
             (weights @ rates).tolist(),
             (weights @ (rates**2)).tolist(),
         ]
+        audit[stage + "_moment_dropped"] = sum(
+            int(
+                np.count_nonzero(
+                    (weights[:, None] > 0) & (weights[:, None] * (rates**power) == 0)
+                )
+            )
+            for power in (1, 2)
+        )
         audit[stage + "_logs"] = shifted.tolist()
         audit[stage + "_dropped"] = int(np.count_nonzero(weights == 0))
         return shifted

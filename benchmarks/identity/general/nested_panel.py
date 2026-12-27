@@ -144,7 +144,25 @@ def predict(a, t, labels, u, queries):
             audit[k] = record
             if k in ARMS:
                 predictions[name + "_" + k] = model.pairs(queries)
-        audits[name] = {"cells": audit, "max_log_control_error": gap}
+        single = None
+        if len(set(problem.sources + problem.train_sources)) == 1:
+            single = float(
+                max(
+                    np.max(abs(x - y))
+                    for x, y in zip(
+                        predictions[name + "_pooled"],
+                        predictions[name + "_hierarchical"],
+                        strict=True,
+                    )
+                )
+            )
+            if not single < 1e-10:
+                raise ArithmeticError("single-source disagreement")
+        audits[name] = {
+            "cells": audit,
+            "max_log_control_error": gap,
+            "single_source_gap": single,
+        }
         del models, parts
     return predictions, audits
 

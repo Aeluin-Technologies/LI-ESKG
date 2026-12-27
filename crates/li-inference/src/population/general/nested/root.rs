@@ -138,6 +138,7 @@ impl Layer {
         live: &impl Fn() -> bool,
     ) -> Fallible<Vec<Past>> {
         let mut out = vec![Past::default(); self.after.len()];
+        let mut by_count = vec![[0.; 3]; self.rows.len()];
         for (i, (past, weights)) in
             before.iter().zip(&self.probability).enumerate()
         {
@@ -157,13 +158,19 @@ impl Layer {
                 let base = a.product(size, next.inv) +
                     a.product(mass, next.fresh) +
                     a.product(extra, next.scale);
-                let inv = a.product(mass, next.inv);
-                let scale = a.product(mass, next.scale);
-                for (value, single) in same.iter_mut().zip(&row.tags) {
-                    *value += a.product(base, single.wait.mass) +
-                        a.product(inv, single.seated.size) +
-                        a.product(scale, single.wait.together);
-                }
+                let [b, inv, scale] = at_mut(&mut by_count, m)?;
+                *b += base;
+                *inv += a.product(mass, next.inv);
+                *scale += a.product(mass, next.scale);
+            }
+        }
+        // Sum by current occupancy before touching its tags. This avoids
+        // a pass over every class for every prefix transition.
+        for ([base, inv, scale], row) in by_count.into_iter().zip(&self.rows) {
+            for (value, single) in same.iter_mut().zip(&row.tags) {
+                *value += a.product(base, single.wait.mass) +
+                    a.product(inv, single.seated.size) +
+                    a.product(scale, single.wait.together);
             }
         }
         Ok(out)

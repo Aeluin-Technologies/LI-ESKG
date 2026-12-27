@@ -18,13 +18,14 @@ impl Waiting {
         }
     }
 
-    fn both(self, rhs: Self, cross: f64) -> Self {
+    fn both(self, rhs: Self, cross: f64, a: &mut Audit) -> Self {
         Self {
-            mass: self.mass * rhs.mass,
-            together: self.together * rhs.mass + self.mass * rhs.together,
-            apart: self.apart * rhs.mass +
-                self.mass * rhs.apart +
-                cross * self.mass * rhs.mass,
+            mass: a.product(self.mass, rhs.mass),
+            together: a.product(self.together, rhs.mass) +
+                a.product(self.mass, rhs.together),
+            apart: a.product(self.apart, rhs.mass) +
+                a.product(self.mass, rhs.apart) +
+                a.product(cross * self.mass, rhs.mass),
         }
     }
 
@@ -161,8 +162,8 @@ impl Marks {
         for (i, s) in left.marks.tags.iter().enumerate() {
             for (j, t) in right.marks.tags.iter().enumerate() {
                 let mut p = Pair {
-                    split: s.seated.mass * t.seated.mass,
-                    free: s.wait.both(t.wait, cross),
+                    split: a.product(s.seated.mass, t.seated.mass),
+                    free: s.wait.both(t.wait, cross, a),
                     ..Pair::default()
                 };
                 p.mixed.add(t.wait.mass, s.seated.outside(right.count), a);
@@ -258,17 +259,21 @@ impl Arrival {
         let left = u - l;
         let keep = left / u.max(1.);
         let take = l / u.max(1.);
+        let kept = a.product(w, keep);
+        let taken = a.product(w, take);
         for (end, src) in to.tags.iter_mut().zip(&from.tags) {
-            end.wait.add(w * keep, self.pending(src.wait), a);
+            end.wait.add(kept, self.pending(src.wait), a);
             end.seated.add(w, self.old(src.seated), a);
             if l > 0. {
-                end.seated.add(w * take, self.new_seat(src.wait), a);
+                end.seated.add(taken, self.new_seat(src.wait), a);
             }
         }
         let denom = (u * (u - 1.)).max(1.);
         let both = l * (l - 1.) / denom;
         let either = 2. * left * l / denom;
         let neither = left * (left - 1.) / denom;
+        let one = a.product(w, either);
+        let none = a.product(w, neither);
         for (i, (dest, src)) in
             to.pairs.iter_mut().zip(&from.pairs).enumerate()
         {
@@ -288,11 +293,11 @@ impl Arrival {
                         d) +
                     both * q,
             );
-            dest.mixed.add(w * keep, self.old(src.mixed), a);
+            dest.mixed.add(kept, self.old(src.mixed), a);
             if either > 0. {
-                dest.mixed.add(w * either, self.new_seat(src.free), a);
+                dest.mixed.add(one, self.new_seat(src.free), a);
             }
-            dest.free.add(w * neither, self.pending(src.free), a);
+            dest.free.add(none, self.pending(src.free), a);
         }
         Ok(())
     }
@@ -301,6 +306,39 @@ impl Arrival {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn selection_weights_are_audited() -> Fallible<()> {
+        let mut a = Audit::default();
+        let tiny = f64::from_bits(1);
+        let s = Arrival {
+            alpha: 1.,
+            seated: 0.,
+            incoming: 1.,
+            waiting: 2.,
+        };
+        s.apply(
+            &Marks::empty(0., 1),
+            &mut Marks::empty(0., 1),
+            tiny,
+            &mut a,
+            &|| true,
+        )?;
+        assert_eq!(a.products, 2);
+        let w = Waiting {
+            mass: tiny,
+            ..Waiting::default()
+        };
+        let _ = w.both(
+            Waiting {
+                mass: 0.5,
+                ..Waiting::default()
+            },
+            0.,
+            &mut a,
+        );
+        assert_eq!(a.products, 3);
+        Ok(())
+    }
     #[test]
     fn a_new_tag_can_join_an_old_table() {
         let step = Arrival {
