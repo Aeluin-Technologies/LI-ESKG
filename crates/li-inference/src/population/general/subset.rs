@@ -2,6 +2,7 @@
 //! The solver never materializes a world or chooses an identity. See
 //! docs/general/SubsetProtocol.md for the factorization and numerical domain.
 
+pub mod condition;
 pub mod empirical;
 mod mass;
 mod risk;

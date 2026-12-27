@@ -13,7 +13,7 @@ pub(super) struct Posterior {
     pub(super) blocks: Vec<f64>,
 }
 
-fn coefficients(logs: &[f64]) -> Fallible<Vec<f64>> {
+pub(super) fn coefficients(logs: &[f64]) -> Fallible<Vec<f64>> {
     let mut out = vec![1.];
     let mut log = Sum::default();
     for &x in logs {
@@ -23,7 +23,7 @@ fn coefficients(logs: &[f64]) -> Fallible<Vec<f64>> {
     Ok(out)
 }
 
-fn blocks(
+pub(super) fn blocks(
     n: usize,
     sizes: &[f64],
     model: Option<(&Law, usize)>,
