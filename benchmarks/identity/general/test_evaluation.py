@@ -76,3 +76,17 @@ class Evaluation(unittest.TestCase):
                 "passed"
             ]
         )
+
+    def test_select_whole_actions_and_exclude_ties(self):
+        from general.evaluation import action_curve, partition
+
+        a = partition([0, 0, 1], [0, 1, 1])
+        self.assertEqual(a["contamination"], 0.5)
+        self.assertEqual(a["fragmentation"], 0.5)
+        curve = action_curve(
+            [(0.0, None), (0.05, a), (0.20, partition([1, 1], [1, 1]))]
+        )
+        self.assertIsNone(curve[0]["realized_binder"])
+        self.assertAlmostEqual(curve[-1]["coverage"], 2 / 3)
+        self.assertAlmostEqual(curve[-1]["realized_binder"], 1 / 3)
+        self.assertEqual(curve[-1]["any_false_merge"], 0.5)

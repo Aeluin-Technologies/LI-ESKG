@@ -19,7 +19,7 @@ import numpy as np
 from scipy.special import roots_jacobi
 
 from .channel_oracle import Tails, baseline, binder, design, solve
-from .evaluation import partition, scores
+from .evaluation import action_curve, partition, scores
 from .retrieval import synthetic
 from .simulation import Population, Projection, generate, projection, recovery
 
@@ -133,6 +133,7 @@ class Summary:
         self.briers: list[float] = []
         self.risks: list[float] = []
         self.partitions: list[dict[str, object]] = []
+        self.actions: list[tuple[float, dict | None]] = []
         self.ties = 0
 
     def add(self, pop: Population, tails: Tails) -> list[int] | None:
@@ -153,6 +154,7 @@ class Summary:
             self.ties += 1
         else:
             self.partitions.append(partition(pop.gold, labels))
+        self.actions.append((risk, None if labels is None else self.partitions[-1]))
         return labels
 
     def report(self) -> dict[str, object]:
@@ -179,6 +181,7 @@ class Summary:
             "proper": aggregate,
             "binder": {
                 "mean_posterior_risk": fmean(self.risks),
+                "advisory_action_curve": action_curve(self.actions),
                 "tied": self.ties,
                 "unique": len(self.partitions),
                 "conditional_on_defined": {

@@ -92,6 +92,10 @@ def partition(gold: Sequence[int], labels: Sequence[int]) -> dict:
         "blanc": sum(f) / len(f),
         "vi": vi / n,
         "binder": (fp + fn) / pairs,
+        "contamination": sum(n > 1 for n in Counter(y for _, y in cells).values())
+        / len(b),
+        "fragmentation": sum(n > 1 for n in Counter(x for x, _ in cells).values())
+        / len(a),
         "true_links": pos,
         "tp": tp,
         "fp": fp,
@@ -99,6 +103,31 @@ def partition(gold: Sequence[int], labels: Sequence[int]) -> dict:
         "false_merge_rate": fp / found if found else None,
         "false_split_rate": fn / pos if pos else None,
     }
+
+
+def action_curve(trials: Sequence[tuple[float, dict | None]]) -> list[dict]:
+    """Describe whole-partition deferral without selecting a threshold.
+
+    Each trial has unit weight. A tie stays in the denominator but cannot
+    contribute a selected action. These rates are descriptive, never approvals.
+    """
+    if not trials or any(not 0 <= risk <= 1 for risk, _ in trials):
+        raise ValueError("invalid action risks")
+    result = []
+    for limit in (0.0, 0.005, 0.01, 0.025, 0.05, 0.1, 0.2, 0.5, 1.0):
+        chosen = [v for risk, v in trials if risk <= limit and v is not None]
+        n = len(chosen)
+        result.append(
+            {
+                "max_posterior_binder": limit,
+                "coverage": n / len(trials),
+                "realized_binder": math.fsum(v["binder"] for v in chosen) / n
+                if n
+                else None,
+                "any_false_merge": sum(v["fp"] > 0 for v in chosen) / n if n else None,
+            }
+        )
+    return result
 
 
 def _arrays(truth, probabilities, complements):
