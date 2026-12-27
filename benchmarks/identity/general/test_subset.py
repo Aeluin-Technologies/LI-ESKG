@@ -200,6 +200,44 @@ class Subset(unittest.TestCase):
             ),
         )
 
+    def test_scenario_state_and_class_symmetry(self):
+        data = request(7)
+        data["actions"] = [[0, 0, 1, 2, 1, 3, 0], list(range(7))]
+        ref = reference(data)
+        altered = deepcopy(data)
+        spec = altered["projection"]
+        index = [2, 0, 3, 1]
+        spec["states"] = [spec["states"][i] for i in index]
+        spec["classes"] = [1 - spec["classes"][i] for i in index]
+        for s in spec["scenarios"]:
+            s["prior"] = [s["prior"][i] for i in index]
+        spec["scenarios"].reverse()
+        flipped = reference(altered)
+        distance(ref["scenarios"], flipped["scenarios"][::-1])
+        for k in (
+            "minimum",
+            "runner_up",
+            "counts",
+            "risks",
+            "probabilities",
+            "complements",
+            "log_evidence",
+        ):
+            distance(ref[k], flipped[k])
+
+    def test_reject_inconsistent_typed_inputs(self):
+        for fault in (
+            {"source": 2},
+            {"document": 1},
+            {"fields": [None]},
+            {"fields": [None, {"Category": 2}]},
+            {"time": -1},
+        ):
+            data = deepcopy(request(5))
+            data["projection"]["observations"]["rows"][2].update(fault)
+            with self.assertRaises(ValueError):
+                reference(data)
+
     def test_refusals(self):
         data = request(4)
         ref = reference(data)

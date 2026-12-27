@@ -23,6 +23,7 @@ case "$1" in
     subset_study)
         "$PYO3_PYTHON" -B -m unittest general.test_subset_study
         exec "$PYO3_PYTHON" -B -m general.subset_study ;;
+    subset_exhaustive) exec "$PYO3_PYTHON" -B -m general.subset_exhaustive ;;
     subset_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_subset_study ;;
     subset_oracle)
         "$PYO3_PYTHON" -B -m unittest general.test_subset
