@@ -578,6 +578,18 @@ qualification_test(
     for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
 ]
 
+[
+    qualification_test(
+        name = "fitted_" + prefix + dataset.replace("-", "_"),
+        args = ["general", "fitted_panel", dataset] + (["--fresh"] if prefix else []),
+        inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/literal_*.jsonl", "docs/general/supplements/token_*.jsonl"]),
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
+    for prefix in (["", "new_"] if dataset in ["abt-buy", "amazon-google", "dblp-acm"] else [""])
+]
+
 qualification_test(
     name = "general_orbit",
     args = ["general", "orbit"],
