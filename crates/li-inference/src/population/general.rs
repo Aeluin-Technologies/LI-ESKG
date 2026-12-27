@@ -4,6 +4,7 @@
 pub mod decision;
 mod exact;
 pub mod large;
+pub mod learning;
 mod literal;
 mod moves;
 mod sampler;
@@ -124,10 +125,21 @@ fn pairs(n: usize, p: &[(usize, usize)]) -> bool {
 }
 
 fn reserve(law: &Law, r: &Request<'_>) -> Fallible<(u64, u64, usize)> {
+    reserve_shape(
+        law.size() as u64,
+        law.states() as u64,
+        law.scenarios() as u64,
+        r,
+    )
+}
+
+fn reserve_shape(
+    n: u64,
+    h: u64,
+    t: u64,
+    r: &Request<'_>,
+) -> Fallible<(u64, u64, usize)> {
     let b = r.budget;
-    let n = law.size() as u64;
-    let h = law.states() as u64;
-    let t = law.scenarios() as u64;
     let q = r.queries.len() as u64;
     let m = r.guides.len() as u64;
     if n > 864 ||
@@ -144,8 +156,8 @@ fn reserve(law: &Law, r: &Request<'_>) -> Fallible<(u64, u64, usize)> {
     // Products are bounded by the independent ceilings above, even for
     // hostile caller-supplied budgets. Charge both query orientations.
     let (draws, work) = if r.method == Method::Exact {
-        let count = at(&[1u64, 1, 2, 5, 15, 52, 203, 877, 4140], n as usize)
-            .map_err(|_| SolveError::Budget)?;
+        let count =
+            exact::count(n as usize).map_err(|_| SolveError::Budget)? as u64;
         (count, count * (16 * n * h * t + 16 * n + 4 * q))
     } else {
         let draws = (b.draws * b.chains) as u64;
