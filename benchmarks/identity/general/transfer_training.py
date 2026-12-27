@@ -77,6 +77,8 @@ class Moments:
     mean: np.ndarray
     second: np.ndarray
     covariance: np.ndarray
+    redraw: np.ndarray
+    partial: np.ndarray
 
     def aggregate(self) -> dict:
         return {
@@ -100,7 +102,20 @@ def moments(x: np.ndarray, w: np.ndarray, audit: Audit) -> Moments:
     audit.verify("covariance", cov + np.outer(mean, mean), raw)
     if not np.all((mean >= 1e-8) & (mean <= 1 - 1e-8)):
         raise ArithmeticError("invalid centroid")
-    return Moments(mean, raw, cov)
+    # Compute both rare coefficients from positive terms at each node.
+    # The moment identity is a check, never the numerical estimate.
+    g = (1 + x) / 2
+    a = (1 - x) / 2
+
+    def average(values):
+        return weighted(w[:, None, None], values, audit).sum(axis=0)
+
+    redraw = average(a[:, :, None] + g[:, :, None] * a[:, None, :])
+    partial = average(a[:, :, None] * g[:, None, :] + x[:, :, None] * a[:, None, :])
+    gg = (1 + mean[:, None] + mean + raw) / 4
+    audit.verify("redraw", redraw, 1 - gg)
+    audit.verify("partial", partial, gg - raw)
+    return Moments(mean, raw, cov, redraw, partial)
 
 
 @dataclass(frozen=True, repr=False)
@@ -153,12 +168,11 @@ def _partition(
                 continue
             w, _ = positive_weights(logs[g], audit)
             pivot = weighted(w, axis[g], audit).sum()
-            # A rounded extreme expectation may equal the outermost atom.
+            # Every atom has finite log mass, so the exact pivot is strictly
+            # interior. Keep the end atom separate if rounding obscures this.
             j = int(np.searchsorted(axis, pivot, side="right"))
-            if not g.start < j < g.stop:
-                out.append(g)
-            else:
-                out.extend([slice(g.start, j), slice(j, g.stop)])
+            j = min(g.stop - 1, max(g.start + 1, j))
+            out.extend([slice(g.start, j), slice(j, g.stop)])
         groups = out
     return groups
 
@@ -202,7 +216,7 @@ def learn(d: Design, audit: Audit) -> tuple[Posterior, Projection, Projection]:
     p = integrate(d, 0, audit)
     other = integrate(d, 8, audit)
     audit.verify("training", p.evidence, other.evidence)
-    for field in ("mean", "second", "covariance"):
+    for field in ("mean", "second", "covariance", "redraw", "partial"):
         audit.verify(field, getattr(p.stats, field), getattr(other.stats, field))
     coarse, fine = (compress(p, k, set(d.sources), audit) for k in (2, 3))
     psd(coarse.residual - fine.residual)

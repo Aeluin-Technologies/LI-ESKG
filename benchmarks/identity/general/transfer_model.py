@@ -60,8 +60,7 @@ class Restricted:
         )
 
     def integrated(self, stats: Moments):
-        gg = (1 + stats.mean[:, None] + stats.mean + stats.second) / 4
-        return self._posterior(1 - gg, gg - stats.second, stats.second)
+        return self._posterior(stats.redraw, stats.partial, stats.second)
 
 
 @dataclass(repr=False)

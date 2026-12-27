@@ -13,6 +13,8 @@ from .nested_oracle import cases
 from .test_nested import call, request
 from .transfer_model import Study, estimate, normalize
 from .transfer_training import (
+    _partition,
+    moments,
     compress,
     conditional,
     integrate,
@@ -153,6 +155,22 @@ class TransferBoundaryTest(unittest.TestCase):
         self.assertLess(
             abs(math.log(response["tails"][0][2]) - math.log(ratio / (2 + ratio))),
             1e-10,
+        )
+
+    def test_positive_extreme_coefficients_and_nonempty_intervals(self):
+        audit = Audit()
+        x = np.array([0.25, 0.75])
+        for log in ([-1000.0, 0.0], [0.0, -1000.0]):
+            self.assertEqual(
+                _partition(x, np.array(log), 1, audit), [slice(0, 1), slice(1, 2)]
+            )
+        f = 1 - 1e-8
+        m = moments(np.full((1, 2), f), np.array([1.0]), audit)
+        self.assertLess(
+            abs(math.log(m.redraw[0, 1]) - math.log((1 - f) * (3 + f) / 4)), 1e-10
+        )
+        self.assertLess(
+            abs(math.log(m.partial[0, 1]) - math.log((1 - f) * (1 + 3 * f) / 4)), 1e-10
         )
 
     def test_loss_accounting(self):
