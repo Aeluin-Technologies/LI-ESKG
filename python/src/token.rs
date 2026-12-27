@@ -3,7 +3,7 @@ use std::cell::Cell;
 
 use li_core::dependence::wire;
 use li_inference::population::general::token::{
-    Arm, Design, Problem, Report, channel,
+    Arm, Design, Problem, Report, Strength, channel, joint_channel,
 };
 use pyo3::prelude::*;
 use pyo3::types::PyString;
@@ -76,9 +76,23 @@ struct Input {
     bytes: u64,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FittedInput {
+    training: Vec<Report>,
+    groups: Vec<usize>,
+    design: Frame,
+    rows: Vec<Report>,
+    strength: String,
+    work: u64,
+    bytes: u64,
+}
+
 #[derive(Serialize)]
 struct Output {
     origin: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    strength: Option<&'static str>,
     abstain: bool,
     publishable: bool,
     log_root: f64,
@@ -89,7 +103,7 @@ struct Output {
     bytes: u64,
 }
 
-fn solve(input: Input) -> PyResult<String> {
+fn solve(input: Input, strength: Option<Strength>) -> PyResult<String> {
     let problem = Problem {
         training: &input.training,
         groups: &input.groups,
@@ -108,14 +122,28 @@ fn solve(input: Input) -> PyResult<String> {
         bytes: input.bytes,
     };
     let polls = Cell::new(0u32);
-    let r = channel(&problem, || {
+    let live = || {
         polls.set(polls.get().wrapping_add(1));
         !polls.get().is_multiple_of(256) ||
             Python::attach(|py| py.check_signals().is_ok())
-    })
+    };
+    let r = match strength {
+        None => channel(&problem, live),
+        Some(s) => joint_channel(&problem, s, live),
+    }
     .map_err(|_| value_error(INVALID))?;
     let output = Output {
-        origin: "private_token_v1",
+        origin: if strength.is_some() {
+            "private_token_strength_v1"
+        } else {
+            "private_token_v1"
+        },
+        strength: strength.map(|s| match s {
+            Strength::Half => "half",
+            Strength::Unit => "unit",
+            Strength::ThreeHalves => "three_halves",
+            Strength::Double => "double",
+        }),
         abstain: true,
         publishable: false,
         log_root: r.log_root,
@@ -142,7 +170,40 @@ pub(crate) fn general_token_v1(
         return Err(value_error(INVALID));
     }
     let input: Input = decode(raw)?;
-    let result = py.detach(move || solve(input))?;
+    let result = py.detach(move || solve(input, None))?;
+    py.check_signals()?;
+    Ok(result)
+}
+
+/// Evaluate one fixed F3 strength on preauthorized reports without a receipt.
+#[pyfunction]
+pub(crate) fn general_token_strength_v1(
+    py: Python<'_>,
+    request: &Bound<'_, PyString>,
+) -> PyResult<String> {
+    py.check_signals()?;
+    let raw = text(request)?;
+    if !raw.trim_start().starts_with('{') {
+        return Err(value_error(INVALID));
+    }
+    let data: FittedInput = decode(raw)?;
+    let strength = match data.strength.as_str() {
+        "half" => Strength::Half,
+        "unit" => Strength::Unit,
+        "three_halves" => Strength::ThreeHalves,
+        "double" => Strength::Double,
+        _ => return Err(value_error(INVALID)),
+    };
+    let input = Input {
+        training: data.training,
+        groups: data.groups,
+        design: data.design,
+        rows: data.rows,
+        arm: "joint".into(),
+        work: data.work,
+        bytes: data.bytes,
+    };
+    let result = py.detach(move || solve(input, Some(strength)))?;
     py.check_signals()?;
     Ok(result)
 }

@@ -1,8 +1,8 @@
 //! Directional training proxies and parent-specific likelihood normalization.
 use super::background::{Mass, relation};
 use super::{
-    Arm, Design, Fallible, Invalid, Numeric, Problem, Report, at, at_mut,
-    check, positive,
+    Arm, Design, Fallible, Invalid, Numeric, Problem, Report, Strength, at,
+    at_mut, check, positive,
 };
 
 const SKIP: usize = 4;
@@ -66,6 +66,7 @@ pub(super) struct Tilt {
 impl Tilt {
     pub(super) fn fit(
         p: &Problem<'_>,
+        strength: Strength,
         live: &impl Fn() -> bool,
     ) -> Fallible<Self> {
         let mut same = [[0.; 4]; 4];
@@ -106,7 +107,7 @@ impl Tilt {
         for (a, b) in
             scores.iter_mut().flatten().zip(reference.iter().flatten())
         {
-            *a = positive(*a / b)?;
+            *a = strength.apply(positive(*a / b)?)?;
         }
         Ok(Self {
             scores,

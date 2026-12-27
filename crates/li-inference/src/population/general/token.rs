@@ -33,6 +33,30 @@ pub enum Arm {
     Joint,
 }
 
+/// F3 distortion exponents applied to the unnormalized joint table.
+#[derive(Clone, Copy)]
+pub enum Strength {
+    /// Square root.
+    Half,
+    /// F2 joint channel.
+    Unit,
+    /// Power 1.5.
+    ThreeHalves,
+    /// Square.
+    Double,
+}
+
+impl Strength {
+    fn apply(self, value: f64) -> Fallible<f64> {
+        positive(match self {
+            Self::Half => value.sqrt(),
+            Self::Unit => value,
+            Self::ThreeHalves => value * value.sqrt(),
+            Self::Double => value * value,
+        })
+    }
+}
+
 /// Private authorized input. The host must ensure independent training
 /// groups, projection integrity and permission for both populations.
 pub struct Problem<'a> {
@@ -142,10 +166,33 @@ fn validate(
 /// Return no partial data on malformed projections, empty training
 /// classes, resource excess, cancellation or loss of representable mass.
 pub fn channel(p: &Problem<'_>, live: impl Fn() -> bool) -> Fallible<Channel> {
+    evaluate(p, Strength::Unit, live)
+}
+
+/// Evaluate one F3 joint distortion with its own conditional normalizer.
+///
+/// # Errors
+/// Reject non-joint requests and propagate all [`channel`] failures.
+pub fn joint_channel(
+    p: &Problem<'_>,
+    strength: Strength,
+    live: impl Fn() -> bool,
+) -> Fallible<Channel> {
+    if p.arm != Arm::Joint {
+        return Err(Invalid);
+    }
+    evaluate(p, strength, live)
+}
+
+fn evaluate(
+    p: &Problem<'_>,
+    strength: Strength,
+    live: impl Fn() -> bool,
+) -> Fallible<Channel> {
     check(&live)?;
     let (work, bytes) = validate(p, &live)?;
     check(&live)?;
-    let tilt = Tilt::fit(p, &live)?;
+    let tilt = Tilt::fit(p, strength, &live)?;
     check(&live)?;
     let a =
         Base::fit(p.training.iter().filter_map(|[x, _]| x.as_deref()), &live)?;

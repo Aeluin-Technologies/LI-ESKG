@@ -503,6 +503,9 @@ def partition_review(request: str) -> str:
     """Exact private loss comparison for 2–6 observations, without writes."""
     ...
 
+def general_token_strength_v1(request: str) -> str:
+    """Evaluate one renormalized private joint distortion from the fixed research grid."""
+
 def general_token_v1(request: str) -> str:
     """Evaluate the private training-only token channel for alternative parents."""
     ...

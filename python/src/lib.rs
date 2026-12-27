@@ -59,6 +59,10 @@ fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(token::general_token_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        token::general_token_strength_v1,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(general::general_decide, module)?)?;
     module
         .add_function(wrap_pyfunction!(identity::resolve_identity, module)?)?;
