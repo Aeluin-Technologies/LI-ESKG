@@ -99,11 +99,89 @@ pub fn digest(domain: Domain, value: &impl Serialize) -> Option<Digest> {
         Domain::Outcome => 2,
         Domain::Revision => 3,
     }]);
-    let bytes = postcard::to_stdvec(value).ok()?;
-    if bytes.len() > 64 << 20 {
+    let limit = 64 << 20;
+    let measured = postcard::to_io(
+        value,
+        Boundary {
+            left: limit,
+            hash: None,
+        },
+    )
+    .ok()?;
+    let len = limit - measured.left;
+    hash.update(&(len as u64).to_le_bytes());
+    let written = postcard::to_io(
+        value,
+        Boundary {
+            left: len,
+            hash: Some(&mut hash),
+        },
+    )
+    .ok()?;
+    if written.left != 0 {
         return None;
     }
-    hash.update(&(bytes.len() as u64).to_le_bytes());
-    hash.update(&bytes);
     Some(*hash.finalize().as_bytes())
+}
+
+struct Boundary<'a> {
+    left: usize,
+    hash: Option<&'a mut blake3::Hasher>,
+}
+
+impl std::io::Write for Boundary<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.left = self
+            .left
+            .checked_sub(bytes.len())
+            .ok_or(std::io::ErrorKind::FileTooLarge)?;
+        if let Some(hash) = &mut self.hash {
+            hash.update(bytes);
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn bounded_stream_checks_every_prefix() {
+    let bytes = [7u8; 32];
+    assert!(
+        postcard::to_io(
+            &bytes,
+            Boundary {
+                left: 31,
+                hash: None
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        postcard::to_io(
+            &bytes,
+            Boundary {
+                left: 32,
+                hash: None
+            }
+        )
+        .is_ok()
+    );
+    let mut hash = blake3::Hasher::new();
+    assert!(
+        postcard::to_io(
+            &bytes,
+            Boundary {
+                left: 31,
+                hash: Some(&mut hash)
+            }
+        )
+        .is_err()
+    );
+    assert_ne!(
+        digest(Domain::Input, &bytes),
+        digest(Domain::Outcome, &bytes)
+    );
 }

@@ -92,6 +92,9 @@ struct Host {
     changed: bool,
     uncertain: bool,
     extracted: usize,
+    raw: bool,
+    unapproved: bool,
+    revoke_at_commit: bool,
 }
 impl Authority for Host {
     fn allow(&self, _: &Header) -> bool {
@@ -108,7 +111,9 @@ impl Authority for Host {
         if self.swap {
             order.reverse();
         }
-        let projection = if self.changed {
+        let projection = if self.raw {
+            r#"{"classes":[0],"scenarios":[{"log_mass":[[0],[0]],"prior":[1],"weight":1}]}"#.into()
+        } else if self.changed {
             DATA.replace("0.04", "0.05")
         } else {
             DATA.into()
@@ -117,7 +122,7 @@ impl Authority for Host {
     }
 
     fn approved(&self, _: &Plan, _: &Digest) -> bool {
-        !self.deny
+        !self.deny && !self.unapproved
     }
 
     fn commit(
@@ -132,6 +137,7 @@ impl Authority for Host {
             return Err(Error::Conflict);
         }
         self.history.push(receipt.clone());
+        self.deny = self.revoke_at_commit;
         if self.uncertain {
             return Err(Error::Uncertain);
         }
@@ -211,6 +217,51 @@ fn origin_cancellation_scope_and_uncertain_writes_fail_closed() -> Test {
     assert!(book.solve(&mut host, &p, || true).is_err());
     let mut recovered = Book::reopen(&host, host.history.clone())?;
     recovered.solve(&mut host, &p, || true)?;
+    assert_eq!(host.history.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn raw_projection_denied_fit_revocation_and_changed_plan_cannot_replay() -> Test
+{
+    let mut host = Host {
+        raw: true,
+        ..Host::default()
+    };
+    let mut book = Book::default();
+    let mut p = plan()?;
+    assert!(matches!(
+        book.solve(&mut host, &p, || true),
+        Err(Error::Invalid)
+    ));
+    host.raw = false;
+    host.unapproved = true;
+    assert!(matches!(
+        book.solve(&mut host, &p, || true),
+        Err(Error::Denied)
+    ));
+    assert!(host.history.is_empty());
+    host.unapproved = false;
+    host.revoke_at_commit = true;
+    assert!(matches!(
+        book.solve(&mut host, &p, || true),
+        Err(Error::Denied)
+    ));
+    assert!(book.as_of(&host, 10, 1).is_err());
+    assert!(Book::reopen(&host, host.history.clone()).is_err());
+    host.deny = false;
+    let mut recovered = Book::reopen(&host, host.history.clone())?;
+    p.budget.seed += 1;
+    assert!(matches!(
+        recovered.solve(&mut host, &p, || true),
+        Err(Error::Conflict)
+    ));
+    p.budget.seed -= 1;
+    p.guides.push((0, 1));
+    assert!(matches!(
+        recovered.solve(&mut host, &p, || true),
+        Err(Error::Conflict)
+    ));
     assert_eq!(host.history.len(), 1);
     Ok(())
 }
