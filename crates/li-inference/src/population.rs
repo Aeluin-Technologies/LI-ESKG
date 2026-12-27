@@ -10,6 +10,7 @@
 #![deny(unsafe_code, missing_docs)]
 
 mod kernel;
+pub mod latent;
 
 use li_core::partition::Selection;
 use li_core::population::{Budget, PopulationPin, Report};

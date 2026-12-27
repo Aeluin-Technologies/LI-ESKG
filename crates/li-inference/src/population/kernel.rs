@@ -18,11 +18,11 @@ impl Stream {
         x ^ (x >> 31)
     }
 
-    fn uniform(&mut self) -> f64 {
+    pub(super) fn uniform(&mut self) -> f64 {
         ((self.next() >> 11) as f64) / (1_u64 << 53) as f64
     }
 
-    fn shuffle(&mut self, order: &mut [usize]) -> Result<(), SolveError> {
+    pub(super) fn shuffle(&mut self, order: &mut [usize]) -> Result<(), SolveError> {
         for end in (1..order.len()).rev() {
             let (last, rest) = order
                 .get_mut(..=end)
@@ -41,8 +41,8 @@ impl Stream {
 }
 
 pub(super) struct Rates {
-    birth: Vec<f64>,
-    join: Vec<f64>,
+    pub(super) birth: Vec<f64>,
+    pub(super) join: Vec<f64>,
 }
 impl Rates {
     pub fn new(prior: Prior, n: usize) -> Result<Self, SolveError> {
