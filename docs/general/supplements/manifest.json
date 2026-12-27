@@ -403,6 +403,22 @@
     "tracked_files": 684,
     "tree": "987aa0fb5414351cfb6c9c46da68d02499254abe"
   },
+  "a2b8493": {
+    "commit": "a2b8493722661bc15d75faebf9066357999cc5f6",
+    "invocation": "0f67134a-3d5d-45c9-a3f7-e5b09c62406b",
+    "passed": 5,
+    "seconds": {
+      "general_continuous_oracle": 33.2,
+      "general_continuous_recovery": 40.8
+    },
+    "sha256": {
+      "general_continuous_oracle": "3947e1b99e089ab81b257f415507f6a0330b4e9583a5a5cf5d78ca518bbdc448",
+      "general_continuous_recovery": "6fb1724d7a44f9463e3c1644b10a888b6f2377c3dcbcdeaa4655561fba064f89"
+    },
+    "test_cache": false,
+    "tracked_files": 828,
+    "tree": "527e9ee11366116f4a22803d8bd5b6eb2f5267b7"
+  },
   "a803f16": {
     "commit": "a803f1686e2f3c39d5c23bd3a9be5f9f4e3c13e5",
     "invocation": "7ef7a5a1-4195-460c-b5ec-59bcbf83c6a0",

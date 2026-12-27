@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path("docs/general/supplements")
 PANELS = ("sn", "restaurant", "cora", "abt_buy", "amazon_google", "dblp_acm")
+CONTINUOUS = "a2b8493722661bc15d75faebf9066357999cc5f6"
 RESOLUTION = "4556753afc9b357765b50be054a28a9fb0917a58"
 NESTED = "418c0610bcdf85069b48d4d7edecc728d3dbc3aa"
 KEY = "7d8d2a7c6ea8e734dc97952f3749b05438a78ea9"
@@ -59,6 +60,7 @@ def snapshot() -> dict:
                 KEY,
                 NESTED,
                 RESOLUTION,
+                CONTINUOUS,
                 COLLISION,
                 RESCUE,
                 GROUP,
@@ -98,6 +100,7 @@ def snapshot() -> dict:
             },
             9,
         ),
+        (CONTINUOUS, {"general_continuous_recovery", "general_continuous_oracle"}, 5),
         (
             RESOLUTION,
             RESOLUTION_PANELS
@@ -2457,6 +2460,146 @@ def source_study(data: dict) -> None:
     require(totals == [822682, 2206, 24, 0, 2, 0], "K3 totals")
 
 
+def continuous_sources(data: dict) -> None:
+    """Check all paired prediction strata, including off-grid or unidentified cases."""
+    oracle = data["general_continuous_oracle"]
+    r = data["general_continuous_recovery"]
+    require(
+        oracle["sizes"] == [1, 256, 1, 1, 1, 1, 1]
+        and oracle["points"] == [0.25, 0.35, 0.5, 0.65, 0.75],
+        "K4 oracle",
+    )
+    for record in (oracle, r):
+        errors = record["errors"]
+        lost = record["underflow"]
+        require(
+            record["protocol"] == "K4"
+            and {
+                "full_evidence",
+                "full_state_evidence",
+                "split",
+                "mixed_split",
+                "joint",
+                "margins",
+            }
+            <= errors.keys()
+            and all(0 <= x < 1e-10 for x in errors.values()),
+            "K4 precision",
+        )
+        require(
+            all(type(v) is int and v >= 0 for v in lost.values())
+            and all(
+                lost[k] == 0
+                for k in (
+                    "tails",
+                    "conditional_tails",
+                    "prediction",
+                    "hyperweights",
+                    "grid_endpoints",
+                )
+            ),
+            "K4 required support",
+        )
+        require(
+            len(json.dumps(record, allow_nan=False).encode()) + 1 <= 262144,
+            "K4 aggregate",
+        )
+    require(
+        {
+            "direct_grid",
+            "expansion",
+            "expansion_state",
+            "beta",
+            "reversal",
+            "predictive",
+            "prior",
+        }
+        <= oracle["errors"].keys()
+        and oracle["underflow"]["beta_tails"] == 0
+        and r["underflow"]["outcomes"] == 0,
+        "K4 references",
+    )
+    truths = [*product((0.25, 0.75), repeat=2), (0.35, 0.65), (0.65, 0.35), (0.5, 0.5)]
+    require(
+        r["replicates"] == 1000
+        and r["worker"]["verified"] is True
+        and len(r["rows"]) == 21,
+        "K4 recovery",
+    )
+    for row, (truth, m) in zip(r["rows"], product(truths, (16, 128, 512)), strict=True):
+        require(row["m"] == m and row["truth"] == list(truth), "K4 design")
+        for arm in ("grid", "continuous"):
+            fit = row[arm]
+            spec = arm == "continuous" or truth in truths[:4]
+            require(
+                fit["specified"] is spec
+                and len(fit["order"]) == 3
+                and sum(fit["order"]) == 1000
+                and all(type(n) is int and n >= 0 for n in fit["order"]),
+                "K4 order",
+            )
+            arrays = [
+                fit[k]
+                for k in (
+                    "bias",
+                    "sample_sd",
+                    "rmse",
+                    "posterior_sd",
+                    "standardized",
+                    "covered",
+                )
+            ]
+            require(all(len(x) == 2 for x in arrays), "K4 sources")
+            for bias, sd, rmse, uncertainty, std, n in zip(*arrays, strict=True):
+                require(
+                    0 <= sd <= 1
+                    and 0 <= rmse <= 1
+                    and 0 < uncertainty <= 0.5
+                    and type(n) is int
+                    and 0 <= n <= 1000
+                    and math.isclose(
+                        rmse**2, bias**2 + 0.999 * sd**2, rel_tol=1e-10, abs_tol=1e-15
+                    ),
+                    "K4 scale",
+                )
+                require(
+                    (sd == 0 and std is None)
+                    or (sd > 0 and math.isclose(std, abs(bias / sd), rel_tol=1e-10)),
+                    "K4 bias",
+                )
+            z = fit["standardized"]
+            median = None if None in z else sum(z) / 2
+            passes = (
+                spec
+                and median is not None
+                and median < 0.15
+                and all(900 <= n <= 980 for n in fit["covered"])
+            )
+            require(fit["median"] == median and fit["screen"] is passes, "K4 screen")
+        require(set(row["forecast"]) == {"00", "01", "11"}, "K4 predictions")
+        for pair in row["forecast"].values():
+            values = [
+                pair["known"],
+                pair["grid"]["loss"],
+                pair["continuous"]["loss"],
+                pair["delta"],
+                pair["se"],
+            ]
+            require(all(len(x) == 2 for x in values), "K4 losses")
+            for arm in ("grid", "continuous"):
+                require(
+                    0 <= pair[arm]["tv"] <= 1 and 0 <= pair[arm]["margin"] < 1e-10,
+                    "K4 distributions",
+                )
+            for true, grid, estimate, diff, se in zip(*values, strict=True):
+                require(
+                    0 < true <= min(grid, estimate) + 1e-10
+                    and abs(estimate - grid - diff) < 1e-10
+                    and se >= 0,
+                    "K4 risk",
+                )
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -2478,3 +2621,4 @@ if __name__ == "__main__":
     key_study(reports)
     nested_study(reports)
     source_study(reports)
+    continuous_sources(reports)
