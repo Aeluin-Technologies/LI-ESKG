@@ -79,9 +79,9 @@ impl Marginals {
         {
             let (yes, no) = *current;
             let mass = yes + no;
-            if !yes.is_normal() ||
-                !no.is_normal() ||
-                (mass - 2. * draws as f64).abs() > 1e-10 * mass
+            if !yes.is_normal()
+                || !no.is_normal()
+                || (mass - 2. * draws as f64).abs() > 1e-10 * mass
             {
                 return Err(Numeric);
             }
@@ -117,6 +117,55 @@ pub fn sample(
     budget: Budget,
     live: impl Fn() -> bool,
 ) -> Result<Report, SolveError> {
+    solve(
+        (selection, n),
+        background,
+        edges,
+        queries,
+        budget,
+        live,
+        None,
+    )
+}
+
+/// Research-only grouped pair-energy kernel. Return the number of
+/// destination terms evaluated alongside the sample. Identical conditional
+/// law in exact arithmetic, different random tape. Never replay this under
+/// the historical population-gibbs/v1 algorithm key.
+///
+/// # Errors
+/// As for [sample], with additional workspace for size buckets.
+pub fn sample_grouped(
+    selection: Selection,
+    n: usize,
+    background: f64,
+    edges: &[(usize, usize, f64)],
+    queries: &[(usize, usize)],
+    budget: Budget,
+    live: impl Fn() -> bool,
+) -> Result<(Report, u64), SolveError> {
+    let mut terms = 0;
+    let report = solve(
+        (selection, n),
+        background,
+        edges,
+        queries,
+        budget,
+        live,
+        Some(&mut terms),
+    )?;
+    Ok((report, terms))
+}
+
+fn solve(
+    (selection, n): (Selection, usize),
+    background: f64,
+    edges: &[(usize, usize, f64)],
+    queries: &[(usize, usize)],
+    budget: Budget,
+    live: impl Fn() -> bool,
+    mut visits: Option<&mut u64>,
+) -> Result<Report, SolveError> {
     if !live() {
         return Err(SolveError::Cancelled);
     }
@@ -124,9 +173,19 @@ pub fn sample(
     let (work, bytes) = budget
         .reservation(n, edges.len(), queries.len())
         .ok_or(SolveError::Budget)?;
-    if !background.is_finite() ||
-        background.abs() > 256. ||
-        edges.iter().any(|e| !e.2.is_finite() || e.2.abs() > 256.)
+    // High-water bucket capacities sum to at most n(2 + log n).
+    // Keep the conservative dense work charge for admission.
+    let bytes = if visits.is_some() {
+        bytes + 4096 + 256 * n as u64
+    } else {
+        bytes
+    };
+    if bytes > budget.bytes {
+        return Err(SolveError::Budget);
+    }
+    if !background.is_finite()
+        || background.abs() > 256.
+        || edges.iter().any(|e| !e.2.is_finite() || e.2.abs() > 256.)
     {
         return Err(Invalid);
     }
@@ -152,20 +211,27 @@ pub fn sample(
     let mut summary = Marginals::new(queries.len());
     for width in 1..=budget.chains {
         let mut state = State::new(n, width, &mut rng)?;
-        for _ in 0..budget.burn {
-            state.sweep(&graph, &rates, &mut rng, None, &live)?;
+        let mut bins = if visits.is_some() {
+            Some(kernel::grouped::Bins::new(&state)?)
+        } else {
+            None
+        };
+        for iteration in 0..budget.burn + budget.draws {
+            let save = iteration >= budget.burn;
+            let tally = save.then_some(summary.chain.as_mut_slice());
+            if let Some(b) = bins.as_mut() {
+                b.sweep(&mut state, &graph, &rates, &mut rng, tally, &live)?;
+            } else {
+                state.sweep(&graph, &rates, &mut rng, tally, &live)?;
+            }
+            if save {
+                let (world, log_weight) = state.snapshot(&graph, &rates)?;
+                worlds.push(world);
+                log_weights.push(log_weight);
+            }
         }
-        for _ in 0..budget.draws {
-            state.sweep(
-                &graph,
-                &rates,
-                &mut rng,
-                Some(&mut summary.chain),
-                &live,
-            )?;
-            let (world, log_weight) = state.snapshot(&graph, &rates)?;
-            worlds.push(world);
-            log_weights.push(log_weight);
+        if let (Some(t), Some(b)) = (visits.as_deref_mut(), bins) {
+            *t += b.visits;
         }
         summary.finish_chain(budget.draws)?;
     }

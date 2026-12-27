@@ -10,8 +10,8 @@ use crate::registry::{Registered, infer};
 
 fn restricted(a: &[usize], b: &[usize], skip: usize) -> bool {
     a.iter().zip(b).enumerate().all(|(i, (x, y))| {
-        i == skip ||
-            a.iter()
+        i == skip
+            || a.iter()
                 .zip(b)
                 .enumerate()
                 .all(|(j, (u, v))| j == skip || (x == u) == (y == v))
@@ -81,10 +81,20 @@ fn every_conditional_matches_exhaustive_disintegration()
                 }
                 state.occupied =
                     state.sizes.iter().filter(|&&s| s > 0).count();
+                let mut other = State::new(4, 1, &mut Stream(0))?;
+                other.labels.clone_from(&state.labels);
+                other.sizes.clone_from(&state.sizes);
+                other.occupied = state.occupied;
+                let mut bins = grouped::Bins::new(&other)?;
+                let aggregate =
+                    bins.conditional(&mut other, i, &graph, &rates)?;
                 let dist = state.conditional(i, &graph, &rates)?;
                 for j in (0..4).filter(|&j| j != i) {
                     let slot = at(&state.labels, j)?;
                     let (p, q) = dist.tails(slot, at(&state.mass, slot)?);
+                    let (u, v) =
+                        aggregate.tails(slot, bins.weight(&other, slot)?);
+                    assert!((u - p).abs() < 1e-14 && (v - q).abs() < 1e-14);
                     let mut together = 0.;
                     let mut apart = 0.;
                     for candidate in &exact.partitions {

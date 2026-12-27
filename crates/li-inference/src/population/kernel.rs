@@ -22,7 +22,10 @@ impl Stream {
         ((self.next() >> 11) as f64) / (1_u64 << 53) as f64
     }
 
-    pub(super) fn shuffle(&mut self, order: &mut [usize]) -> Result<(), SolveError> {
+    pub(super) fn shuffle(
+        &mut self,
+        order: &mut [usize],
+    ) -> Result<(), SolveError> {
         for end in (1..order.len()).rev() {
             let (last, rest) = order
                 .get_mut(..=end)
@@ -258,6 +261,8 @@ impl Distribution {
         self.mode
     }
 }
+
+pub(super) mod grouped;
 
 #[cfg(test)]
 mod oracle;
