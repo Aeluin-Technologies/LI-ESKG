@@ -77,6 +77,17 @@ class TokenWire(unittest.TestCase):
             with self.assertRaises(ValueError):
                 licorne.general_token_v1(raw)
 
+    def test_only_named_request_and_declared_variants(self):
+        data = example()
+        for value in (
+            list(data.values()),
+            data | {"arm": {"joint": None}},
+            data | {"design": {"All": None}},
+            data | {"design": {"Cross": [0, 1, 1, 0], "All": None}},
+        ):
+            with self.subTest(case=type(value).__name__), self.assertRaises(ValueError):
+                licorne.general_token_v1(json.dumps(value))
+
     def test_maximum_frame(self):
         data = example()
         data["rows"] = [[["☀" * 8] * 5, ["name"]]] * 512
