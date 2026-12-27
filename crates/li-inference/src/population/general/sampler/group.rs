@@ -145,3 +145,6 @@ pub(super) fn sweep(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
