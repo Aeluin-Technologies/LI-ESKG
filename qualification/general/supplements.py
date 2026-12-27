@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path("docs/general/supplements")
 PANELS = ("sn", "restaurant", "cora", "abt_buy", "amazon_google", "dblp_acm")
+RESEATING = "af9f8e3d817b00142353576f91cba3f8cb2e3e11"
 POPULATION_TRUTH = "67e45c25f5396c89bace227dad43edb062fb140c"
 AUDITS = "fa99de1a2e7e9119d614be93a4bec5617a7fb1ab"
 SET_TRUTH = "6154352ee7390effb9621a93da8d5175e8680d83"
@@ -68,6 +69,7 @@ def snapshot() -> dict:
                 NESTED,
                 RESOLUTION,
                 POPULATION_TRUTH,
+                RESEATING,
                 AUDITS,
                 SET_TRUTH,
                 TRANSFER,
@@ -123,6 +125,16 @@ def snapshot() -> dict:
             9,
         ),
         (AUDITS, {"general_truth_recovery", "general_truth_transfer"}, 7),
+        (
+            RESEATING,
+            {"general_truth_reseat_oracle"}
+            | {
+                f"truth_reseating_{n}_{arm}"
+                for n in (504, 864, 4096)
+                for arm in ("mep", "dp")
+            },
+            9,
+        ),
         (
             POPULATION_TRUTH,
             {
@@ -3114,14 +3126,121 @@ def audited_instruments(data: dict) -> None:
                 )
 
 
-def population_coassignment(data: dict) -> None:
+def reseating_oracle(data: dict) -> None:
+    name = "general_truth_reseat_oracle"
+    test = data[name]
+    require(
+        test["protocol"] == "T5_oracle"
+        and test["paths_per_scenario"] == 4**8
+        and test["partitions_per_scenario"] == 4140
+        and test["scenarios"] == 2
+        and test["seed"] == 20270111
+        and test["budget_per_arm"]
+        == data["general_truth_comparison"]["budget_per_rust_method"]
+        and test["diagnostic_status"] == "indeterminate"
+        and set(test["arms"]) == {"mep", "dp"},
+        name,
+    )
+    for arm, theta in (("mep", 8), ("dp", 1)):
+        row = test["arms"][arm]
+        errors = row["deterministic_errors"]
+        sample = row["sample"]
+        d = sample["diagnostics"]
+        require(
+            row["theta"] == theta
+            and 0
+            < row["exact_mean_pair"]
+            <= row["exact_max_pair"]
+            <= row["ceiling"] + 1e-10
+            and 0 < row["max_conditional"] <= row["ceiling"] + 1e-10
+            and set(errors)
+            == {
+                "emission_prior",
+                "emission_weight",
+                "emission_log_mass",
+                "paths_log_evidence",
+                "paths_history",
+                "paths_scenarios",
+                "paths_pairs",
+                "exact_log_evidence",
+                "exact_partition",
+                "exact_pairs",
+                "anchor_history",
+                "anchor_membership",
+                "anchor_multiple",
+                "anchor_changed",
+                "anchor_disagrees",
+                "sample_emission_prior",
+                "sample_emission_weight",
+                "sample_emission_log_mass",
+                "sample_relative_log_targets",
+            }
+            and all(0 <= error < 1e-10 for error in errors.values())
+            and sample["retained"] == 4096
+            and 0 < sample["work"] <= test["budget_per_arm"]["work"]
+            and 0 < sample["reserved_bytes"] <= test["budget_per_arm"]["bytes"]
+            and d["status"] == "indeterminate"
+            and d["required"] == 33
+            and d["failed"] >= d["tail_missing"] > 0
+            and all(
+                d[k + "_missing"] + d[k + "_available"] == 33
+                for k in ("rank", "folded", "bulk", "tail", "mcse")
+            ),
+            name,
+        )
+        for stats in (sample, sample["conditional"]):
+            require(0 <= stats["mean_pair_error"] <= stats["max_pair_error"] <= 1, arm)
+
+
+def reseating_contrasts(old: dict, new: dict) -> dict:
+    """Descriptive T5 minus T4 contrasts on one common population and prior."""
+
+    def measures(r: dict) -> dict:
+        pooled = r["overlap"]["global"]
+        recall = [s["recall"] for s in r["overlap"]["chains"]]
+        d = r["diagnostics"]
+        values = {
+            k: pooled[k]
+            for k in ("tp", "fp", "tn", "fn", "precision", "recall", "binder")
+        }
+        for k in (
+            "true_long",
+            "true_short",
+            "false_long_long",
+            "false_long_short",
+            "false_short_short",
+        ):
+            values[k] = pooled[k]["rate"]
+        values["chain_recall_range"] = max(recall) - min(recall)
+        for k in ("constant", "valid", "max_conditional_gap", "max_empirical_gap"):
+            values[k] = d[k]
+        for k in ("rank", "folded", "bulk", "tail", "mcse"):
+            for key in ("defined", "max", "min"):
+                values[f"{k}_{key}"] = d[k][key]
+        values["peak_rss_kib"] = r["usage"]["max_rss_kib"]
+        values["cpu_seconds"] = r["usage"]["cpu_seconds"]
+        values.update({k + "_seconds": v for k, v in r["seconds"].items()})
+        return values
+
+    baseline, candidate = measures(old), measures(new)
+    require(candidate.keys() == baseline.keys(), "T5 metrics")
+    return {
+        label: None if x is None or baseline[label] is None else x - baseline[label]
+        for label, x in candidate.items()
+    }
+
+
+def population_coassignment(data: dict, *, reseated: bool = False) -> dict:
+    contrasts = {}
+    prefix = "truth_reseating" if reseated else "truth_population"
     for n, long_count, short_count in ((504, 1, 92), (864, 1, 272), (4096, 6, 1088)):
-        a, b = (data[f"truth_population_{n}_{k}"] for k in ("mep", "dp"))
+        a, b = (data[f"{prefix}_{n}_{k}"] for k in ("mep", "dp"))
         name = f"population {n}"
         common = a["input_sha256"]
         require(common == b["input_sha256"] and len(bytes.fromhex(common)) == 32, name)
         control = data[f"truth_scale_{n}"]
-        require(a["diagnostics"] == control["diagnostics"], name)
+        if not reseated:
+            require(a["diagnostics"] == control["diagnostics"], name)
         pairs = {
             "true_long": long_count * math.comb(320, 2),
             "true_short": short_count,
@@ -3135,16 +3254,13 @@ def population_coassignment(data: dict) -> None:
         for arm, r in (("mep", a), ("dp", b)):
             h = r["worker"]
             require(
-                r["protocol"] == "T4_population"
-                and r["n"] == n
+                r["n"] == n
                 and r["arm"] == arm
                 and r["status"] == "computed"
-                and r["method"] == "indexed_collapsed"
                 and r["draws"] == 4096
                 and r["queries"] == 16
                 and r["guides"] == (200000 if n == 4096 else 8000)
                 and r["budget"] == control["budget"]
-                and r["reservation"] == control["reservation"]
                 and h["verified"] is True
                 and h["online"] == h["cpus"] == 8
                 and h["guest_physical_bytes"] == 32 * 2**30
@@ -3156,6 +3272,39 @@ def population_coassignment(data: dict) -> None:
                 and r["diagnostics"]["unmonitored"] == 0,
                 name,
             )
+            if reseated:
+                baseline = data[f"truth_population_{n}_{arm}"]
+                work, space = r["reservation"]
+                require(
+                    r["protocol"] == "T5_reseating"
+                    and r["method"] == "trajectory_reseat"
+                    and r["origin"] == "set_trajectory_reseat_v1"
+                    and 0 < work <= r["budget"]["work"]
+                    and 0 < space <= r["budget"]["bytes"]
+                    and 0 < r["max_conditional"] <= r["bound"]["link_ceiling"] + 1e-10
+                    and all(
+                        r[k] == baseline[k]
+                        for k in (
+                            "input_sha256",
+                            "budget",
+                            "selection",
+                            "bound",
+                            "queries",
+                            "guides",
+                            "draws",
+                        )
+                    )
+                    and r["diagnostics"]["tail"]["defined"] < 21,
+                    name,
+                )
+                contrasts[f"{n}_{arm}"] = reseating_contrasts(baseline, r)
+            else:
+                require(
+                    r["protocol"] == "T4_population"
+                    and r["method"] == "indexed_collapsed"
+                    and r["reservation"] == control["reservation"],
+                    name,
+                )
             family, parameter, theta = (
                 ("mep-v1", "lambda_ppm", n)
                 if arm == "mep"
@@ -3220,6 +3369,8 @@ def population_coassignment(data: dict) -> None:
                     name,
                 )
 
+    return contrasts
+
 
 if __name__ == "__main__":
     reports = snapshot()
@@ -3245,5 +3396,9 @@ if __name__ == "__main__":
     continuous_sources(reports)
     transfer_controls(reports)
     population_coassignment(reports)
+    reseating_oracle(reports)
+    contrasts = population_coassignment(reports, reseated=True)
+    require(len(contrasts) == 6, "T5 comparisons")
+    print(json.dumps({"T5_minus_T4": contrasts}, allow_nan=False, sort_keys=True))
     audited_instruments(reports)
     set_truth_controls(reports)

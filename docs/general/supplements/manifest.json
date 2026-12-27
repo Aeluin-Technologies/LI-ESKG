@@ -525,6 +525,32 @@
     "tracked_files": 580,
     "tree": "02aa66beec86bcfd8370ff3379fb63408b0301a3"
   },
+  "af9f8e3": {
+    "commit": "af9f8e3d817b00142353576f91cba3f8cb2e3e11",
+    "invocation": "08729ced-a045-45d2-84c5-532996195a05",
+    "passed": 9,
+    "seconds": {
+      "general_truth_reseat_oracle": 46.0,
+      "truth_reseating_4096_dp": 80.9,
+      "truth_reseating_4096_mep": 64.3,
+      "truth_reseating_504_dp": 57.0,
+      "truth_reseating_504_mep": 43.9,
+      "truth_reseating_864_dp": 44.0,
+      "truth_reseating_864_mep": 48.6
+    },
+    "sha256": {
+      "general_truth_reseat_oracle": "2b585929bb41d5637d3f8bed7cab8a556b0aafe00b1735d85f3ebae1b74310c1",
+      "truth_reseating_4096_dp": "eb188c7e861d75eb3832fd5bb668cd5b589218db70cbbccb7a1c28358af6ded0",
+      "truth_reseating_4096_mep": "6d8a2cb8fd5e964ed58258f9c973daafa101bf1f1e3d3823adf3f0829b452b14",
+      "truth_reseating_504_dp": "dd57bb10ef5ded0f9d26f12ce697d51fe294f8f8ca2cf2ea6d0ebcd88d50bbb6",
+      "truth_reseating_504_mep": "02f0aa573075f6c572381a4d8768a1619d697c2fd88b1ca8b8f3092443aa8307",
+      "truth_reseating_864_dp": "a190d844104f312a63401e7bede5d2b03fb4ef714e284ab7bb43014d8c3f4ec7",
+      "truth_reseating_864_mep": "7662966a67539415b7af04a7344e9758387cbd3d847295a31f400da3aa1d08b8"
+    },
+    "test_cache": false,
+    "tracked_files": 934,
+    "tree": "771dbbfe976cecd319f8a3495131cf606d428604"
+  },
   "c2555fd": {
     "commit": "c2555fd8214e348a8a054b0c90d80fe0d4d0c43d",
     "invocation": "6e851db1-77f2-4c8a-ae41-710d9ebd9b4e",
