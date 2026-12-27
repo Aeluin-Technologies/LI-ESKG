@@ -175,6 +175,34 @@
     "tracked_files": 511,
     "tree": "5702ceea48d05dc7b11052ba2e9631bf29caaa6f"
   },
+  "a0d356f": {
+    "commit": "a0d356f3f4df2e90d84f896c401cee90dee16bf0",
+    "invocation": "19cef4ea-f3c1-47f0-adeb-c297ba693f20",
+    "passed": 10,
+    "seconds": {
+      "general_pair_oracle": 25.2,
+      "general_pair_study": 259.4,
+      "pair_abt_buy": 74.9,
+      "pair_amazon_google": 39.7,
+      "pair_cora": 36.0,
+      "pair_dblp_acm": 81.4,
+      "pair_restaurant": 82.3,
+      "pair_sn": 96.1
+    },
+    "sha256": {
+      "general_pair_oracle": "982070176b9a53fa50bb4e19bd21bc9e4b56038abfb4651703adf2b1542f74ec",
+      "general_pair_study": "18cd75f2d2de87e8f42b23e5b79efdf69390152ddb95dcc512c4099f5c06e4af",
+      "pair_abt_buy": "e78cfbdd1d10a6e1ee3b771542dfc14e81f73a0e0c070f0f0979f08a609a1233",
+      "pair_amazon_google": "42aa2994374305bfb5f7e62a27548f9782c36461ae25f24a4c2bbca6e74853db",
+      "pair_cora": "56c56a75d17ce86ea7e4f6bd9a8bab8dc721f1e02cc73e850d963cef4d669799",
+      "pair_dblp_acm": "a8a2b00100ac6a9309683a659b37661b3eb48ca49a400def5d102f767933aeb2",
+      "pair_restaurant": "327d66b00d6750ca18bd203ce1a11d366d99aa9fe6cc86ee6658b5a268574cc8",
+      "pair_sn": "a32a2dfb9a596d58e0711ca8a85d193eb472dea2e4d14611f52a8cf8c4db80bc"
+    },
+    "test_cache": false,
+    "tracked_files": 638,
+    "tree": "30515207bfb4abe8442b70f38718350e113bc8fd"
+  },
   "a803f16": {
     "commit": "a803f1686e2f3c39d5c23bd3a9be5f9f4e3c13e5",
     "invocation": "7ef7a5a1-4195-460c-b5ec-59bcbf83c6a0",

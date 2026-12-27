@@ -22,6 +22,7 @@ LEARNING = "ca955dc3e9d16ccc9a9c4828bb2aab7ebc4c7096"
 
 SUBSET = "a90266df16ad6f2845b16627b2ddc108246d46c7"
 SAMPLE_RISK = "70ba0a8103dd03d67666e7f574848699c8c4054f"
+PAIR = "a0d356f3f4df2e90d84f896c401cee90dee16bf0"
 EXHAUSTIVE = "04a960242449a652e801e355af8a9ca848e85df2"
 
 
@@ -52,6 +53,7 @@ def snapshot() -> dict:
                 LEARNING,
                 SUBSET,
                 EXHAUSTIVE,
+                PAIR,
                 SAMPLE_RISK,
             )
         },
@@ -72,6 +74,12 @@ def snapshot() -> dict:
         (ORBIT, {"general_orbit"}, 1),
         (SUBSET, {"general_subset_oracle", "general_subset_study"}, 5),
         (SAMPLE_RISK, {"general_sample_risk_oracle", "general_sample_risk_study"}, 5),
+        (
+            PAIR,
+            {"general_pair_oracle", "general_pair_study"}
+            | {"pair_" + name for name in PANELS},
+            10,
+        ),
         (EXHAUSTIVE, {"general_subset_exhaustive"}, 2),
         (LEARNING, {"general_learning_oracle", "general_learning"}, 4),
         (TOKEN, {"general_token_oracle"} | {"token_" + name for name in PANELS}, 18),
@@ -733,7 +741,7 @@ SAMPLERS = {"auxiliary", "partial", "collapsed", "uniform_split", "guided_split"
 LOSSES = {"Binder", "asymmetric", "VI"}
 
 
-def population_study(r: dict, protocol: str, seed: int) -> None:
+def population_design(r: dict, protocol: str, seed: int) -> None:
     require(
         r["protocol"] == protocol
         and r["seed"] == seed
@@ -753,6 +761,10 @@ def population_study(r: dict, protocol: str, seed: int) -> None:
         and set(r["methods"]) == SAMPLERS,
         protocol,
     )
+
+
+def population_study(r: dict, protocol: str, seed: int) -> None:
+    population_design(r, protocol, seed)
     for result in r["methods"].values():
         counts = result["diagnostics"]
         require(
@@ -910,6 +922,175 @@ def sample_risk(data: dict) -> None:
     )
 
 
+def pair_precision(d: dict, n: int, known: bool) -> None:
+    require(
+        d["pairs"] == n
+        and 0
+        <= d["critical_passed"]
+        <= min(d["passed"], 8 * n // (66 if known else 32))
+        and d["passed"] <= n,
+        "X3 coverage",
+    )
+    for key in ("link", "separate"):
+        side = d[key]
+        require(
+            d["passed"] <= side["passed"] <= side["defined"] <= n
+            and side["passed"]
+            + max(
+                side["gap_failures"],
+                side["unresolved"],
+                sum(side[k] for k in ("constant", "threshold", "undefined")),
+            )
+            <= n
+            and 0 <= side["gap"] <= 1,
+            key,
+        )
+        if known:
+            require(
+                0 <= side["passed_over_twice"] <= min(d["passed"], side["over_twice"])
+                and side["over_twice"] <= side["defined"],
+                key,
+            )
+        else:
+            require(
+                side["passed_over_twice"] is None and side["over_twice"] is None, key
+            )
+
+
+def pair_condition(data: dict) -> None:
+    a = data["general_pair_oracle"]
+    require(
+        a["protocol"] == "X3"
+        and a["cases"] == 35
+        and a["controls"] == 20
+        and a["groups"] == 35335
+        and a["world_queries"] == 690045
+        and a["placements"] == 10690
+        and a["lost_tail_refused"] is True
+        and 0 <= a["max_error"] < 1e-10
+        and 0 <= a["rare_relative"] < 1e-10,
+        "X3 oracle",
+    )
+    r = data["general_pair_study"]
+    population_design(r, "X3", 20270103)
+    require(r["reference"]["n"] == 6600, "X3 reference")
+    for name, item in r["methods"].items():
+        old = item["original"]
+        require(
+            item["indeterminate"] == item["runs"] == 100
+            and old["constant"] >= 100
+            and sum(old[k] for k in ("passed", "constant", "undefined", "threshold"))
+            == 7300,
+            name,
+        )
+        pair_precision(item["diagnostics"], 6600, True)
+        values = item["estimators"]
+        require(
+            set(values) == {"empirical", "within", "joint"}
+            and all(
+                v["scores"]["n"] == 6600
+                and v["scores"]["positive"] == r["reference"]["positive"]
+                for v in values.values()
+            )
+            and values["within"]["zero_tails"] == values["joint"]["zero_tails"] == 0,
+            name,
+        )
+        for v in values.values():
+            require(0 <= v["mse"]["mean"] <= v["mae"]["mean"] <= v["worst"] <= 1, name)
+            for k in ("mae", "mse"):
+                require(v[k]["n"] == 100 and v[k]["valid"] == 2000, name)
+        for key in ("empirical", "within"):
+            c = item["joint_minus"][key]
+            lo, hi = c["interval"]
+            delta = values["joint"]["mse"]["mean"] - values[key]["mse"]["mean"]
+            require(
+                abs(c["mean"] - delta) < 1e-14
+                and -1 <= lo <= hi <= 1
+                and c["n"] == c["better"] + c["worse"] + c["tie"] == 100
+                and c["valid"] == 2000,
+                name,
+            )
+    for dataset in PANELS:
+        x = data["pair_" + dataset]
+        frame = data["literal_" + dataset]
+        require(
+            x["protocol"] == "X3"
+            and x["status"] == "indeterminate"
+            and x["controls_reproduced"] is True
+            and x["monitor_count"] == 32
+            and x["critical"] == 8
+            and x["queries"] == frame["scores"]["v2_empirical"]["n"]
+            and all(
+                x[k] == frame[k] for k in ("dataset", "roster", "budget", "selection")
+            )
+            and x["original"] == frame["diagnostics"]["v2"]["binary_and_structure"]
+            and x["within"] == frame["diagnostics"]["v2"]["conditional_sides"],
+            dataset,
+        )
+        require(x["refused"] is False and x["zero_tails"]["joint"] == 0, dataset)
+        pair_precision(x["diagnostics"], 32, False)
+        require(
+            len(x["differences"]) == 3
+            and all(0 <= d["mean"] <= d["max"] <= 1 for d in x["differences"].values()),
+            dataset,
+        )
+    require(
+        sum(data["pair_" + name]["queries"] for name in PANELS) == 451717, "X3 panels"
+    )
+    require(
+        sum(data["pair_" + name]["zero_tails"]["empirical"] for name in PANELS) == 32,
+        "X3 zeros",
+    )
+    require(
+        sum(data["pair_" + name]["within"]["passed"] for name in PANELS) == 250,
+        "X3 baseline",
+    )
+    require(
+        sum(data["pair_" + name]["diagnostics"]["passed"] for name in PANELS) == 192,
+        "X3 monitors",
+    )
+
+    require(
+        r["scenarios"] == [11, 26, 37, 26] and r["reference"]["positive"] == 1621,
+        "X3 truth",
+    )
+    for name, pairs, critical, exceed, joint_exceed, all_pass in (
+        ("auxiliary", 6563, 799, 367, 366, 96),
+        ("partial", 6549, 795, 333, 332, 93),
+        ("collapsed", 6543, 797, 391, 391, 95),
+        ("uniform_split", 6533, 794, 295, 295, 94),
+        ("guided_split", 6572, 800, 264, 264, 95),
+    ):
+        result = r["methods"][name]
+        diag = result["diagnostics"]
+        require(
+            diag["passed"] == pairs
+            and diag["critical_passed"] == critical
+            and result["all_pairs_passed"] == all_pass
+            and result["estimators"]["empirical"]["zero_tails"] == 0,
+            name,
+        )
+        for side in ("link", "separate"):
+            values = diag[side]
+            require(
+                values["defined"] == 6600
+                and values["over_twice"] == exceed
+                and values["passed_over_twice"] == joint_exceed
+                and values["passed"] + values["constant"] == 6600
+                and values["gap_failures"] == values["unresolved"] == 0,
+                name,
+            )
+        for k, delta in result["joint_minus"].items():
+            worse = int(k == "within" and name == "guided_split") * 2
+            require(
+                delta["worse"] == worse
+                and delta["better"] == 100 - worse
+                and delta["interval"][1] < 0
+                and delta["mean"] < 0,
+                name,
+            )
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -923,3 +1104,4 @@ if __name__ == "__main__":
     learning(reports)
     subset(reports)
     sample_risk(reports)
+    pair_condition(reports)
