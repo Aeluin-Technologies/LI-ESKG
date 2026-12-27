@@ -80,6 +80,10 @@ and mandatory abstention remain in force.
 Use only the authorized complete projection, frozen seed, limits and
 locked NumPy environment. Keep all generated partitions, conditional
 statistics and attempt counts confidential. The controls retain abstention.
+[I2](CollisionResults.md) uses the same law to bound exact marginal
+losses on six original frames. Even an optimistic Brier floor exceeds
+the 5% allowance on four of them. The diagnostic has no selection,
+calibration or action route.
 The [same-worker control](HistoryControl.md) documents a GitHub performance
 alert. All studies withhold publication.
 
