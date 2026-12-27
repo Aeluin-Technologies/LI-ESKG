@@ -100,3 +100,41 @@ fn all_destination_tails_include_the_birth() -> Fallible<()> {
     }
     Ok(())
 }
+
+#[test]
+fn removal_recovers_the_small_log_evidence_in_both_tails() -> Fallible<()> {
+    use li_core::dependence::Scenario;
+    use li_core::partition::Prior;
+    let law = Law::new(
+        vec![0, 1],
+        vec![Scenario {
+            weight: 1.,
+            prior: vec![0.4, 0.6],
+            log_mass: vec![vec![-9e8, 0.], vec![-0.13, 0.], vec![0., -0.2]],
+        }],
+    )
+    .map_err(|_| Invalid)?;
+    let rates = Rates::new(
+        Prior::MicroEp {
+            lambda_ppm: 1_000_000,
+            discount_ppm: 0,
+        },
+        3,
+    )?;
+    let mut state = Index::new(&law, 1, &mut Stream(32))?;
+    state.labels = vec![0, 0, 1];
+    state.rebuild(&law, &rates, 0)?;
+    for _ in 0..100 {
+        state.change(&law, &rates, 0, 0, false)?;
+        let birth = state.prepare(&law, &rates, 0)?;
+        let (p, q) = state.probability(0, birth)?;
+        let z = 0.4 * (-0.13_f64).exp() + 0.6;
+        let numer = 0.6 / z;
+        let other =
+            3. * 0.6 + 0.6 * (-0.2_f64).exp() / (0.4 + 0.6 * (-0.2_f64).exp());
+        assert!((p - numer / (numer + other)).abs() < 1e-10);
+        assert!((q - other / (numer + other)).abs() < 1e-10);
+        state.change(&law, &rates, 0, 0, true)?;
+    }
+    Ok(())
+}

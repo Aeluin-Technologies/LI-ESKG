@@ -143,6 +143,7 @@ struct Index {
     labels: Vec<usize>,
     tree: Tree,
     stats: Vec<f64>,
+    correction: Vec<f64>,
     leaf: Vec<f64>,
     row: Vec<f64>,
     options: Vec<f64>,
@@ -161,6 +162,7 @@ impl Index {
             labels,
             tree: Tree::new(n, h),
             stats: vec![0.; n * h],
+            correction: vec![0.; n * h],
             leaf: vec![ZERO; h],
             row: vec![0.; h],
             options: Vec::with_capacity(h + 1),
@@ -184,24 +186,36 @@ impl Index {
             .stats
             .get_mut(slot * h..(slot + 1) * h)
             .ok_or(Invalid)?;
+        let correction = self
+            .correction
+            .get_mut(slot * h..(slot + 1) * h)
+            .ok_or(Invalid)?;
         if add {
             if *size == 0 {
-                stats.copy_from_slice(law.log_prior(self.t).ok_or(Invalid)?)
+                stats.copy_from_slice(law.log_prior(self.t).ok_or(Invalid)?);
+                correction.fill(0.);
             }
             *size += 1;
-            for (s, &x) in stats.iter_mut().zip(&self.row) {
-                *s += x;
-            }
         } else {
             *size = size.checked_sub(1).ok_or(Invalid)?;
             if *size == 0 {
                 stats.fill(0.);
+                correction.fill(0.);
                 self.free.push(slot);
-            } else {
-                for (s, &x) in stats.iter_mut().zip(&self.row) {
-                    *s -= x;
-                }
+                return Ok(());
             }
+        }
+        // Neumaier compensation survives removing a term much larger
+        // than all the evidence left in the destination.
+        for ((s, c), &x) in stats.iter_mut().zip(correction).zip(&self.row) {
+            let v = if add { x } else { -x };
+            let next = *s + v;
+            *c += if s.abs() >= v.abs() {
+                (*s - next) + v
+            } else {
+                (v - next) + *s
+            };
+            *s = next;
         }
         Ok(())
     }
@@ -215,10 +229,19 @@ impl Index {
         }
         let h = self.row.len();
         let entry = self.stats.get(slot * h..(slot + 1) * h).ok_or(Invalid)?;
-        let z = sum(entry)?;
+        let correction = self
+            .correction
+            .get(slot * h..(slot + 1) * h)
+            .ok_or(Invalid)?;
+        for ((target, &v), &c) in
+            self.leaf.iter_mut().zip(entry).zip(correction)
+        {
+            *target = v + c;
+        }
+        let z = sum(&self.leaf)?;
         let join = at(&rates.join, s)?;
-        for (target, &v) in self.leaf.iter_mut().zip(entry) {
-            *target = (v - z) + join;
+        for v in &mut self.leaf {
+            *v = (*v - z) + join;
         }
         Ok(())
     }
@@ -411,9 +434,9 @@ pub(super) fn indexed(
                 let slot = state.sample(&mut rng)?;
                 state.change(law, &rates, i, slot, true)?;
             }
-            weights = scenario_weights(law, &state.labels)?;
+            let labels = state.canonical()?;
+            weights = scenario_weights(law, &labels)?;
             if sweep >= b.burn {
-                let labels = state.canonical()?;
                 log_weights.push(log_prior(&labels, &rates)? + sum(&weights)?);
                 worlds.push(labels);
                 scenarios.push(t);
