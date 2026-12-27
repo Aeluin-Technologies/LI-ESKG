@@ -14,6 +14,10 @@ case "$1" in
     oracle)
         "$PYO3_PYTHON" -B -m unittest general.test_posterior general.test_channels general.test_synthetic
         exec "$PYO3_PYTHON" -B -m general.oracle ;;
+    mannheim)
+        for key in abt-buy amazon-google dblp-acm dblp-scholar; do
+            "$PYO3_PYTHON" -B -m general.public "mannheim-$key"
+        done ;;
     public_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_public general.test_retrieval general.test_evaluation ;;
     methods|synthetic|scale|public) exec "$PYO3_PYTHON" -B -m "general.$1" "${@:2}" ;;
     *) exit 2 ;;

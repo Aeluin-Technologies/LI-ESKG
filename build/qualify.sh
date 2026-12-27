@@ -42,9 +42,6 @@ fi
 if [[ "$1" == general ]]; then
     exec bash build/general.sh "$@"
 fi
-if [[ "$1" == general_sources ]]; then
-    exec uv run --no-project --python 3.13 python -B benchmarks/identity/general/sources.py
-fi
 if [[ "$1" == legacy_candidates ]]; then
     cd benchmarks/li-d1/successor
     uv sync --project candidates --python 3.13 --locked --no-install-project --no-build

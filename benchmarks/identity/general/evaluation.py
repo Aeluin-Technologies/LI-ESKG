@@ -223,7 +223,8 @@ def bootstrap(
     result[0] = matrix.mean(axis=0)
     # A missing positive tail cannot support a finite log-loss contrast.
     invalid = ~np.isfinite(result[0])
-    matrix[:, invalid] = 0
+    missing = {int(j): ~np.isfinite(matrix[:, j]) for j in np.flatnonzero(invalid)}
+    matrix[~np.isfinite(matrix)] = 0
     for start in range(0, BOOT, 8):
         batch = draws[start : start + 8]
         weights = batch[:, a] * np.where(same, 1, batch[:, b])
@@ -231,7 +232,11 @@ def bootstrap(
             result[start + 1 : start + 1 + len(batch)] = (
                 weights @ matrix
             ) / weights.sum(axis=1, keepdims=True)
-    result[:, invalid] = np.inf
+        # A resample can legitimately omit all entities responsible for an
+        # impossible observation. The point estimate itself stays infinite.
+        for j, mask in missing.items():
+            rows = np.flatnonzero(weights[:, mask].any(axis=1))
+            result[start + 1 + rows, j] = np.inf
     return {key: result[:, 2 * i : 2 * i + 2] for i, key in enumerate(predictions)}
 
 
@@ -248,7 +253,11 @@ def intervals(draws: dict[str, np.ndarray]) -> dict:
         }
 
     return {
-        name: {key: bounds(draw[1:, k]) for k, key in enumerate(("brier", "log_loss"))}
+        name: {
+            key: bounds(draw[1:, k])
+            | ({"interval": None} if not np.isfinite(draw[0, k]) else {})
+            for k, key in enumerate(("brier", "log_loss"))
+        }
         for name, draw in draws.items()
     }
 

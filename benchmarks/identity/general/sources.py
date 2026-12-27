@@ -5,9 +5,8 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
-import json
 import re
-from collections import Counter
+from collections import defaultdict
 from dataclasses import dataclass
 from http.client import HTTPSConnection
 from time import sleep
@@ -21,14 +20,11 @@ DATA = {
     "dblp-acm": ("DBLP-ACM", 2614, 2294, 2224),
     "dblp-scholar": ("DBLP-Scholar", 2616, 64263, 5347),
 }
-LEIPZIG = "https://dbs.uni-leipzig.de/"
 MANNHEIM = "https://data.dws.informatik.uni-mannheim.de/benchmarkmatchingtasks/data/"
 PARTS = ("records.zip", "gs_train.csv", "gs_val.csv", "gs_test.csv")
 RESOURCES = {
-    f"{key}/{folder}": LEIPZIG + folder + item[0] + ".zip"
-    for key, item in DATA.items()
-    for folder in ("files/datasets/", "file/")
-} | {f"{key}/{part}": MANNHEIM + key + "/" + part for key in DATA for part in PARTS}
+    f"{key}/{part}": MANNHEIM + key + "/" + part for key in DATA for part in PARTS
+}
 LIMIT = 16 << 20
 
 
@@ -101,6 +97,9 @@ class Population:
     universe: Literal["all_pairs", "cross_source", "listed_pairs"]
     pin: str
     splits: tuple[frozenset[Pair], ...] = ()
+    excluded_records: int = 0
+    excluded_annotations: int = 0
+    conflicting_pairs: int = 0
 
     def __post_init__(self):
         if (
@@ -255,12 +254,35 @@ def _record(key: int, source: int, fields: dict[str, str]) -> Row:
     return Row(key, source, (primary, secondary), category, cents, tick)
 
 
-def load_public(dataset: str) -> Population:
+def _quarantine(labels: dict[Pair, set[bool]]) -> set[int]:
+    """Exclude every endpoint of a conflict and its entire possible positive component."""
+    graph = defaultdict(set)
+    bad = set()
+    for (i, j), values in labels.items():
+        if True in values:
+            graph[i].add(j)
+            graph[j].add(i)
+        if len(values) > 1:
+            bad.update((i, j))
+    pending = list(bad)
+    while pending:
+        for neighbour in graph[pending.pop()]:
+            if neighbour not in bad:
+                bad.add(neighbour)
+                pending.append(neighbour)
+    return bad
+
+
+def load_public(dataset: str, *, conflict_diagnostic: bool = False) -> Population:
     """Load one digest-pinned edition. Never substitute blocked pairs for full linkage."""
     key = dataset.removeprefix("mannheim-")
     if key not in DATA:
         raise ValueError("unknown dataset")
     mannheim = dataset != key
+
+    def canonical(value: str) -> str:
+        return value.casefold() if mannheim and key.startswith("dblp-") else value
+
     raw = _files(key, mannheim)
     records = []
     indices = []
@@ -269,31 +291,43 @@ def load_public(dataset: str) -> Population:
         index = {}
         header = [x.strip().lower() for x in table[0]]
         for row in table[1:]:
-            if not row[0] or row[0] in index:
+            endpoint = canonical(row[0])
+            if not endpoint or endpoint in index:
                 raise ValueError("ambiguous identifier")
-            index[row[0]] = len(records)
+            index[endpoint] = len(records)
             records.append(
                 _record(
                     len(records), source, dict(zip(header[1:], row[1:], strict=True))
                 )
             )
         indices.append(index)
-    labels = set()
+    labels = defaultdict(set)
     splits = []
+    aliases = ({}, {})
+    total = 0
     for data in raw[2:]:
         _, table = _table(data)
         edges = set()
         for row in table[1:]:
             if len(row) != (3 if mannheim else 2):
                 raise ValueError("mapping schema")
-            pair = indices[0][row[0]], indices[1][row[1]]
-            if pair in edges:
-                raise ValueError("duplicate annotation")
-            edges.add(pair)
+            a, b = canonical(row[0]), canonical(row[1])
+            if any(
+                aliases[i].setdefault(token, row[i]) != row[i]
+                for i, token in enumerate((a, b))
+            ):
+                raise ValueError("annotation key collision")
+            if a not in indices[0] or b not in indices[1]:
+                raise ValueError("unresolved annotation endpoint")
+            pair = indices[0][a], indices[1][b]
             if mannheim and row[2].lower() not in ("true", "false", "1", "0"):
                 raise ValueError("mapping label")
-            if not mannheim or row[2].lower() in ("true", "1"):
-                labels.add(pair)
+            positive = not mannheim or row[2].lower() in ("true", "1")
+            if positive in labels[pair]:
+                raise ValueError("duplicate annotation")
+            total += 1
+            labels[pair].add(positive)
+            edges.add(pair)
         if mannheim:
             splits.append(frozenset(edges))
     pin = (
@@ -303,64 +337,29 @@ def load_public(dataset: str) -> Population:
         if mannheim
         else PINS[key]
     )
+    conflicts = sum(len(v) > 1 for v in labels.values())
+    excluded = set()
+    if conflicts:
+        if not conflict_diagnostic or dataset != "mannheim-abt-buy" or conflicts != 6:
+            raise ValueError("conflicting annotations")
+        excluded = _quarantine(labels)
+    index = {
+        k: i for i, k in enumerate(j for j in range(len(records)) if j not in excluded)
+    }
+
+    def remaining(edges):
+        return frozenset(
+            (index[i], index[j]) for i, j in edges if i in index and j in index
+        )
+
+    splits = tuple(remaining(edges) for edges in splits)
     return Population(
-        tuple(records),
-        frozenset(labels),
+        tuple(records[i] for i in index),
+        remaining(k for k, v in labels.items() if v == {True}),
         "listed_pairs" if mannheim else "cross_source",
         pin,
-        tuple(splits),
+        splits,
+        len(excluded),
+        total - sum(map(len, splits)) if mannheim else 0,
+        conflicts,
     )
-
-
-def _inspect(key):
-    from urllib.parse import unquote
-
-    parts = [_table(raw)[1][1:] for raw in _files(key, True)]
-    labels = Counter((a, b, c) for table in parts[2:] for a, b, c in table)
-    pairs = Counter((a, b) for a, b, _ in labels)
-    result = {
-        "key": key,
-        "conflicts": sum(v > 1 for v in pairs.values()),
-        "duplicates": sum(v - 1 for v in labels.values()),
-    }
-    for j in (0, 1):
-        ids = {r[0] for r in parts[j]}
-        refs = {p[j] for p in pairs}
-
-        def aggregate(seq):
-            return {
-                "count": len(seq),
-                "avg_length": sum(map(len, seq)) / len(seq),
-                "common_delimiters": [
-                    c for c in "/:_-.%#?&=\\+" if all(c in v for v in seq)
-                ],
-            }
-
-        stats = [aggregate(ids), aggregate(refs)]
-        for f in (
-            str.casefold,
-            unquote,
-            lambda x: re.sub("[^a-z0-9]", "", x.casefold()),
-            lambda x: x.rsplit("/", 1)[-1],
-            lambda x: x.split("_", 1)[-1],
-        ):
-            l, r = set(map(f, ids)), set(map(f, refs))
-            stats.append([len(l), len(r), len(l & r)])
-        for l, r in ((ids, refs), (refs, ids)):
-            stats.append(
-                [
-                    (i, c)
-                    for i in range(1, 28)
-                    if (c := sum(v[i:] in l for v in r)) > len(r) / 2
-                ]
-            )
-        result[j] = stats
-    return result
-
-
-if __name__ == "__main__":
-    for key in DATA:
-        try:
-            print(json.dumps(_inspect(key)), flush=True)
-        except Exception as error:
-            print(type(error).__name__, flush=True)

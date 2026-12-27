@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import random
 import resource
+import sys
 from collections import Counter
+from http.client import HTTPException
 from time import perf_counter, process_time
+from zipfile import BadZipFile
 
 import numpy as np
 from scipy.special import expit
@@ -17,6 +21,16 @@ from .projection import fit
 from .sources import DATA, Population, Row
 from .splits import components, split_by_component
 
+REFUSALS = (
+    ArithmeticError,
+    ValueError,
+    OSError,
+    RuntimeError,
+    ImportError,
+    HTTPException,
+    csv.Error,
+    BadZipFile,
+)
 SEED = 20261227
 BUDGET = {
     "chains": 4,
@@ -160,7 +174,23 @@ def _sample(train, test, queries, name):
         report, monitor, 4, list(range(boundary)), list(range(boundary, len(monitor)))
     )
     diag["unmonitored"] = len(queries) - len(monitor)
-    diag["metrics_checked"] = len(diag.pop("metrics", {}))
+    checks = diag.pop("metrics", {})
+    diag["metrics_checked"] = len(checks)
+    diag["failed_checks"] = sum(not entry["valid"] for entry in checks.values())
+    diag["reasons"] = dict(
+        Counter(
+            entry.get("reason", "threshold")
+            for entry in checks.values()
+            if not entry["valid"]
+        )
+    )
+    diag["extrema_on_defined"] = {
+        metric: (min if metric in ("bulk", "tail") else max)(
+            (entry[metric] for entry in checks.values() if metric in entry),
+            default=None,
+        )
+        for metric in ("rank", "folded", "bulk", "tail", "mcse")
+    }
     decisions = []
     actual = components(test)
     for d in decide(report, "indeterminate", 5.0, 1.0):
@@ -213,7 +243,7 @@ def compare(train: Population, test: Population, stream: int = 0):
                 predictions[name] = structured(train, test.records, queries, base)
             else:
                 predictions[name], details[name] = _sample(train, test, queries, name)
-        except Exception as error:
+        except REFUSALS as error:
             details[name] = {"status": "unavailable", "error": type(error).__name__}
     unit = components(test)
     scores = {name: evaluation.scores(y, p, q) for name, (p, q) in predictions.items()}
@@ -233,6 +263,7 @@ def compare(train: Population, test: Population, stream: int = 0):
         )
         and all(
             details[k].get("diagnostics", {}).get("status") == "passed"
+            and details[k]["diagnostics"]["unmonitored"] == 0
             for k in ("v1", "v2")
         )
     )
@@ -295,19 +326,22 @@ def _legacy(dataset):
 def run(dataset: str, retrieval_only: bool = False):
     """Measure the complete acquisition-to-scoring path before bounded posterior inference."""
     from .retrieval import indexed
+    from .scale import limits
+    from .scale import usage as measure
     from .sources import load_public
 
     start = perf_counter()
     cpu = process_time()
     task = dataset.removeprefix("mannheim-")
     result = {
+        "worker": limits(),
         "dataset": dataset,
         "domain": DOMAINS[task],
         "publication": False,
         "status": "indeterminate",
     }
     if task in DATA:
-        p = load_public(dataset)
+        p = load_public(dataset, conflict_diagnostic=dataset == "mannheim-abt-buy")
         result["prepare_seconds"] = perf_counter() - start
         result["source_pin"] = p.pin
         left = sum(r.source == 0 for r in p.records)
@@ -328,7 +362,23 @@ def run(dataset: str, retrieval_only: bool = False):
             else "full direct cross-source mapping",
             retrieval_idf="transductive unlabelled records",
         )
+        if p.conflicting_pairs:
+            result.update(
+                edition="Mannheim CompERBench conflict-free diagnostic subset",
+                raw_edition="refused",
+                scope="listed positives after excluding every component incident to a conflicting pair",
+                conflicts=p.conflicting_pairs,
+                excluded_records=p.excluded_records,
+                excluded_annotations=p.excluded_annotations,
+            )
         if p.splits:
+            result.update(
+                endpoint_normalization="injective casefold"
+                if task.startswith("dblp-")
+                else "exact",
+                split_counts=list(map(len, p.splits)),
+                editions_comparable=False,
+            )
             train_edges, validation, test_edges = p.splits
             unit = components(p)
             exposed = {unit[i] for edge in test_edges | validation for i in edge}
@@ -356,6 +406,7 @@ def run(dataset: str, retrieval_only: bool = False):
     else:
         train, test, metrics = _legacy(task)
     result["retrieval"] = metrics
+    result["retrieval_usage"] = measure()
     usage = resource.getrusage(resource.RUSAGE_SELF)
     result.update(
         wall_seconds=perf_counter() - start,
@@ -369,6 +420,7 @@ def run(dataset: str, retrieval_only: bool = False):
             result["wall_seconds"] < 3600 and usage.ru_maxrss < 32 * 1024**2
         )
     if retrieval_only:
+        result["usage"] = result["retrieval_usage"]
         return result, {}
     try:
         if task in DATA:
@@ -379,9 +431,11 @@ def run(dataset: str, retrieval_only: bool = False):
             result["posterior"]["scope_warning"] = (
                 "reference is not transitively complete"
             )
-    except Exception as error:
+    except REFUSALS as error:
         result["posterior"] = {"status": "unavailable", "error": type(error).__name__}
         draws = {}
+    result["usage"] = measure()
+    result["complete_seconds"] = perf_counter() - start
     return result, draws
 
 
@@ -403,7 +457,7 @@ def main():
             else:
                 complete = False
             print(json.dumps(result, allow_nan=False), flush=True)
-        except Exception as error:
+        except REFUSALS as error:
             complete = False
             print(
                 json.dumps(
@@ -431,4 +485,6 @@ def main():
 
 
 if __name__ == "__main__":
+    # Never include record content from an unexpected parser or library exception.
+    sys.excepthook = lambda *_: print("public research runner failed", file=sys.stderr)
     main()

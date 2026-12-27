@@ -97,14 +97,42 @@ class Comparators(unittest.TestCase):
 
 
 class Pinned(unittest.TestCase):
+    def test_conflicting_annotation(self):
+        from unittest.mock import patch
+
+        from general.sources import load_public
+
+        x = b"id,name,description,price\na,A,,\n"
+        y = b"id,name,description,manufacturer,price\nb,B,,,\n"
+        split = b"id1,id2,label\na,b,true\na,b,false\n"
+        with (
+            patch("general.sources._files", return_value=[x, y, split, split, split]),
+            self.assertRaises(ValueError),
+        ):
+            load_public("mannheim-abt-buy")
+
+    def test_duplicate_identifier(self):
+        from unittest.mock import patch
+
+        from general.sources import load_public
+
+        x = b"id,name,description,price\na,A,,\na,B,,\n"
+        with (
+            patch("general.sources._files", return_value=[x, x, b"id1,id2\na,b\n"]),
+            self.assertRaises(ValueError),
+        ):
+            load_public("abt-buy")
+
     def test_digest_drift(self):
         from unittest.mock import patch
 
         from general.sources import _raw
 
-        with patch("general.sources.fetch", return_value=b"not an archive"):
-            with self.assertRaises(ValueError):
-                _raw("abt-buy")
+        with (
+            patch("general.sources.fetch", return_value=b"not an archive"),
+            self.assertRaises(ValueError),
+        ):
+            _raw("abt-buy")
 
     def test_no_follow_redirect(self):
         from unittest.mock import patch
@@ -132,3 +160,28 @@ class Pinned(unittest.TestCase):
         self.assertEqual(row.text, ("sample", None))
         self.assertEqual(row.numeric, 1204)
         self.assertIsNone(row.time)
+
+
+class Mannheim(unittest.TestCase):
+    def test_conflict_component(self):
+        from general.sources import _quarantine
+
+        labels = {
+            (0, 2): {True, False},
+            (1, 2): {True},
+            (0, 3): {False},
+            (4, 5): {True},
+        }
+        self.assertEqual(_quarantine(labels), {0, 1, 2})
+
+    def test_colliding_keys(self):
+        from unittest.mock import patch
+
+        from general.sources import load_public
+
+        x = b"id,title,authors,venue,year\nAB,A,,,\nab,B,,,\n"
+        with (
+            patch("general.sources._files", return_value=[x, x, b"id1,id2\na,b\n"]),
+            self.assertRaises(ValueError),
+        ):
+            load_public("mannheim-dblp-scholar")

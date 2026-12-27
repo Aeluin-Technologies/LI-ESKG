@@ -382,14 +382,6 @@ qualification_test(
 )
 
 qualification_test(
-    name = "general_sources",
-    args = ["general_sources"],
-    inputs = ["benchmarks/identity/general/sources.py"],
-    runner = "build/qualify.sh",
-    timeout = "long",
-)
-
-qualification_test(
     name = "general_core",
     args = ["general_core"],
     inputs = [":workspace"],
@@ -470,3 +462,11 @@ qualification_test(
     )
     for dataset in ["abt-buy", "amazon-google", "dblp-acm", "dblp-scholar", "sn", "restaurant", "cora"]
 ]
+
+qualification_test(
+    name = "general_mannheim",
+    args = ["general", "mannheim"],
+    inputs = [":general_inputs"],
+    runner = "build/qualify.sh",
+    timeout = "long",
+)

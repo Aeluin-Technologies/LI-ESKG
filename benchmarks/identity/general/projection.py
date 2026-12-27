@@ -28,7 +28,9 @@ def _encode(kind, value, vocabulary):
     return {kind: value}
 
 
-def design(support: tuple[Row, ...], observed: tuple[Row, ...]) -> tuple[dict, dict]:
+def design(
+    support: tuple[Row, ...], observed: tuple[Row, ...], smoothing: tuple[Row, ...] = ()
+) -> tuple[dict, dict]:
     """Two modes or two medians per retained field. Unknown texts retain their surface."""
     schema = []
     options = []
@@ -43,8 +45,12 @@ def design(support: tuple[Row, ...], observed: tuple[Row, ...]) -> tuple[dict, d
         kind = ("Text", "Text", "Category", "Numeric", "Time")[field]
         if kind == "Category":
             vocab = {v: i for i, (v, _) in enumerate(Counter(values).most_common(63))}
-            counts = Counter(vocab.get(v, len(vocab)) for v in values)
-            denom = len(values) + len(vocab) + 1
+            counts = Counter(
+                vocab.get(r.category, len(vocab))
+                for r in smoothing
+                if r.category is not None
+            )
+            denom = counts.total() + len(vocab) + 1
             params = {"mass": [(1 + counts[k]) / denom for k in range(len(vocab) + 1)]}
         elif kind == "Text":
             params = {"aliases": []}
@@ -133,12 +139,13 @@ def fit(train: Population, observed: tuple[Row, ...]) -> tuple[dict, dict]:
     representative = {}
     for i, k in enumerate(unit):
         representative.setdefault(k, train.records[i])
-    support = tuple(v for k, v in representative.items() if k % 2 == 0)
+    support = tuple(v for k, v in representative.items() if k % 4 == 0)
+    smoothing = tuple(v for k, v in representative.items() if k % 4 == 2)
     fitting = tuple(r for k, r in zip(unit, train.records, strict=True) if k % 2)
     if not fitting:
         raise ValueError("insufficient groups")
-    prior, _ = design(support, fitting)
-    target, audit = design(support, observed)
+    prior, _ = design(support, fitting, smoothing)
+    target, audit = design(support, observed, smoothing)
     states = [s["versions"][0]["fields"] for s in prior["states"]]
     groups = [k // 2 for k in unit if k % 2]
     # Joint occurrence of the first prototype and the last field's second prototype.
@@ -157,8 +164,10 @@ def fit(train: Population, observed: tuple[Row, ...]) -> tuple[dict, dict]:
         scenario.update(prior=p, weight=w)
     audit.update(
         support_units=len(support),
+        smoothing_units=len(smoothing),
+        channel="fixed private research noise, no audited redraw indicators",
         fit_units=len(set(groups)),
         weights=result["weights"],
-        interaction_estimable=len(set(interaction)) > 1,
+        interaction_nonconstant=len(set(interaction)) > 1,
     )
     return target, audit

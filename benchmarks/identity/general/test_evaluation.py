@@ -30,6 +30,15 @@ class Evaluation(unittest.TestCase):
         self.assertAlmostEqual(scores(y, p, p[::-1])["slope"], 1.0)
 
     def test_reference(self):
+        from general.evaluation import intervals
+
+        with_impossible = bootstrap(
+            [0, 0, 1],
+            [(0, 1), (0, 2), (1, 2)],
+            [1, 0, 0],
+            {"v2": ([0.0] * 3, [1.0] * 3)},
+        )
+        self.assertIsNone(intervals(with_impossible)["v2"]["log_loss"]["interval"])
         draws = bootstrap(
             [0, 0, 1],
             [(0, 1), (0, 2), (1, 2)],
