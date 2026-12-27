@@ -104,6 +104,11 @@ It exposes design classes for prior sensitivity analysis. All 40
 recovery strata exceed the coverage ceiling. With feedback from
 unlabelled reports removed, none of 24 fits clears both loss margins
 and calibration. Abstention remains mandatory.
+[K4](ContinuousResults.md) evaluates a matched continuous alternative
+against the K3 grid in a synthetic Python reference. All seven continuous
+fits meet the recovery screen at 512 verified pairs per source. None
+does at 16 or 128. At 512 the better predictive law depends on whether
+the true rates are on the grid. The production paths are unchanged.
 The [same-worker control](HistoryControl.md) documents a GitHub performance
 alert. All studies withhold publication.
 

@@ -28,7 +28,7 @@ source indices s,t, use
     J_st(x,y) = sum_k q_k K_fs(k,x) K_ft(k,y).
 
 Equivalently divide by q_x q_y to obtain
-1+E[g_s g_t](A−1)+E[f_s f_t](F−A) after integration, using K3
+`1+E[g_s g_t](A−1)+E[f_s f_t](F−A)` after integration, using K3
 projections and g=(1+f)/2. Within each source the positive square
 root of the fine coefficient identifies f on [0,1] because both
 projections have nonzero centered increments. The two priors give
@@ -126,8 +126,9 @@ preserve earlier gates, records, interfaces and authority boundaries.
 
 ## Conditions incorporated before implementation
 
-The text through the preceding section is the original reviewed
-proposal including its final newline. The [mathematical](MathContinuous.md)
+At revision `6bca5e4`, the text through the preceding section is the
+original reviewed proposal including its final newline. The current
+rendering quotes the projection formula to prevent Markdown links. The [mathematical](MathContinuous.md)
 and [defensive](SecurityContinuous.md) conditions apply in full.
 Use exactly the five interior CDF thresholds .25, .35, .50, .65,
 .75 on all oracle fixtures. For m=2,4,16,128,512 cycle ordered
