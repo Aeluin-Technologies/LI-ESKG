@@ -121,9 +121,8 @@ impl Belief {
                 0.
             }
         } else {
-            self.floor
-                + self
-                    .excess
+            self.floor +
+                self.excess
                     .iter()
                     .find(|(x, _)| *x == e.category)
                     .map_or(0., |&(_, v)| v)
@@ -203,8 +202,8 @@ impl State {
         {
             block.score +=
                 b.condition(&block.members, k, col, &mut self.scratch)?;
-            if model.method.retain(f)
-                && let Some(rng) = draw.as_deref_mut()
+            if model.method.retain(f) &&
+                let Some(rng) = draw.as_deref_mut()
             {
                 b.draw(k, rng)?;
             }
@@ -214,8 +213,8 @@ impl State {
 
     fn target(&self, model: &Model<'_>) -> ResultOf<f64> {
         let births = model.rates.birth.get(..self.occupied).ok_or(Invalid)?;
-        let score = births.iter().sum::<f64>()
-            + self.slots.iter().map(|b| b.score).sum::<f64>();
+        let score = births.iter().sum::<f64>() +
+            self.slots.iter().map(|b| b.score).sum::<f64>();
         if !score.is_finite() {
             return Err(Numeric);
         }
@@ -467,10 +466,10 @@ pub fn experiment(
     let sweeps = budget.chains * (budget.burn + budget.draws);
     // Two states can coexist during a proposal. Allow slot-specific
     // high water capacities, even after many different large blocks.
-    let bytes = (262144
-        + 2 * n * (512 + n * (32 + 64 * f))
-        + 128 * q
-        + draws * (8 * n + 32)) as u64;
+    let bytes = (262144 +
+        2 * n * (512 + n * (32 + 64 * f)) +
+        128 * q +
+        draws * (8 * n + 32)) as u64;
     let work =
         sweeps as u64 * (n as u64) * (n as u64 + 16) * (6 + 4 * f as u64);
     if bytes > budget.bytes || work > budget.work {

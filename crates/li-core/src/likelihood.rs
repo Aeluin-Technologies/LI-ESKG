@@ -69,19 +69,19 @@ impl Observations {
         let count = fields.first().ok_or("no fields")?.redraw_ppm.len();
         let mut columns = Vec::with_capacity(fields.len());
         for c in fields {
-            if !(2..=4096).contains(&c.levels)
-                || !(1..=64).contains(&count)
-                || c.redraw_ppm.len() != count
-                || c.values.len() != n
-                || c.redraw_ppm.iter().any(|e| !(1_000..=999_000).contains(e))
+            if !(2..=4096).contains(&c.levels) ||
+                !(1..=64).contains(&count) ||
+                c.redraw_ppm.len() != count ||
+                c.values.len() != n ||
+                c.redraw_ppm.iter().any(|e| !(1_000..=999_000).contains(e))
             {
                 return Err("unsupported channel");
             }
             let mut rows = Vec::with_capacity(n);
             for (value, &s) in c.values.into_iter().zip(&sources) {
                 let noise =
-                    f64::from(*c.redraw_ppm.get(s).ok_or("unknown source")?)
-                        / 1e6;
+                    f64::from(*c.redraw_ppm.get(s).ok_or("unknown source")?) /
+                        1e6;
                 if value.is_some_and(|x| x >= c.levels) {
                     return Err("category outside alphabet");
                 }
@@ -152,9 +152,9 @@ impl Observations {
                 }
                 let top =
                     weights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                sum += top
-                    + (weights.iter().map(|v| (v - top).exp()).sum::<f64>()
-                        / width)
+                sum += top +
+                    (weights.iter().map(|v| (v - top).exp()).sum::<f64>() /
+                        width)
                         .ln();
             }
         }

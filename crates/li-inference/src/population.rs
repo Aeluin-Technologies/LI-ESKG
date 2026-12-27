@@ -79,9 +79,9 @@ impl Marginals {
         {
             let (yes, no) = *current;
             let mass = yes + no;
-            if !yes.is_normal()
-                || !no.is_normal()
-                || (mass - 2. * draws as f64).abs() > 1e-10 * mass
+            if !yes.is_normal() ||
+                !no.is_normal() ||
+                (mass - 2. * draws as f64).abs() > 1e-10 * mass
             {
                 return Err(Numeric);
             }
@@ -183,9 +183,9 @@ fn solve(
     if bytes > budget.bytes {
         return Err(SolveError::Budget);
     }
-    if !background.is_finite()
-        || background.abs() > 256.
-        || edges.iter().any(|e| !e.2.is_finite() || e.2.abs() > 256.)
+    if !background.is_finite() ||
+        background.abs() > 256. ||
+        edges.iter().any(|e| !e.2.is_finite() || e.2.abs() > 256.)
     {
         return Err(Invalid);
     }

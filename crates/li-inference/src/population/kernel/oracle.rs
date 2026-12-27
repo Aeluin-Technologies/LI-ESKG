@@ -10,8 +10,8 @@ use crate::registry::{Registered, infer};
 
 fn restricted(a: &[usize], b: &[usize], skip: usize) -> bool {
     a.iter().zip(b).enumerate().all(|(i, (x, y))| {
-        i == skip
-            || a.iter()
+        i == skip ||
+            a.iter()
                 .zip(b)
                 .enumerate()
                 .all(|(j, (u, v))| j == skip || (x == u) == (y == v))

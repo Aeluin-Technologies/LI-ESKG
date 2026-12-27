@@ -132,8 +132,8 @@ impl Bins {
         }
         for &z in &self.touched {
             let s = at(&state.sizes, z)?;
-            let weight = at(&state.mass, z)?
-                + (at(&rates.join, s)? + s as f64 * g.background);
+            let weight = at(&state.mass, z)? +
+                (at(&rates.join, s)? + s as f64 * g.background);
             if weight > high {
                 mode = z;
                 high = weight;

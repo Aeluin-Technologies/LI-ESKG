@@ -71,14 +71,14 @@ fn same_target_across_all_kernels() -> Result<(), Box<dyn std::error::Error>> {
             assert!((ratio.ln() - log).abs() < 1e-10);
             *frequencies.entry(w.clone()).or_insert(0usize) += 1;
         }
-        let tv = 0.5
-            * exact
+        let tv = 0.5 *
+            exact
                 .iter()
                 .map(|(w, p)| {
-                    (p / z
-                        - frequencies.get(w).copied().unwrap_or_default()
-                            as f64
-                            / 4096.)
+                    (p / z -
+                        frequencies.get(w).copied().unwrap_or_default()
+                            as f64 /
+                            4096.)
                         .abs()
                 })
                 .sum::<f64>();
@@ -90,8 +90,8 @@ fn same_target_across_all_kernels() -> Result<(), Box<dyn std::error::Error>> {
                     .iter()
                     .filter(|(w, _)| w.get(i) == w.get(j))
                     .map(|(_, x)| x)
-                    .sum::<f64>()
-                    / z;
+                    .sum::<f64>() /
+                    z;
                 assert!((truth - iter.next().ok_or("short")?).abs() < 0.045);
             }
         }
