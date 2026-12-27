@@ -50,7 +50,12 @@ class Audit:
         peak = logs.max(axis=-1, keepdims=True)
         weights = self.positive(name, np.exp(logs - peak))
         total = weights.sum(axis=-1, keepdims=True)
-        return weights / total, (peak + np.log(total))[..., 0]
+        normalized = weights / total
+        # Division can erase a subnormal that survived exponentiation.
+        lost = int(np.count_nonzero((weights > 0) & (normalized == 0)))
+        key = name + "_division"
+        self.underflow[key] = self.underflow.get(key, 0) + lost
+        return normalized, (peak + np.log(total))[..., 0]
 
 
 def check_cutoff(values):

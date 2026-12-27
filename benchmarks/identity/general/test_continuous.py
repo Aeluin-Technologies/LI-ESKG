@@ -38,6 +38,15 @@ class ContinuousTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cr.fit(bad, cr.Audit())
 
+    def test_normalization_losses(self):
+        audit = cr.Audit()
+        values, _ = audit.normalize(np.array([0.0, 0.0, -744.44, -1000.0]), "terms")
+        np.testing.assert_array_equal(values, [0.5, 0.5, 0.0, 0.0])
+        self.assertEqual(audit.underflow, {"terms": 1, "terms_division": 1})
+        values, _ = audit.normalize(np.array([0.0, -744.44]), "terms")
+        self.assertGreater(values[1], 0.0)
+        self.assertEqual(audit.underflow, {"terms": 1, "terms_division": 1})
+
     def test_unstable_cutoff(self):
         for x in (0.025, 0.975, 0.025 + 1e-12):
             with self.assertRaises(ArithmeticError):
