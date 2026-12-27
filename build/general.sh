@@ -14,7 +14,8 @@ case "$1" in
     collision)
         "$PYO3_PYTHON" -B -m unittest general.test_collision
         exec "$PYO3_PYTHON" -B -m general.collision ;;
-    continuous_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_continuous ;;
+    continuous_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_continuous general.test_continuous_recovery ;;
+    continuous_recovery) exec "$PYO3_PYTHON" -B -m general.continuous_recovery ;;
     continuous_oracle) exec "$PYO3_PYTHON" -B -m general.continuous_oracle ;;
     resolution_recovery) exec "$PYO3_PYTHON" -B -m general.resolution_recovery ;;
     resolution_oracle) exec "$PYO3_PYTHON" -B -m general.resolution_oracle ;;
