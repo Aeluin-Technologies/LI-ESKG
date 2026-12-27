@@ -49,6 +49,11 @@ on the same finite order design. Only preauthorized research workers may
 use `general_token_v1`. Its directional ratios are confidential alternatives
 for a single parent. Keep the ratios, fitted counts and input projections
 outside receipts. All six panels retain abstention.
+[F3](FittedCopyResults.md) uses the private `general_token_strength_v1`
+binding for four separately normalized joint distortions. It integrates
+parameter and order uncertainty on disjoint dictionary, labelled and
+prediction rosters. All nine calibration slopes fail the joint update.
+Keep all [F3 inputs and predictions](FittedCopyProtocol.md) confidential.
 [U1](LearningResults.md) learns a shared finite parameter from independent
 small training populations with uncertain membership. Reviews are optional
 measurements with known error rates. The private `general_learn_v1` binding
