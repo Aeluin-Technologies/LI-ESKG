@@ -522,6 +522,14 @@ qualification_test(
 ]
 
 qualification_test(
+    name = "general_orbit",
+    args = ["general", "orbit"],
+    inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/literal_*.jsonl"]),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+qualification_test(
     name = "general_mannheim",
     args = ["general", "mannheim"],
     inputs = [":general_inputs"],

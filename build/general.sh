@@ -17,6 +17,9 @@ case "$1" in
         "$PYO3_PYTHON" -B -m unittest general.test_recovery
         exec "$PYO3_PYTHON" -B -m general.recovery "$study" ;;
     recovery_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_recovery ;;
+    orbit)
+        "$PYO3_PYTHON" -B -m unittest general.test_orbit
+        exec "$PYO3_PYTHON" -B -m general.orbit ;;
     literal_tests) exec "$PYO3_PYTHON" -B -m unittest general.test_literal general.test_group ;;
     oracle)
         "$PYO3_PYTHON" -B -m unittest general.test_posterior general.test_channels general.test_synthetic
