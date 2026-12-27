@@ -620,6 +620,7 @@ qualification_test(
     qualification_test(
         name = "key_" + frame + "_" + dataset.replace("-", "_"),
         args = ["general", "key_panel", dataset, frame],
+        exec_properties = _REFERENCE_GUEST,
         inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/literal_*.jsonl", "docs/general/supplements/conditional_*.jsonl"]),
         runner = "build/qualify.sh",
         timeout = "long",

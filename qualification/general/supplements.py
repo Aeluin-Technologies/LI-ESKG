@@ -9,6 +9,10 @@ from pathlib import Path
 
 ROOT = Path("docs/general/supplements")
 PANELS = ("sn", "restaurant", "cora", "abt_buy", "amazon_google", "dblp_acm")
+KEY = "7d8d2a7c6ea8e734dc97952f3749b05438a78ea9"
+KEY_PANELS = {"key_original_" + n for n in PANELS} | {
+    "key_" + f + "_" + n for f in ("additional", "third") for n in PANELS[3:]
+}
 COLLISION = "999e5d130a25c4168434eb059ed313308ed21ada"
 INDEPENDENT = "c2555fd8214e348a8a054b0c90d80fe0d4d0c43d"
 MATRIX = "1ce66801bfc096d502c4d68508fe69b0675b8bc6"
@@ -48,6 +52,7 @@ def snapshot() -> dict:
             for c in (
                 MATRIX,
                 INDEPENDENT,
+                KEY,
                 COLLISION,
                 RESCUE,
                 GROUP,
@@ -87,6 +92,7 @@ def snapshot() -> dict:
             },
             9,
         ),
+        (KEY, KEY_PANELS | {"general_key_oracle"}, 16),
         (COLLISION, {"general_collision"}, 4),
         (RESCUE, {"rescue_names", "rescue_fields"}, 4),
         (GROUP, {"group_" + name for name in PANELS}, 8),
@@ -1679,6 +1685,173 @@ def collision(data: dict) -> None:
                 )
 
 
+def key_study(data: dict) -> None:
+    """Verify every K1 paired contrast and preserve the original frame and vetoes."""
+    oracle = data["general_key_oracle"]
+    require(
+        oracle["protocol"] == "K1"
+        and oracle["cases"] == 16
+        and oracle["partitions"] == 10592
+        and set(oracle["errors"])
+        == {"normalization", "evidence_moments", "pair", "log_tail"}
+        and all(0 <= e < 1e-10 for e in oracle["errors"].values()),
+        "key oracle",
+    )
+    depth = ("11", "30", "03", "33", "66")
+    arms = {r + d for r in ("fixed", "integrated") for d in depth}
+    totals = {d: [0, 0] for d in depth}
+    rows = links = trials = slopes = margins = both = 0
+    for name in sorted(KEY_PANELS):
+        k = data[name]
+        ref = data[name.replace("key_", "conditional_", 1)]
+        require(
+            k["protocol"] == "K1"
+            and set(k["audit"]) == arms
+            and set(k["scores"])
+            == set(k["intervals"])
+            == arms | {"prevalence", "splink"}
+            and set(k["support"]) == set(depth)
+            and all(
+                k[x] == ref[x]
+                for x in (
+                    "dataset",
+                    "frame",
+                    "stream",
+                    "resamples",
+                    "selection",
+                    "folds",
+                    "training",
+                    "roster",
+                    "units",
+                    "universe",
+                )
+            ),
+            name,
+        )
+        for control in ("prevalence", "splink"):
+            for metric in ("brier", "log_loss"):
+                require(
+                    abs(k["scores"][control][metric] - ref["scores"][control][metric])
+                    < 1e-10
+                    and all(
+                        abs(a - b) < 1e-10
+                        for a, b in zip(
+                            k["intervals"][control][metric]["interval"],
+                            ref["intervals"][control][metric]["interval"],
+                            strict=True,
+                        )
+                    ),
+                    name,
+                )
+        n, t = k["roster"], k["folds"]["labelled"]["rows"]
+        p = k["folds"]["test"]["positive"]
+        q = k["folds"]["test"]["pairs"]
+        rows += q
+        links += p
+        for d in depth:
+            key = k["support"][d]
+            totals[d][0] += key["positive_equal"]
+            totals[d][1] += key["negative_equal"]
+            require(
+                1 <= key["distinct"] <= n
+                and 0 <= key["novel"] <= n
+                and 0 <= key["positive_equal"] <= p
+                and 0 <= key["negative_equal"] <= q - p,
+                name,
+            )
+        for arm, audit in k["audit"].items():
+            trials += 1
+            require(
+                audit["work"] == 64 * ((t + n + 1) ** 2 + (n + 1) ** 3)
+                and audit["bytes"] == 1048576 + 512 * (n + 1) ** 2 + 128 * (t + n + 1)
+                and len(audit["dropped"]) == 3
+                and all(type(v) is int and v >= 0 for v in audit["dropped"])
+                and 1 <= audit["group_count"] <= 256
+                and 1 <= audit["group_pairs"] <= 32896,
+                name,
+            )
+            for phase in ("training", "prediction"):
+                log, mean, second = audit[phase]
+                require(
+                    math.isfinite(log)
+                    and 0 < mean < 1
+                    and mean * mean - 1e-12 <= second <= mean
+                    and (not arm.startswith("fixed") or (mean, second) == (0.5, 0.25)),
+                    name,
+                )
+            score = k["scores"][arm]
+            require(
+                score["n"] == q
+                and score["positive"] == p
+                and 0 <= score["ece"] <= 0.03
+                and 0 <= score["average_precision"] <= 1,
+                name,
+            )
+            calibrated = score["slope"] is not None and 0.9 <= score["slope"] <= 1.1
+            within = all(
+                score[m] <= 1.02 * k["scores"]["splink"][m]
+                for m in ("brier", "log_loss")
+            )
+            slopes += calibrated
+            margins += within
+            both += calibrated and within
+        contrasts = {}
+        for rate in ("fixed", "integrated"):
+            for a, b in (("33", "11"), ("33", "30"), ("33", "03"), ("66", "33")):
+                contrasts[f"{rate}_{a}_minus_{b}"] = (rate + a, rate + b, 1.0)
+        for d in depth:
+            contrasts["integrated_minus_fixed_" + d] = (
+                "integrated" + d,
+                "fixed" + d,
+                1.0,
+            )
+        for arm in arms:
+            for label, factor in (("", 1.0), ("_2pct", 1.02), ("_5pct", 1.05)):
+                contrasts[arm + "_minus_splink" + label] = (arm, "splink", factor)
+        require(
+            len(contrasts) == 43
+            and contrasts.keys() == k["points"].keys() == k["differences"].keys(),
+            name,
+        )
+        for tag, (a, b, factor) in contrasts.items():
+            for metric in ("brier", "log_loss"):
+                diff = k["scores"][a][metric] - factor * k["scores"][b][metric]
+                require(abs(k["points"][tag][metric] - diff) < 1e-10, name)
+        for interval in (*k["intervals"].values(), *k["differences"].values()):
+            require(set(interval) == {"brier", "log_loss"}, name)
+            for v in interval.values():
+                lo, hi = v["interval"]
+                require(
+                    v["valid"] == 2000
+                    and math.isfinite(lo)
+                    and math.isfinite(hi)
+                    and lo <= hi,
+                    name,
+                )
+        require(
+            all(
+                k["points"][r + "_66_minus_33"]["log_loss"] > 0
+                for r in ("fixed", "integrated")
+            ),
+            name,
+        )
+    require(
+        (trials, rows, links, slopes, margins, both) == (120, 822682, 2206, 9, 3, 1),
+        "K1 denominators",
+    )
+    require(
+        totals
+        == {
+            "11": [739, 9245],
+            "30": [1885, 15190],
+            "03": [724, 6821],
+            "33": [654, 1778],
+            "66": [625, 1174],
+        },
+        "K1 observed agreements",
+    )
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -1697,3 +1870,4 @@ if __name__ == "__main__":
     pair_condition(reports)
     independent(reports)
     collision(reports)
+    key_study(reports)
