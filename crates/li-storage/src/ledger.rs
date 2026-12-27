@@ -5,6 +5,7 @@ mod checks;
 pub mod frame;
 pub mod population;
 pub mod proposals;
+pub mod research;
 
 use std::hash::Hash;
 use std::sync::Arc;

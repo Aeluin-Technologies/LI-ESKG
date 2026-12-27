@@ -9,6 +9,7 @@
 //! Neither mixing nor omitted mass is certified.
 #![deny(unsafe_code, missing_docs)]
 
+pub mod general;
 mod kernel;
 pub mod latent;
 

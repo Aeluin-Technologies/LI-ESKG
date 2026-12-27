@@ -9,7 +9,7 @@ platform(
     exec_properties = {
         "Arch": "amd64",
         "OSFamily": "Linux",
-        "container-image": "docker://docker.io/library/rust:1.98.1-bookworm",
+        "container-image": "docker://docker.io/library/rust@sha256:c49256cbe5ea0188bc658a689500d70c41eb51f009a7a7be209caf60a944f3ec",
         "network": "external",
     },
 )
@@ -190,7 +190,7 @@ qualification_test(
     ],
     runner = "qualification/references/run.sh",
     exec_properties = {
-        "container-image": "docker://docker.io/rocker/r-ver:4.5.2",
+        "container-image": "docker://docker.io/rocker/r-ver@sha256:62a0fbe9896e02bf19b408a39518da1fa1bca0d6fb85b4076c8d0fd33e588123",
     },
     timeout = "long",
 )
@@ -296,7 +296,7 @@ qualification_test(
     inputs = glob(["docs/v3/evidence/*"]),
     runner = "qualification/population/check.py",
     exec_properties = {
-        "container-image": "docker://docker.io/library/python:3.13-slim-bookworm",
+        "container-image": "docker://docker.io/library/python@sha256:2250ab58be81eeb3fc8bf1aed26c0cf3f3067a82646d2d769e032613e7432d7f",
     },
     timeout = "short",
 )
@@ -368,7 +368,7 @@ qualification_test(
     inputs = glob(["docs/latent/evidence/*"]),
     runner = "qualification/latent/check.py",
     exec_properties = {
-        "container-image": "docker://docker.io/library/python:3.13-slim-bookworm",
+        "container-image": "docker://docker.io/library/python@sha256:2250ab58be81eeb3fc8bf1aed26c0cf3f3067a82646d2d769e032613e7432d7f",
     },
     timeout = "short",
 )
@@ -379,4 +379,385 @@ qualification_test(
     inputs = [":workspace"],
     runner = "build/qualify.sh",
     timeout = "long",
+)
+
+qualification_test(
+    name = "general_core",
+    args = ["general_core"],
+    inputs = [":workspace"],
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+qualification_test(
+    name = "magellan_catalogue",
+    args = ["general", "magellan"],
+    inputs = [":general_inputs"],
+    runner = "build/qualify.sh",
+    tags = ["manual"],
+    timeout = "long",
+)
+
+filegroup(
+    name = "general_inputs",
+    srcs = [":workspace", "build/general.sh"] + glob([
+        "providers/splink/src/**/*.py",
+        "providers/splink/integration/**/*.py",
+    ]),
+)
+
+_FITTED_CONTROLS = ["docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/fitted_*.jsonl"])
+
+[
+    qualification_test(
+        name = "general_" + name,
+        args = ["general", name],
+        inputs = [":general_inputs"] + (_FITTED_CONTROLS if name == "conditional_tests" else []),
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for name in ["oracle", "methods", "collision_tests", "resolution_tests", "resolution_oracle", "nested_tests", "nested_oracle", "key_tests", "key_oracle", "independent_tests", "independent_oracle", "literal_tests", "forest_tests", "token_wire", "token_tests", "conditional_oracle", "conditional_tests", "conditional_wire", "fitted_tests", "fitted_oracle", "pair_tests", "pair_oracle", "token_oracle", "learning_oracle", "learning", "sample_risk_oracle", "sample_risk_tests", "subset_oracle", "subset_tests", "subset_exhaustive", "recovery_tests", "recovery", "recovery_extension"]
+]
+
+qualification_test(
+    name = "general_pair_study",
+    args = ["general", "pair_study"],
+    inputs = [":general_inputs"],
+    runner = "build/qualify.sh",
+    timeout = "eternal",
+)
+
+qualification_test(
+    name = "general_sample_risk_study",
+    args = ["general", "sample_risk_study"],
+    inputs = [":general_inputs"],
+    runner = "build/qualify.sh",
+    timeout = "eternal",
+)
+
+qualification_test(
+    name = "general_subset_study",
+    args = ["general", "subset_study"],
+    inputs = [":general_inputs"],
+    runner = "build/qualify.sh",
+    timeout = "eternal",
+)
+
+[
+    qualification_test(
+        name = "simulation_" + str(index),
+        args = ["general", "synthetic", str(index)],
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for index in range(1, 17)
+]
+
+[
+    qualification_test(
+        name = "design_" + str(index),
+        args = ["general", "design", str(index)],
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for index in [2, 6]
+]
+
+[
+    qualification_test(
+        name = "rescue_" + track,
+        args = ["general", "rescue", track],
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for track in ["fields", "names"]
+]
+
+# Only the measured guest topology qualifies. Scheduling hints include
+# neither the vCPU allowance nor the memory conversion applied by the host.
+_REFERENCE_GUEST = {
+    "EstimatedCPU": "5",
+    "EstimatedMemory": "31250MiB",
+    "workload-isolation-type": "firecracker",
+}
+
+[
+    qualification_test(
+        name = "independent_" + key,
+        args = ["general", "independent_study" if key in ["dp", "mep"] else "independent_scale", key],
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        exec_properties = _REFERENCE_GUEST,
+        timeout = "eternal",
+    )
+    for key in ["dp", "mep", "504", "864", "4096"]
+]
+
+[
+    qualification_test(
+        name = "general_standard_" + str(n),
+        args = ["general", "scale", str(n)],
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        exec_properties = _REFERENCE_GUEST,
+        timeout = "long",
+    )
+    for n in [504, 864]
+]
+
+qualification_test(
+    name = "general_large",
+    args = ["general", "scale"],
+    inputs = [":general_inputs"],
+    runner = "build/qualify.sh",
+    exec_properties = _REFERENCE_GUEST,
+    timeout = "eternal",
+)
+
+qualification_test(
+    name = "general_public_tests",
+    args = ["general", "public_tests"],
+    inputs = [":general_inputs"],
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+[
+    qualification_test(
+        name = "public_" + dataset.replace("-", "_"),
+        args = ["general", "public", dataset] + (["--retrieval-only"] if dataset == "dblp-scholar" else []),
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        exec_properties = _REFERENCE_GUEST if dataset == "dblp-scholar" else {},
+        timeout = "eternal",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "dblp-scholar", "sn", "restaurant", "cora"]
+]
+
+[
+    qualification_test(
+        name = "literal_" + dataset.replace("-", "_"),
+        args = ["general", "literal", dataset],
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
+]
+
+[
+    qualification_test(
+        name = "group_" + dataset.replace("-", "_"),
+        args = ["general", "group", dataset],
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
+]
+
+[
+    qualification_test(
+        name = "pair_" + dataset.replace("-", "_"),
+        args = ["general", "pair_panel", dataset],
+        inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/literal_*.jsonl"]),
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
+]
+
+[
+    qualification_test(
+        name = "forest_" + dataset.replace("-", "_"),
+        args = ["general", "forest_panel", dataset],
+        inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/literal_*.jsonl"]),
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
+]
+
+[
+    qualification_test(
+        name = "token_" + dataset.replace("-", "_"),
+        args = ["general", "token_panel", dataset],
+        inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/literal_*.jsonl", "docs/general/supplements/forest_*.jsonl"]),
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
+]
+
+[
+    qualification_test(
+        name = "fitted_" + prefix + dataset.replace("-", "_"),
+        args = ["general", "fitted_panel", dataset] + (["--fresh"] if prefix else []),
+        inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/literal_*.jsonl", "docs/general/supplements/token_*.jsonl"]),
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
+    for prefix in (["", "new_"] if dataset in ["abt-buy", "amazon-google", "dblp-acm"] else [""])
+]
+
+[
+    qualification_test(
+        name = "conditional_" + frame + "_" + dataset.replace("-", "_"),
+        args = ["general", "conditional_panel", dataset, frame],
+        inputs = [":general_inputs"] + _FITTED_CONTROLS + glob(["docs/general/supplements/literal_*.jsonl", "docs/general/supplements/token_*.jsonl"]),
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
+    for frame in (["original", "additional", "third"] if dataset in ["abt-buy", "amazon-google", "dblp-acm"] else ["original"])
+]
+
+[
+    qualification_test(
+        name = "key_" + frame + "_" + dataset.replace("-", "_"),
+        args = ["general", "key_panel", dataset, frame],
+        exec_properties = _REFERENCE_GUEST,
+        inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/literal_*.jsonl", "docs/general/supplements/conditional_*.jsonl"]),
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
+    for frame in (["original", "additional", "third"] if dataset in ["abt-buy", "amazon-google", "dblp-acm"] else ["original"])
+]
+
+[
+    qualification_test(
+        name = "nested_" + frame + "_" + dataset.replace("-", "_"),
+        args = ["general", "nested_panel", dataset, frame],
+        exec_properties = _REFERENCE_GUEST,
+        inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/key_*.jsonl", "docs/general/supplements/literal_*.jsonl", "docs/general/supplements/conditional_*.jsonl"]),
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
+    for frame in (["original", "additional", "third"] if dataset in ["abt-buy", "amazon-google", "dblp-acm"] else ["original"])
+]
+
+[
+    qualification_test(
+        name = "general_" + name,
+        args = ["general", name],
+        exec_properties = _REFERENCE_GUEST,
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        timeout = "long",
+    )
+    for name in ["continuous_tests", "continuous_oracle", "continuous_recovery", "transfer_tests", "transfer_oracle", "truth_methods_tests", "truth_tests", "truth_oracle", "truth_comparison", "truth_comparison_tests", "truth_scale_tests", "truth_calibration_tests", "truth_recovery", "truth_transfer", "truth_recovery_tests", "truth_transfer_tests", "truth_ceiling_tests", "truth_overlap_tests", "truth_population_tests", "truth_reseat_oracle_tests", "truth_reseating_tests", "truth_reseat_oracle"]
+]
+
+[
+    qualification_test(
+        name = experiment + "_" + str(n) + "_" + arm,
+        args = ["general", experiment, str(n), arm],
+        exec_properties = _REFERENCE_GUEST,
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for experiment in ["truth_population", "truth_reseating"]
+    for n in [504, 864, 4096]
+    for arm in ["mep", "dp"]
+]
+
+[
+    qualification_test(
+        name = "truth_scale_" + str(n),
+        args = ["general", "truth_scale", str(n)],
+        exec_properties = _REFERENCE_GUEST,
+        inputs = [":general_inputs"],
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for n in [504, 864, 4096]
+]
+
+qualification_test(
+    name = "general_resolution_recovery",
+    args = ["general", "resolution_recovery"],
+    exec_properties = _REFERENCE_GUEST,
+    inputs = [":general_inputs"],
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+[
+    qualification_test(
+        name = "resolution_" + frame + "_" + dataset.replace("-", "_"),
+        args = ["general", "resolution_panel", dataset, frame],
+        exec_properties = _REFERENCE_GUEST,
+        inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/key_*.jsonl", "docs/general/supplements/literal_*.jsonl", "docs/general/supplements/conditional_*.jsonl", "docs/general/supplements/nested_*.jsonl"]),
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
+    for frame in (["original", "additional", "third"] if dataset in ["abt-buy", "amazon-google", "dblp-acm"] else ["original"])
+]
+
+[
+    qualification_test(
+        name = "transfer_" + frame + "_" + dataset.replace("-", "_"),
+        args = ["general", "transfer_panel", dataset, frame],
+        exec_properties = _REFERENCE_GUEST,
+        inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/key_*.jsonl", "docs/general/supplements/literal_*.jsonl", "docs/general/supplements/conditional_*.jsonl", "docs/general/supplements/nested_*.jsonl", "docs/general/supplements/resolution_*.jsonl"]),
+        runner = "build/qualify.sh",
+        timeout = "eternal",
+    )
+    for dataset in ["abt-buy", "amazon-google", "dblp-acm", "sn", "restaurant", "cora"]
+    for frame in (["original", "additional", "third", "fourth"] if dataset in ["abt-buy", "amazon-google", "dblp-acm"] else ["original"])
+]
+
+qualification_test(
+    name = "general_collision",
+    args = ["general", "collision"],
+    exec_properties = _REFERENCE_GUEST,
+    inputs = [":general_inputs", "docs/general/evidence/manifest.json"] + glob(["docs/general/evidence/public_*.jsonl"]),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+qualification_test(
+    name = "general_orbit",
+    args = ["general", "orbit"],
+    inputs = [":general_inputs", "docs/general/supplements/manifest.json"] + glob(["docs/general/supplements/literal_*.jsonl"]),
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+qualification_test(
+    name = "general_mannheim",
+    args = ["general", "mannheim"],
+    inputs = [":general_inputs"],
+    runner = "build/qualify.sh",
+    timeout = "long",
+)
+
+qualification_test(
+    name = "supplement_evidence",
+    args = [],
+    inputs = glob(["docs/general/supplements/*"]),
+    runner = "qualification/general/supplements.py",
+    exec_properties = {
+        "container-image": "docker://docker.io/library/python@sha256:2250ab58be81eeb3fc8bf1aed26c0cf3f3067a82646d2d769e032613e7432d7f",
+    },
+    timeout = "short",
+)
+
+qualification_test(
+    name = "general_evidence",
+    args = [],
+    inputs = glob(["docs/general/evidence/*"]),
+    runner = "qualification/general/check.py",
+    exec_properties = {
+        "container-image": "docker://docker.io/library/python@sha256:2250ab58be81eeb3fc8bf1aed26c0cf3f3067a82646d2d769e032613e7432d7f",
+    },
+    timeout = "short",
 )

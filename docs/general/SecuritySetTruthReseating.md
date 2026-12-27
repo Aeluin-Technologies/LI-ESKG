@@ -1,0 +1,10 @@
+# T5 defensive implementation review
+
+Static scope covers LI-ESKG 189776c through af9f8e3d817b00142353576f91cba3f8cb2e3e11. No blocking defect identified for the private experiment. No tests or models were run for this review. Execution results and archive completeness remain unverified.
+
+- Selection is explicit in the Rust method, Python entry point and output origin. The existing small-roster and indexed routes remain intact. Unsupported priors and nonzero discounts fail. Guides remain validated, with no restriction on seating.
+- The solver checks shape and budget before reserving retained draws. Charges include history and scenario work, both query directions, guides and draw storage. Anchor assessment accounts for its own cost. Cancellation polls include history updates and table restoration. Polls are cooperative. Solver reservations do not measure total worker RSS or guarantee a deadline.
+- The journal binds the method to the input and verifies the replayed outcome under the historical plan and separate anchor permission. Regression cases cover denial, reopening, replay and method substitution. The private 4,096-row workload with 200,000 guides exceeds Book's 131,072-guide admission limit. A benchmark run cannot stand in for a journal receipt.
+- Raw draws and small-fixture reference tables must stay inside the trusted worker. Aggregate envelopes enforce abstention and deny publication. Simulation labels enter scoring after inference. Refusals do not trigger retries with different methods. Preserve undefined diagnostic vetoes even when resource screens pass.
+
+The oracle and scale workers check the ceiling for reported conditional means. Empirical draw frequencies are exempt. Clarify the oracle's “only” wording and describe separation as avoiding one minus link. Outside the mode the implementation safely subtracts the smaller weight from the total. Before reporting paired differences check the six original T4 archives independently. The worker pins common request digests and checks selections but does not authenticate comparator results.

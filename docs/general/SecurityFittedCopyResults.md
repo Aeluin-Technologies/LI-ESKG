@@ -1,0 +1,23 @@
+# Independent defensive implementation review of F3
+
+Scope covers 2869a5f..2fa7dc507652aebd742dd8d36a17565df30463b0, the frozen protocol, boundary tests and supplied BuildBuddy aggregate evidence. No model execution, tests, network or repository changes were performed for this review.
+
+## Boundary and provenance
+
+- Rust takes a closed named request with four literal strengths through the bounded decoder. It rejects non-joint use, preserves F2 through the unit strength, applies each power before mask contraction, and reuses input limits, charges, cooperative cancellation and bounded output. The private adapter checks origin, strength echo, authority flags, charge arithmetic, complete support counts, dimensions, normal positive ratios and common root evidence.
+- Whole components determine the disjoint A and T folds. Only A supplies channel labels. Only T supplies labels for the second-stage parameter update. The additional cohorts exclude the original global components touching either frozen split before bounded selection. Evaluation labels stay with the frame validator and scorer. The host remains responsible for authorization, source and split integrity and protecting private returns. Provenance tags alone cannot authenticate a caller.
+- The panel path uses eight strength calls and one full-training F2 control, with 1,600 labelled likelihoods and 1,700 prediction recurrences. Sixteen reduced two-tail arrays take at most 33,488,896 bytes. Orders stream through square scratch buffers. The 512 MiB application-array allowance excludes acquisition, interpreter, native solvers and legacy bootstrap. This design limit is separate from measured process memory.
+
+## Oracle and numerical scope
+
+The oracle reports 32 mask checks, 224 cells, 4,452,672 forests, 517,344 partition checks and 56 mixtures. Maximum reported error was below 3.2e-14. The code retains finite log likelihoods to update cells using unlabelled observations before prediction normalization. F2 keeps its strict rejection behavior. The omission counter bounds raw scaled mass only. For omitted normalized fraction r, removing and renormalizing changes an expectation of a fixed quantity of range R by at most Rr. Nested reductions must include each stage and propagate changes in the quantities themselves. For a probability variance expressed as E[p²]−E[p]², a uniform perturbation e of the input probabilities contributes at most 4e in addition to the distributional effect. These bounds exclude ordinary rounding, threshold crossings and general log-loss guarantees.
+
+## Nine-panel disposition
+
+**No blocker for the nine reported private comparisons.** All six development and three additional run13a aggregates show mandatory abstention, ineligibility and publication denial. None entered a refusal branch. No raw identifiers, tokens, orders, query-level predictions or weight tables appeared in the inspected records. All F3 channel charges and F2 control reservations reconcile with the recorded sizes. The maximum recurrence count is 151,668,070,400. Peak reported RSS was 442,348 KiB. No worker verified the reference hardware profile.
+
+The six development controls reproduce pair and positive counts, Brier, log loss, ECE, average precision and both score interval endpoints against the archived F2 records. Additional rosters retain the same A and T counts and joint training summaries as their corresponding development runs. All 15 contrasts per panel report 2,000 valid resamples for both losses. Maximum labelled separation discrepancy was below 9.2e-16. Across panels, 111 relative weights and 69,795 weighted products were omitted. The largest per-panel raw omission budget was below 2.67e-303. The nine panels reuse sources and fits. These checks do not establish independent replication, release eligibility or accuracy on new domains.
+
+## Refusal classification follow-up
+
+**Resolved in code at 5b6ebfc.** At 2fa7dc5 the outer ArithmeticError handler could absorb an F2 numerical control failure. Rust F3 numerical errors instead surfaced as generic ValueError. Reviewed the added tests and correction since 2fa7dc5. Only the grid evaluation now recovers from ArithmeticError. Rust maps only F3 SolveError::Numeric to the sanitized arithmetic exception. An F3 arithmetic refusal still requires scoring the controls and verifying frozen development results. Control or authority failures propagate. Insufficient support remains a separate early refusal. The follow-up retains the reduced cells during scoring, an additional bounded 33,488,896 bytes of cell tails at maximum size. No new blocker identified. Evidence for the corrected execution and aggregate replay is tracked separately by the integrator.

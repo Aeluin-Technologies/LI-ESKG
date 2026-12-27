@@ -6,8 +6,10 @@
 
 #![deny(unsafe_code, missing_docs)]
 
+pub mod channels;
 pub mod command;
 pub mod decision;
+pub mod dependence;
 pub mod evidence;
 pub mod history;
 pub mod host;
@@ -20,6 +22,7 @@ pub mod partition;
 pub mod population;
 pub mod probability;
 pub mod scoped;
+pub mod truth;
 
 pub use command::*;
 pub use decision::*;

@@ -2,18 +2,29 @@
 
 mod async_runtime;
 mod core;
+mod dependence;
 mod errors;
+mod general;
 mod h3_provider;
 mod identity;
+mod independent;
 mod inference;
+mod key;
 mod latent;
+mod learning;
 mod model;
+mod nested;
 mod partition;
 mod population;
 mod provider;
 mod retrieval;
 mod sealed;
+mod stage_audit;
 mod storage;
+mod study;
+mod subset;
+mod token;
+mod truth;
 mod workspace;
 
 use core::{
@@ -37,6 +48,51 @@ use workspace::PyHotWorkspace;
 /// Registers the native `licorne` module and its validated adapters.
 #[pymodule(gil_used = false)]
 fn licorne(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(dependence::general_fit, module)?)?;
+    module.add_function(wrap_pyfunction!(general::general_infer, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        stage_audit::general_truth_calibrate_v1,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(truth::general_truth_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        truth::general_truth_reseat_v1,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(key::general_key_v1, module)?)?;
+    module
+        .add_function(wrap_pyfunction!(nested::general_nested_v1, module)?)?;
+    module
+        .add_function(wrap_pyfunction!(nested::general_nested_v2, module)?)?;
+    module
+        .add_function(wrap_pyfunction!(nested::general_nested_v3, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        independent::general_independent_v1,
+        module
+    )?)?;
+    module
+        .add_function(wrap_pyfunction!(learning::general_learn_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(study::general_study_v1, module)?)?;
+    module
+        .add_function(wrap_pyfunction!(subset::general_subset_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        subset::general_sample_risk_v1,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        subset::general_pair_condition_v1,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        token::general_token_partition_v1,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(token::general_token_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        token::general_token_strength_v1,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(general::general_decide, module)?)?;
     module
         .add_function(wrap_pyfunction!(identity::resolve_identity, module)?)?;
     module.add_function(wrap_pyfunction!(retrieval::retrieval, module)?)?;

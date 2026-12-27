@@ -14,6 +14,11 @@ if [[ "$1" == gol ]]; then
     test -f gol-source/rust/Cargo.toml || { echo "Run build/stage-authorities.sh in a clean LI archive first"; exit 1; }
     exec cargo test --locked --manifest-path qualification/gol/Cargo.toml
 fi
+if [[ "$1" == general_core ]]; then
+    cargo test --locked -p li-core
+    rustup component add clippy
+    exec cargo clippy --locked -p li-core --all-targets -- -D warnings
+fi
 if [[ "$1" == native ]]; then
     packages=(-p li-core -p li-factors -p li-inference -p li-model -p li-runtime -p li-storage -p li-workspace)
     cargo test --locked --no-default-features -p li-inference --test methods -- --nocapture --test-threads=1
@@ -31,6 +36,9 @@ echo "bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c  $TEST_TM
 tar xf "$TEST_TMPDIR/uv.tar.gz" --strip-components=1 -C "$TEST_TMPDIR/bin" uv-x86_64-unknown-linux-gnu/uv
 export UV_PROJECT_ENVIRONMENT="$TEST_TMPDIR/venv"
 export UV_SYSTEM_CERTS=true
+if [[ "$1" == general ]]; then
+    exec bash build/general.sh "$@"
+fi
 if [[ "$1" == legacy_candidates ]]; then
     cd benchmarks/li-d1/successor
     uv sync --project candidates --python 3.13 --locked --no-install-project --no-build

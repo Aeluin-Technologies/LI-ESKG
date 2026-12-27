@@ -502,3 +502,54 @@ def population_sample(request: str) -> str:
 def partition_review(request: str) -> str:
     """Exact private loss comparison for 2–6 observations, without writes."""
     ...
+
+def general_truth_calibrate_v1(request: str) -> str:
+    """Estimate private stage rates from verified counts in one comparable group."""
+
+def general_truth_reseat_v1(request: str) -> str:
+    """Resample all tables for private zero-discount trajectory comparisons."""
+
+def general_truth_v1(request: str) -> str:
+    """Assess one private set history and its conditional partition uncertainty."""
+
+def general_token_partition_v1(request: str) -> str:
+    """Score one authorized complete partition over the private finite order design."""
+
+def general_token_strength_v1(request: str) -> str:
+    """Evaluate one renormalized private joint distortion from the fixed research grid."""
+
+def general_token_v1(request: str) -> str:
+    """Evaluate the private training-only token channel for alternative parents."""
+    ...
+
+def general_sample_risk_v1(request: str) -> str:
+    """Compare hypothetical private actions from equal-weight partition draws."""
+    ...
+
+def general_pair_condition_v1(request: str) -> str:
+    """Return private conditional link and separation series in draw-major order."""
+    ...
+
+def general_subset_v1(request: str) -> str:
+    """Return private exact marginals and loss summaries through twelve rows."""
+    ...
+
+def general_learn_v1(request: str) -> str:
+    """Predict privately from independent training rosters with optional reviews."""
+    ...
+
+def general_fit(request: str) -> str:
+    """Fit a finite interaction grid to preauthorized training groups."""
+    ...
+
+def general_infer(request: str) -> str:
+    """Evaluate an unprivileged general research projection."""
+    ...
+
+def general_study_v1(request: str) -> str:
+    """Return confidential samples and traces for a preauthorized L1 study."""
+    ...
+
+def general_decide(request: str) -> str:
+    """Compare bounded research decisions without publishing identities."""
+    ...
