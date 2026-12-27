@@ -10,6 +10,7 @@ mod moves;
 mod sampler;
 pub mod study;
 pub mod subset;
+pub mod token;
 
 use li_core::dependence::Law;
 use li_core::partition::Selection;
