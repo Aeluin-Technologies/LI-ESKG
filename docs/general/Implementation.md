@@ -39,8 +39,10 @@ and M-EP(1,0). Omitting the schedule preserves L1. Each scheduled result
 includes group counts and the number of excessive full-frame gaps.
 [H1 and H2](RecoveryResults.md) study separate synthetic parameter recovery
 from verified groups without supplying latent truths to the estimator.
+[O1](OrbitResults.md) bounds attainable losses for the exact L1 target
+by grouping indistinguishable pairs on the six original frames.
 The [same-worker control](HistoryControl.md) documents a GitHub performance
-alert. All three studies withhold publication.
+alert. All studies withhold publication.
 
 ## Reproduction on BuildBuddy
 
