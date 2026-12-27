@@ -49,9 +49,24 @@ class Rescue(unittest.TestCase):
                             and (fallback or match or None in x.fields + y.fields),
                         )
                         self.assertEqual(base, fields[0] | fields[1] | fields[2])
-        for bad in ((), rows * 120):
+        grid = rows * 173
+        self.assertEqual(len(list(offers(grid[:864], 1, False))), 864)
+        for bad in ((), grid):
             with self.assertRaises(ValueError):
                 list(offers(bad, 1, False))
+
+    def test_oversized_projection(self):
+        from retrieval import Row as Listing
+
+        from .rescue import indexed
+
+        for row in (
+            Listing("a" * 513, "", ()),
+            Listing("a", "", ("",)),
+            Listing("a", "", ("v",) * 513),
+        ):
+            with self.assertRaises(ValueError):
+                indexed((row, row), "boundary")
 
     def test_incident_missing(self):
         for missing in (set(), {0}, {2, 3}, set(range(5))):

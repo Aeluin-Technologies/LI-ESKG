@@ -200,6 +200,14 @@ def indexed(rows, name):
     import population_candidates as pc
     from li_splink import Record, Reference
 
+    if not 2 <= len(rows) <= 512 or any(
+        len(r.context) > 512
+        or any(not term or len(term) > 512 for term in r.context)
+        or len(r.name) > 512
+        or len(r.code) > 512
+        for r in rows
+    ):
+        raise ValueError("projection budget")
     revisions = tuple(pc._digest((r.name, r.code, r.context)) for r in rows)
     records = tuple(
         Record(Reference(i, 1, revision), r.name, r.code)
