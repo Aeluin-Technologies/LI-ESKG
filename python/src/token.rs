@@ -14,18 +14,54 @@ use crate::errors::value_error;
 
 const INVALID: &str = "invalid or unavailable token channel";
 
-#[derive(Deserialize)]
 enum Frame {
     All,
     Cross(Vec<u8>),
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Contrast {
-    Equality,
-    Overlap,
-    Joint,
+impl<'de> Deserialize<'de> for Frame {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        input: D,
+    ) -> Result<Self, D::Error> {
+        struct DesignVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for DesignVisitor {
+            type Value = Frame;
+
+            fn expecting(
+                &self,
+                out: &mut std::fmt::Formatter<'_>,
+            ) -> std::fmt::Result {
+                out.write_str("a declared training design")
+            }
+
+            fn visit_str<E: serde::de::Error>(
+                self,
+                value: &str,
+            ) -> Result<Frame, E> {
+                match value {
+                    "All" => Ok(Frame::All),
+                    _ => Err(E::custom(INVALID)),
+                }
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> Result<Frame, M::Error> {
+                use serde::de::Error;
+                if map.next_key::<String>()?.as_deref() != Some("Cross") {
+                    return Err(M::Error::custom(INVALID));
+                }
+                let sources = map.next_value::<Vec<u8>>()?;
+                if map.next_key::<String>()?.is_some() {
+                    return Err(M::Error::custom(INVALID));
+                }
+                Ok(Frame::Cross(sources))
+            }
+        }
+        input.deserialize_any(DesignVisitor)
+    }
 }
 
 #[derive(Deserialize)]
@@ -35,7 +71,7 @@ struct Input {
     groups: Vec<usize>,
     design: Frame,
     rows: Vec<Report>,
-    arm: Contrast,
+    arm: String,
     work: u64,
     bytes: u64,
 }
@@ -62,10 +98,11 @@ fn solve(input: Input) -> PyResult<String> {
             Frame::All => Design::All,
             Frame::Cross(s) => Design::Cross(s),
         },
-        arm: match input.arm {
-            Contrast::Equality => Arm::Equality,
-            Contrast::Overlap => Arm::Overlap,
-            Contrast::Joint => Arm::Joint,
+        arm: match input.arm.as_str() {
+            "equality" => Arm::Equality,
+            "overlap" => Arm::Overlap,
+            "joint" => Arm::Joint,
+            _ => return Err(value_error(INVALID)),
         },
         work: input.work,
         bytes: input.bytes,
@@ -100,7 +137,11 @@ pub(crate) fn general_token_v1(
     request: &Bound<'_, PyString>,
 ) -> PyResult<String> {
     py.check_signals()?;
-    let input: Input = decode(text(request)?)?;
+    let raw = text(request)?;
+    if !raw.trim_start().starts_with('{') {
+        return Err(value_error(INVALID));
+    }
+    let input: Input = decode(raw)?;
     let result = py.detach(move || solve(input))?;
     py.check_signals()?;
     Ok(result)
