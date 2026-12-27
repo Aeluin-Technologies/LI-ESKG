@@ -49,6 +49,32 @@ fn request() -> Request<'static> {
 }
 
 #[test]
+fn literal_cancellation_withholds_partial_traces() {
+    use std::cell::Cell;
+
+    use li_inference::population::general::study::{Observation, run};
+
+    let rows = [
+        [Some(String::from("a")), None],
+        [None, Some(String::from("b"))],
+    ];
+    let mut r = request();
+    r.method = Method::Collapsed;
+    // Withdraw during admission, compilation, warmup and retained sampling.
+    for stop in [0, 2, 4, 36, 400] {
+        let polls = Cell::new(0);
+        let result =
+            run(Observation::LiteralUrnV1(&rows, &rows), &r, &[0], || {
+                let count = polls.get();
+                polls.set(count + 1);
+                count < stop
+            });
+        assert!(matches!(result, Err(SolveError::Cancelled)));
+        assert_eq!(polls.get(), stop + 1);
+    }
+}
+
+#[test]
 fn exhaustive_worlds_and_common_offsets() -> Test {
     for (n, bell) in (2..=8).zip([2, 5, 15, 52, 203, 877, 4140]) {
         let run = infer(&fixture(n, -1.)?, &request(), || true)?;
