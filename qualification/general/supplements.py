@@ -15,6 +15,7 @@ GROUP = "4479fbb72553fe80c0870c32607c638910b169a3"
 RECOVERY = "9c149e12b1d1880e13e5bf9d202d43fd3d1e34fb"
 EXTENSION = "4c80cb08f46d840a6c462b51dde37e467bd43065"
 ORBIT = "3b650d50a5e1fe76ee33da29a6b8227541d774d6"
+FITTED = "5b6ebfccf3fb21d614bdc229e27eff86022cb950"
 TOKEN = "45cc03b1a0b24dd79fd1b70f28bf92cfafadabe7"
 FOREST = "674d2dc5d76988ea5c1a1b3889d8e60c6dad8636"
 
@@ -50,6 +51,7 @@ def snapshot() -> dict:
                 ORBIT,
                 FOREST,
                 TOKEN,
+                FITTED,
                 LEARNING,
                 SUBSET,
                 EXHAUSTIVE,
@@ -82,6 +84,13 @@ def snapshot() -> dict:
         ),
         (EXHAUSTIVE, {"general_subset_exhaustive"}, 2),
         (LEARNING, {"general_learning_oracle", "general_learning"}, 4),
+        (
+            FITTED,
+            {"general_fitted_oracle"}
+            | {"fitted_" + name for name in PANELS}
+            | {"fitted_new_" + name for name in PANELS[3:]},
+            16,
+        ),
         (TOKEN, {"general_token_oracle"} | {"token_" + name for name in PANELS}, 18),
         (FOREST, {"forest_" + name for name in PANELS}, 7),
     ):
@@ -1091,6 +1100,148 @@ def pair_condition(data: dict) -> None:
             )
 
 
+def fitted_copy(data: dict) -> None:
+    """Preserve the support, independent controls and negative F3 results."""
+    oracle = data["general_fitted_oracle"]
+    require(
+        oracle["protocol"] == "F3"
+        and oracle["mask_checks"] == 32
+        and oracle["cells"] == 224
+        and oracle["mixtures"] == 56
+        and oracle["forests"] == 4452672
+        and oracle["partitions"] == 517344
+        and oracle["mixed_partitions"] == 42352
+        and oracle["min_control"] > 1e-5
+        and 0 <= oracle["max_error"] == max(oracle["errors"].values()) < 1e-10,
+        "F3 oracle",
+    )
+    total = positives = 0
+    arms = {"fixed", "distortion", "cardinality", "joint"}
+    for name, n, k, q, hits, a, ak, t, tk in (
+        ("sn", 504, 449, 126756, 88, 127, 118, 140, 118),
+        ("cora", 165, 89, 13530, 169, 184, 46, 166, 47),
+        ("restaurant", 504, 461, 126756, 43, 157, 145, 153, 146),
+        ("abt_buy", 511, 254, 65280, 257, 254, 126, 258, 127),
+        ("amazon_google", 512, 374, 54300, 138, 260, 188, 252, 188),
+        ("dblp_acm", 512, 284, 65095, 228, 252, 139, 259, 139),
+        ("new_abt_buy", 512, 252, 65520, 260, 254, 126, 258, 127),
+        ("new_amazon_google", 512, 366, 55132, 146, 260, 188, 252, 188),
+        ("new_dblp_acm", 511, 281, 64900, 230, 252, 139, 259, 139),
+    ):
+        r = data["fitted_" + name]
+        fresh = name.startswith("new_")
+        key = name.removeprefix("new_")
+        old = data["token_" + key]
+        audit = r["audit"]
+        require(
+            r["protocol"] == "F3"
+            and r["refusal"] is None
+            and r["dataset"] == old["dataset"]
+            and r["fresh"] is fresh
+            and r["roster"] == n
+            and r["units"] == k
+            and r["training"] == a + t == old["training"]
+            and r["cells"] == 16
+            and r["orders"] == 100
+            and r["resamples"] == 2000
+            and r["stream"] == old["stream"] + 100 * int(fresh)
+            and r["recurrence_terms"] == 3400 * sum(i * i for i in range(n))
+            and set(r["diagnostics"]) == arms
+            and set(r["scores"]) == arms | {"prevalence", "splink", "f2"}
+            and len(r["points"]) == 15
+            and r["points"].keys() == r["differences"].keys()
+            and 0 <= audit["separation_error"] < 1e-10
+            and 0 <= audit["omitted_mass_bound"] < 3e-303,
+            name,
+        )
+        for label, rows, count in (
+            ("dictionary", a, ak),
+            ("labelled", t, tk),
+            ("test", n, k),
+        ):
+            f = r["folds"][label]
+            require(
+                f["rows"] == rows and f["units"] == count and sum(f["sources"]) == rows,
+                name,
+            )
+        for charge in ("training_charge", "prediction_charge"):
+            x = audit[charge]
+            require(
+                x["linked"] > 0
+                and x["unlinked"] > 0
+                and x["bytes"] <= 536870912
+                and x["work"] <= 10**12,
+                name,
+            )
+        scores = r["scores"]
+        for values in scores.values():
+            require(
+                values["n"] == q
+                and values["positive"] == hits
+                and sum(b[2] for b in values["bins"]) == q
+                and len(values["risk_coverage"]) == 7,
+                name,
+            )
+        if fresh:
+            matched = data["fitted_" + key]
+            for label in ("dictionary", "labelled"):
+                require(r["folds"][label] == matched["folds"][label], name)
+            for arm in arms:
+                require(
+                    r["diagnostics"][arm]["training"]
+                    == matched["diagnostics"][arm]["training"],
+                    name,
+                )
+        else:
+            for current, previous in (
+                ("f2", "joint"),
+                ("splink", "splink"),
+                ("prevalence", "prevalence"),
+            ):
+                for metric in ("brier", "log_loss", "average_precision", "ece"):
+                    require(
+                        abs(scores[current][metric] - old["scores"][previous][metric])
+                        < 1e-10,
+                        name,
+                    )
+        joint = r["diagnostics"]["joint"]
+        require(
+            joint["training"]["gamma"] > 1.99999
+            and joint["prediction"]["gamma"] > 1.99999
+            and joint["prediction"]["effective_cells"] < 1.00001
+            and joint["variance_over_cent"] == 0
+            and joint["max_variance"] < 3e-7
+            and scores["joint"]["ece"] <= 0.03
+            and scores["joint"]["slope"] < 0.90
+            and scores["f2"]["slope"] > 1.10,
+            name,
+        )
+        for method in ("fixed", "f2", "splink"):
+            contrast = "joint_minus_" + method
+            for metric in ("brier", "log_loss"):
+                delta = scores["joint"][metric] - scores[method][metric]
+                require(abs(delta - r["points"][contrast][metric]) < 1e-10, name)
+                if metric == "brier":
+                    require(
+                        delta > 0
+                        and (r["differences"][contrast][metric]["interval"][0] > 0)
+                        == (name != "cora"),
+                        name,
+                    )
+        for intervals in (r["intervals"], r["differences"]):
+            require(
+                all(
+                    v["valid"] == 2000 and len(v["interval"]) == 2
+                    for d in intervals.values()
+                    for v in d.values()
+                ),
+                name,
+            )
+        total += q
+        positives += hits
+    require((total, positives) == (637269, 1559), "F3 population")
+
+
 if __name__ == "__main__":
     reports = snapshot()
     design(reports)
@@ -1101,6 +1252,7 @@ if __name__ == "__main__":
     orbits(reports)
     forests(reports)
     tokens(reports)
+    fitted_copy(reports)
     learning(reports)
     subset(reports)
     sample_risk(reports)

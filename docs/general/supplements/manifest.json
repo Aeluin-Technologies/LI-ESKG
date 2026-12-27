@@ -121,6 +121,38 @@
     "tracked_files": 525,
     "tree": "6c17154e3d6c4e3b915602ad86f991a47b27c754"
   },
+  "5b6ebfc": {
+    "commit": "5b6ebfccf3fb21d614bdc229e27eff86022cb950",
+    "invocation": "eb5efd3c-4273-4be4-b239-126866262f19",
+    "passed": 16,
+    "seconds": {
+      "fitted_abt_buy": 63.4,
+      "fitted_amazon_google": 56.4,
+      "fitted_cora": 27.6,
+      "fitted_dblp_acm": 67.1,
+      "fitted_new_abt_buy": 67.8,
+      "fitted_new_amazon_google": 69.6,
+      "fitted_new_dblp_acm": 99.3,
+      "fitted_restaurant": 66.1,
+      "fitted_sn": 67.1,
+      "general_fitted_oracle": 27.0
+    },
+    "sha256": {
+      "fitted_abt_buy": "8c40c7a92dbcb817403fb937bb685863d29544a8a5c12abfac08ea3ba76c916a",
+      "fitted_amazon_google": "04bcd7b5b7c96880e7e76320747e65cb95734dc0a0e7e3e480f61055ce2358c3",
+      "fitted_cora": "fe6e940d4374515486a863b3bbfe7b3c367a90df8773d92357fc99e0662889c8",
+      "fitted_dblp_acm": "02e56f8eebba180484010c839e98e58be3846205c84b5bd81069f5618f5fd601",
+      "fitted_new_abt_buy": "c03070ef6d938ac0c33c840b8a00f02940b43df369fe7cc3bfcaf7479e9d2918",
+      "fitted_new_amazon_google": "cdfd07430ca14f5b0815c538937fb6d311cf9128b6a5b4cd15f61e18c69b042d",
+      "fitted_new_dblp_acm": "9807e86aa7e64e5dbbb7bf8313e9233e71fc09c85edad7d08dbf0787788da9e9",
+      "fitted_restaurant": "1aacb7803f952657e0287ba448eb0c4aaec1bb70e28a6ff34b925f95e54ac201",
+      "fitted_sn": "7d6571f0cd5e761222b3a5bae2008a250896afbab05e5f0fae22276e1c781b15",
+      "general_fitted_oracle": "b5cb8a9b88ba98f3d77c4b15997b5f6ce363ae0e0a8dad9185a19bedec474270"
+    },
+    "test_cache": false,
+    "tracked_files": 659,
+    "tree": "9ccd2dcc925bb8582a9abe93a02a8e0a2785e7aa"
+  },
   "674d2dc": {
     "commit": "674d2dc5d76988ea5c1a1b3889d8e60c6dad8636",
     "invocation": "01ca10f5-efcc-4c03-b52a-022f1359b7ae",
