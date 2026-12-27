@@ -1,0 +1,10 @@
+# Independent defensive design review of O1
+
+**Approved for a private descriptive diagnostic subject to the following conditions.** Reviewed OrbitProtocol.md at SHA-256 `ca69f68809bb10c2865883bbb380ded5d7289c0dcea978fa47ba8501977faa12` against dd79ca0, the L1 worker and its six frozen aggregate artifacts.
+
+- Restrict execution to the six pinned frames and existing entity splits. Check roster, training, universe, query and positive counts against the frozen records. Use the existing two-field control fitted only on training annotations. Require parity of both control losses before drawing conclusions. A mismatch or incomplete frame withholds the verdict.
+- Construct field tags from the whole test roster before restricting to admissible queries. Preserve field position, distinguish missing from empty, and use disjoint tag types for unique and repeated values. Source and query membership may restrict scoring only. Labels enter the loss accumulator after signature construction. Never feed counts, floors or labels back to the control, inference or decision logic.
+- The frozen training and test rosters each contain at most 512 rows. Account for up to 130,816 unordered pairs per roster in the unblocked control even where the scored frame is smaller (maximum 126,756 queries). Bound transient cell maps by the query count, process one frame at a time and keep exhaustive enumeration on tiny fixtures only. Retain the existing worker limits. Emit aggregate counts and losses only. Keep row signatures, local frequencies, raw predictions, labels and pair identifiers out of artifacts and failures.
+- Check complete, unique in-range pair coverage, both outcomes, finite normalized tails, nesting, permutation invariance and pure cells. Require strict absolute error below 1e-10 on the independent tiny oracle. Verify the coarser floor cannot decrease beyond numerical tolerance. Report impossibility only for a strict exceedance robust to rounding. A lower floor cannot certify feasibility. Preserve historical vetoes, abstention and publication denial.
+
+This review covers the specification only. No panel result or production guarantee follows.
