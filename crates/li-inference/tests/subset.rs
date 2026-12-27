@@ -126,9 +126,32 @@ fn remove_and_restore_both_endpoints_preserves_fixed_prior() -> Test {
         })?;
         let theta = 0.5 * n as f64;
         assert_eq!(result.tails.len(), draws.len() * queries.len());
-        for &(yes, no) in &result.tails {
-            assert!((yes - 1. / (theta + 1.)).abs() < 1e-10);
-            assert!((no - theta / (theta + 1.)).abs() < 1e-10);
+        // Conditional Chinese restaurant probabilities. The denominator
+        // uses the reduced count, the concentration uses the full roster.
+        let m = (n - 2) as f64;
+        let normalizer = (m + theta) * (m + theta + 1.);
+        let mut tails = result.tails.iter();
+        for draw in &draws {
+            for &(i, j) in &queries {
+                let mut counts = std::collections::BTreeMap::new();
+                for (idx, id) in draw.iter().enumerate() {
+                    if idx != i && idx != j {
+                        *counts.entry(id).or_insert(0usize) += 1;
+                    }
+                }
+                let squares =
+                    counts.values().map(|s| s * s).sum::<usize>() as f64;
+                let (yes, no) = tails.next().ok_or("short series")?;
+                assert!(
+                    (yes - (theta + squares + m) / normalizer).abs() < 1e-10
+                );
+                assert!(
+                    (no - (theta * (theta + 2. * m) + m * m - squares) /
+                        normalizer)
+                        .abs() <
+                        1e-10
+                );
+            }
         }
         let count = polls.get();
         assert!(count > 10);
