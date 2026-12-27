@@ -1,6 +1,7 @@
 """Only supplied, unique, cross-table test edges carry labels."""
 
 import unittest
+
 from .magellan import panel
 
 
@@ -31,3 +32,12 @@ class TestMagellan(unittest.TestCase):
         self.assertEqual(result["positive"], 1)
         self.assertEqual(result["conditional_hits"], 1)
         self.assertNotIn("reduction", result)
+
+    def test_published_key_aliases(self):
+        tables = {
+            "tableA": b"id,title,author\n0,A,B\n",
+            "tableB": b"id,title,author\n0,B,C\n",
+            "test": b"_id,label,table1.id,table2.id,table1.title,table2.title\n1,0,0,0,A,B\n",
+        }
+        _, labels = panel(tables)
+        self.assertEqual(labels, {(0, 1): False})

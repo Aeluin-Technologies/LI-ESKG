@@ -1,9 +1,9 @@
 """Inspect the fixed CC BY 4.0 Zenodo edition without extracting archive paths."""
 
 import csv
-import io
 import gzip
 import hashlib
+import io
 import json
 import tarfile
 import tempfile
@@ -46,24 +46,26 @@ def acquire() -> dict[str, bytes]:
             f"existingDatasets/{key}/{table}.csv" for key in TASKS for table in TABLES
         }
         data = {}
-        with gzip.GzipFile(fileobj=archive) as stream:
-            with tarfile.open(fileobj=stream, mode="r|", stream=True) as files:
-                total = 0
-                for index, file in enumerate(files):
-                    total += file.size
-                    if index > 16384 or total > 8 << 30 or file.size < 0:
-                        raise ValueError("archive limit")
-                    if file.name not in expected:
-                        continue
-                    if file.name in data or not file.isfile() or file.size > 16 << 20:
-                        raise ValueError("invalid table")
-                    entry = files.extractfile(file)
-                    if entry is None:
-                        raise ValueError("missing table")
-                    with entry:
-                        data[file.name] = entry.read((16 << 20) + 1)
-                    if len(data[file.name]) != file.size:
-                        raise ValueError("truncated")
+        with (
+            gzip.GzipFile(fileobj=archive) as stream,
+            tarfile.open(fileobj=stream, mode="r|", stream=True) as files,
+        ):
+            total = 0
+            for index, file in enumerate(files):
+                total += file.size
+                if index > 16384 or total > 8 << 30 or file.size < 0:
+                    raise ValueError("archive limit")
+                if file.name not in expected:
+                    continue
+                if file.name in data or not file.isfile() or file.size > 16 << 20:
+                    raise ValueError("invalid table")
+                entry = files.extractfile(file)
+                if entry is None:
+                    raise ValueError("missing table")
+                with entry:
+                    data[file.name] = entry.read((16 << 20) + 1)
+                if len(data[file.name]) != file.size:
+                    raise ValueError("truncated")
         if data.keys() != expected:
             raise ValueError("incomplete edition")
         return data
@@ -112,8 +114,13 @@ def panel(data: dict[str, bytes]):
             rows.append(Row(len(rows), source, (x or None, y or None)))
     labels = {}
     for record in table(data["test"]):
-        i = maps[0].get(record["ltable_id"])
-        j = maps[1].get(record["rtable_id"])
+        left, right = (
+            ("table1.id", "table2.id")
+            if "table1.id" in record
+            else ("ltable_id", "rtable_id")
+        )
+        i = maps[0].get(record[left])
+        j = maps[1].get(record[right])
         v = record["label"]
         if i is None or j is None or v not in {"0", "1"} or (i, j) in labels:
             raise ValueError("invalid reference")
@@ -184,7 +191,9 @@ def main():
         try:
             test = data[f"existingDatasets/{key}/test.csv"]
             header = next(table(test)).keys()
-            if "ltable_id" not in header and "rtable_id" not in header:
+            if not {"ltable_id", "rtable_id", "table1.id", "table2.id"}.intersection(
+                header
+            ):
                 print(json.dumps({"edition": key, **listed(test)}), flush=True)
                 continue
             rows, labels = panel(
@@ -211,14 +220,7 @@ def main():
                         "edition": key,
                         "status": "unavailable",
                         "error": type(error).__name__,
-                        "schema": [
-                            x
-                            if x.isascii()
-                            and len(x) <= 48
-                            and x.replace("_", "").isalnum()
-                            else "?"
-                            for x in header
-                        ],
+                        "publication": False,
                     }
                 ),
                 flush=True,
